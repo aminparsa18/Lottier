@@ -445,6 +445,10 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   speed pass (docs/benchmarks.md, 2026-12-25) tokenizing is 32% of `parse_json` and the per-file
   median is 1.13x rlottie and 1.26x tlottie; the remaining cost is mostly per value through
   serde_json's visitor interface, so the tokenizer comparison is now the main open lever.
+  Hand-written reader prototype (branch `json-reader-proto`, docs/benchmarks.md): on 431 whole
+  corpus files it builds identical models and takes 0.80x serde's total time (per-file median
+  0.88). A full switch is estimated at about three sessions. Not decided; serde_json stays until
+  then.
 - **D7. Static vs animated is decided from the shape of `k`, not from `a`** (decided 2026-12-24),
   as lottie-web does: a number, string, object or array of numbers is static; an array of objects
   is a keyframe list. Colours: 0-255 for exporter versions before 4.1.9 (lottie-web's rule), and

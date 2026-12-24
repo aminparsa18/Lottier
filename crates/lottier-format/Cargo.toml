@@ -9,6 +9,8 @@ repository.workspace = true
 [features]
 default = ["std"]
 std = []
+# Prototype JSON reader, exposed only to its benchmark (`cargo bench --features bench-internals`).
+bench-internals = []
 
 [lints]
 workspace = true
@@ -26,3 +28,8 @@ toml = "1"
 [[bench]]
 name = "parse"
 harness = false
+
+[[bench]]
+name = "reader_proto"
+harness = false
+required-features = ["bench-internals"]

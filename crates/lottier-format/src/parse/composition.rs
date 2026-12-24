@@ -107,38 +107,43 @@ impl FromMap for RawRoot {
             }
             Ok(())
         })?;
-        let missing = [
-            ("w", r.width.is_none()),
-            ("h", r.height.is_none()),
-            ("fr", r.frame_rate.is_none()),
-            ("op", !has_op),
-            ("layers", r.layers.is_none()),
-        ];
-        if let Some((name, _)) = missing.iter().find(|(_, m)| *m) {
-            return Err(cx.invalid(alloc::format!("missing required field `{name}`")));
-        }
-        if let Some(op) = r.out_point
-            && op < r.in_point
-        {
-            return Err(cx.invalid("out point is before in point"));
-        }
-        if r.width == Some(0) || r.height == Some(0) {
-            cx.warn(WarningKind::EmptyCanvas);
-        }
-        if !r.markers.is_empty() {
-            cx.feature(Feature::Markers);
-        }
-        if !r.fonts.is_empty() {
-            cx.feature(Feature::Fonts);
-        }
-        if !r.glyphs.is_empty() {
-            cx.feature(Feature::Glyphs);
-        }
-        if !r.slots.is_empty() {
-            cx.feature(Feature::Slots);
-        }
-        Ok(r)
+        check(cx, r, has_op)
     }
+}
+
+/// The checks after the root's keys are read.
+fn check<E: de::Error>(cx: &mut Ctx, r: RawRoot, has_op: bool) -> Result<RawRoot, E> {
+    let missing = [
+        ("w", r.width.is_none()),
+        ("h", r.height.is_none()),
+        ("fr", r.frame_rate.is_none()),
+        ("op", !has_op),
+        ("layers", r.layers.is_none()),
+    ];
+    if let Some((name, _)) = missing.iter().find(|(_, m)| *m) {
+        return Err(cx.invalid(alloc::format!("missing required field `{name}`")));
+    }
+    if let Some(op) = r.out_point
+        && op < r.in_point
+    {
+        return Err(cx.invalid("out point is before in point"));
+    }
+    if r.width == Some(0) || r.height == Some(0) {
+        cx.warn(WarningKind::EmptyCanvas);
+    }
+    if !r.markers.is_empty() {
+        cx.feature(Feature::Markers);
+    }
+    if !r.fonts.is_empty() {
+        cx.feature(Feature::Fonts);
+    }
+    if !r.glyphs.is_empty() {
+        cx.feature(Feature::Glyphs);
+    }
+    if !r.slots.is_empty() {
+        cx.feature(Feature::Slots);
+    }
+    Ok(r)
 }
 
 /// `assets`, read straight into `Ctx::assets`.
@@ -267,6 +272,10 @@ impl Parse for LooseString {
 }
 
 super::parse_map!(RawRoot, Marker, Metadata, Slots, SlotValue);
+
+#[cfg(feature = "bench-internals")]
+#[path = "proto_root.rs"]
+mod rd;
 
 impl Parse for IgnoredAny {
     fn parse<'de, D: Deserializer<'de>>(_cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
