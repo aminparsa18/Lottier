@@ -445,6 +445,8 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   speed pass (docs/benchmarks.md, 2026-12-25) tokenizing is 32% of `parse_json` and the per-file
   median is 1.13x rlottie and 1.26x tlottie; the remaining cost is mostly per value through
   serde_json's visitor interface, so the tokenizer comparison is now the main open lever.
+  Continued in [planning-parser.md](planning-parser.md): a hand-written reader prototype measured
+  12-20% faster on whole files; whether to switch is open decision P1 there.
 - **D7. Static vs animated is decided from the shape of `k`, not from `a`** (decided 2026-12-24),
   as lottie-web does: a number, string, object or array of numbers is static; an array of objects
   is a keyframe list. Colours: 0-255 for exporter versions before 4.1.9 (lottie-web's rule), and
@@ -480,6 +482,10 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   such files with replacement characters and lottie-web plays them (and rlottie does not check),
   while before Lottier rejected them only when the bad bytes sat in a string it kept. Invalid
   bytes outside strings are still a syntax error at the same offset.
+- **D13. The parser is optimized fully before M2 starts** (decided 2026-12-25). The work, its
+  exit criteria (faster than rlottie and tlottie per file on the shared corpus, no weak size
+  bucket, nothing lost) and its results log are in [planning-parser.md](planning-parser.md).
+  M2 starts when that plan is marked done.
 
 ## 8. Open decisions
 
@@ -542,6 +548,7 @@ Status (2026-12-24, branches `m1-model-parser` and `m1-finish`): done.
   `tests/fixtures` and `fuzz/seeds`; artifacts are uploaded on a crash.
 
 ### M2. Geometry
+Starts after [planning-parser.md](planning-parser.md) is done (D13).
 - Paths, transforms, bezier maths, adaptive flattening, path measuring, trimming.
 - Stroker (caps, joins, miter limit) and dasher.
 - Shape builders for rectangle (with roundness), ellipse and polystar (matching lottie-web point
