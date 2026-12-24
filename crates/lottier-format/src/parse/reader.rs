@@ -13,6 +13,48 @@ use serde::de;
 /// Most nested arrays and objects a skipped value may have (as serde_json's limit).
 const MAX_SKIP_DEPTH: usize = 128;
 
+/// Plain bytes read one at a time before a string counts as long (see `plain_run`).
+const LONG_STRING: usize = 16;
+
+/// Bytes that end a plain run inside a string: `"`, `\` and control characters. (Indexing
+/// here runs at compile time, where a bad index is a build error, not a panic.)
+#[allow(clippy::indexing_slicing)]
+static STRING_STOP: [bool; 256] = {
+    let mut t = [false; 256];
+    let mut i = 0;
+    while i < 0x20 {
+        t[i] = true;
+        i += 1;
+    }
+    t[b'"' as usize] = true;
+    t[b'\\' as usize] = true;
+    t
+};
+
+fn string_stop(b: u8) -> bool {
+    STRING_STOP.get(usize::from(b)).copied().unwrap_or(true)
+}
+
+/// Where the plain run of string bytes starting at `i` ends: the index of the first `"`, `\`
+/// or control character, or the end of the input. Checks 8 bytes per step with a table, as
+/// gjson.rs does (MIT, see THIRD_PARTY.md), but on safe chunks. Called only for long strings
+/// (base64 images, expressions): short keys and names stay in the callers' byte loops.
+fn plain_run(b: &[u8], i: usize) -> usize {
+    let rest = b.get(i..).unwrap_or_default();
+    let mut at = i;
+    for chunk in rest.as_chunks::<8>().0 {
+        if chunk.iter().any(|&c| string_stop(c)) {
+            break;
+        }
+        at += 8;
+    }
+    let tail = b.get(at..).unwrap_or_default();
+    at + tail
+        .iter()
+        .position(|&c| string_stop(c))
+        .unwrap_or(tail.len())
+}
+
 /// Why reading failed.
 #[derive(Debug)]
 pub(crate) enum ReadError {
@@ -28,6 +70,8 @@ pub(crate) enum ReadError {
     },
     /// The error is stored in the parse context (`Ctx::fail`).
     Stored,
+    /// Input the whole-file prototype does not read yet (text, fonts, glyphs, slots).
+    Unsupported,
 }
 
 impl fmt::Display for ReadError {
@@ -37,6 +81,7 @@ impl fmt::Display for ReadError {
                 write!(f, "{message} at byte {offset}")
             }
             Self::Stored => f.write_str("lottier error"),
+            Self::Unsupported => f.write_str("not read by the prototype"),
         }
     }
 }
@@ -236,7 +281,12 @@ impl<'a> Reader<'a> {
                 }
                 Some(b'\\') => return self.escaped_string(start).map(Cow::Owned),
                 Some(0..0x20) => return Err(self.syntax("control character in string")),
-                Some(_) => self.pos += 1,
+                Some(_) => {
+                    self.pos += 1;
+                    if self.pos - start == LONG_STRING {
+                        self.pos = plain_run(self.bytes(), self.pos);
+                    }
+                }
                 None => return Err(self.syntax("EOF while parsing a string")),
             }
         }
@@ -247,12 +297,7 @@ impl<'a> Reader<'a> {
         let mut out = String::from(self.text.get(start..self.pos).unwrap_or_default());
         loop {
             let run = self.pos;
-            while let Some(b) = self.byte() {
-                if b == b'"' || b == b'\\' || b < 0x20 {
-                    break;
-                }
-                self.pos += 1;
-            }
+            self.pos = plain_run(self.bytes(), self.pos);
             out.push_str(
                 self.text
                     .get(run..self.pos)
@@ -458,6 +503,10 @@ impl<'a> Reader<'a> {
         let exact = ndigits <= 19;
         let text = self.text.get(start..i).unwrap_or("0");
         if integer {
+            // serde_json reads `-0` as the float -0.0.
+            if exact && neg && mant == 0 {
+                return Ok(Num::Float(-0.0));
+            }
             if exact && !neg {
                 return Ok(Num::UInt(mant));
             }
@@ -485,8 +534,13 @@ impl<'a> Reader<'a> {
             };
             return Ok(Num::Float(if neg { -v } else { v }));
         }
-        // The text has its sign.
-        Ok(Num::Float(text.parse().unwrap_or(f64::NAN)))
+        // The text has its sign. serde_json rejects numbers too large for an `f64`.
+        let v: f64 = text.parse().unwrap_or(f64::NAN);
+        if v.is_infinite() {
+            self.pos = start;
+            return Err(self.syntax("number out of range"));
+        }
+        Ok(Num::Float(v))
     }
 
     /// Reads `[number, number]` if that is exactly what comes next; otherwise reads nothing
@@ -596,6 +650,7 @@ impl<'a> Reader<'a> {
 
     fn skip_string(&mut self) -> Result<()> {
         self.expect(b'"', "expected a string")?;
+        let start = self.pos;
         loop {
             match self.byte() {
                 Some(b'"') => {
@@ -616,7 +671,12 @@ impl<'a> Reader<'a> {
                     }
                 }
                 Some(0..0x20) => return Err(self.syntax("control character in string")),
-                Some(_) => self.pos += 1,
+                Some(_) => {
+                    self.pos += 1;
+                    if self.pos - start == LONG_STRING {
+                        self.pos = plain_run(self.bytes(), self.pos);
+                    }
+                }
                 None => return Err(self.syntax("EOF while parsing a string")),
             }
         }
@@ -662,7 +722,6 @@ mod tests {
             "125.51641791044776",
             "1e23",
             "1e-400",
-            "1e400",
             "-0.0",
             "123456789012345678901234567890",
             "0.1e1",
@@ -680,6 +739,11 @@ mod tests {
                 "{t}: {v} != {full}"
             );
         }
+        assert!(Reader::new("1e400").number().is_err());
+        assert!(Reader::new("-1e400").number().is_err());
+        assert!(
+            matches!(Reader::new("-0").number(), Ok(Num::Float(v)) if v == 0.0 && v.is_sign_negative())
+        );
         assert!(matches!(Reader::new("0").number(), Ok(Num::UInt(0))));
         assert!(matches!(Reader::new("-1").number(), Ok(Num::Int(-1))));
         assert!(matches!(
@@ -694,6 +758,35 @@ mod tests {
             Reader::new("18446744073709551616").number(),
             Ok(Num::Float(_))
         ));
+    }
+
+    #[test]
+    fn plain_run_matches_bytewise_scan() {
+        let slow = |b: &[u8], i: usize| {
+            (i..b.len())
+                .find(|&j| matches!(b[j], b'"' | b'\\' | 0..0x20))
+                .unwrap_or(b.len())
+        };
+        let mut seed = 0x1234_5678_u32;
+        for len in 0..40 {
+            for _ in 0..200 {
+                let b: alloc::vec::Vec<u8> = (0..len)
+                    .map(|_| {
+                        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                        match (seed >> 16) % 16 {
+                            0 => b'"',
+                            1 => b'\\',
+                            2 => (seed >> 8) as u8 % 0x20,
+                            3 => 0x80 | (seed >> 8) as u8,
+                            _ => b'a',
+                        }
+                    })
+                    .collect();
+                for i in 0..=len {
+                    assert_eq!(plain_run(&b, i), slow(&b, i), "{b:?} from {i}");
+                }
+            }
+        }
     }
 
     #[test]

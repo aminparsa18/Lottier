@@ -1,22 +1,29 @@
 //! Prototype: properties and keyframes read with the hand-written [`Reader`], mirroring
 //! `property.rs` case by case so both paths build the same model, warnings and features.
 //! Only used by the `reader_proto` benchmark (feature `bench-internals`).
+//!
+//! The whole-file prototype ([`parse_reader`]) also reads the root, assets, layers, masks,
+//! effects and shapes; their readers are child modules of the serde visitors' files
+//! (`proto_root.rs`, `proto_asset.rs`, `proto_layer.rs`, `proto_shape.rs`) so they build the
+//! same raw records and share the same `build` functions. Text, fonts, glyphs and slots are
+//! not read: such files give [`FileResult::Unsupported`].
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
-use super::prim::{Numbers, finite};
+use super::prim::{LooseInt, Numbers, Word, finite};
 use super::property::{
-    EaseHandle, NumericValue, PropValue, RawKeyframe, TrackBuilder, number_value, store_bezier,
-    str_value,
+    EaseHandle, GradientData, GradientRaw, NumericValue, PropValue, RawKeyframe, TrackBuilder,
+    number_value, store_bezier, str_value,
 };
-use super::reader::{Kind, Num, Reader, Result};
-use super::{Ctx, Key, Parse, Seg};
-use crate::model::{Bezier, Property, SlotRef, Vec2, Vector};
+use super::reader::{Kind, Num, ReadError, Reader, Result};
+use super::{Ctx, Key, ObjectOrSkip, Parse, Seg};
+use crate::error::Error;
+use crate::model::{Bezier, Composition, DataRange, Position, Property, SlotRef, Vec2, Vector};
 use crate::options::{Limit, LoadOptions};
 use crate::report::{Feature, Warning, WarningKind};
 
-fn num_f32(cx: &mut Ctx, n: Num) -> Result<f32> {
+pub(crate) fn num_f32(cx: &mut Ctx, n: Num) -> Result<f32> {
     match n {
         Num::Int(v) => Ok(v as f32),
         Num::UInt(v) => Ok(v as f32),
@@ -25,7 +32,7 @@ fn num_f32(cx: &mut Ctx, n: Num) -> Result<f32> {
 }
 
 /// Calls `f` for each key of an object, with the key on the JSON path.
-fn fields<'a>(
+pub(crate) fn fields<'a>(
     cx: &mut Ctx,
     r: &mut Reader<'a>,
     mut f: impl FnMut(&mut Ctx, &mut Reader<'a>, &str) -> Result<()>,
@@ -41,7 +48,7 @@ fn fields<'a>(
     Ok(())
 }
 
-fn skip_rest(r: &mut Reader<'_>, mut first: bool) -> Result<()> {
+pub(crate) fn skip_rest(r: &mut Reader<'_>, mut first: bool) -> Result<()> {
     while r.next_element(&mut first)? {
         r.skip()?;
     }
@@ -49,7 +56,7 @@ fn skip_rest(r: &mut Reader<'_>, mut first: bool) -> Result<()> {
 }
 
 /// A number; also a boolean (0 or 1) or an array (its first element).
-fn f32_value(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<f32> {
+pub(crate) fn f32_value(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<f32> {
     match r.kind()? {
         Kind::Number => {
             let n = r.number()?;
@@ -78,7 +85,7 @@ fn opt_f32(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Option<f32>> {
 }
 
 /// A boolean, or a number (non-zero is true), or null (false).
-fn bool_value(r: &mut Reader<'_>) -> Result<bool> {
+pub(crate) fn bool_value(r: &mut Reader<'_>) -> Result<bool> {
     match r.kind()? {
         Kind::Bool => r.bool(),
         Kind::Number => Ok(match r.number()? {
@@ -126,7 +133,7 @@ fn read_rest(cx: &mut Ctx, r: &mut Reader<'_>, n: &mut Numbers, mut first: bool)
 }
 
 /// A number or an array of numbers.
-fn numbers(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Numbers> {
+pub(crate) fn numbers(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Numbers> {
     match r.kind()? {
         Kind::Number => {
             let n = r.number()?;
@@ -404,7 +411,7 @@ fn keyframe<T: ReadValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<KeyframeOr
 }
 
 /// `k`: a static value or a keyframe list.
-fn k_value<T: ReadValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Property<T>> {
+pub(crate) fn k_value<T: ReadValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Property<T>> {
     match r.kind()? {
         Kind::Number => {
             let n = r.number()?;
@@ -464,10 +471,12 @@ fn k_value<T: ReadValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Property<T>
                             cx.pop();
                             break;
                         }
-                        if let KeyframeOrValue::Keyframe(kf) = keyframe::<T>(cx, r)? {
+                        let kf = keyframe::<T>(cx, r)?;
+                        // As the serde path: the keyframe is added with its index off the path.
+                        cx.pop();
+                        if let KeyframeOrValue::Keyframe(kf) = kf {
                             b.push(cx, kf)?;
                         }
-                        cx.pop();
                         i += 1;
                     }
                     Ok(b.finish(cx))
@@ -479,7 +488,7 @@ fn k_value<T: ReadValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Property<T>
 }
 
 /// `x` (expression) and `sid` (slot), shared by every property.
-fn common_key(cx: &mut Ctx, r: &mut Reader<'_>, key: &str) -> Result<()> {
+pub(crate) fn common_key(cx: &mut Ctx, r: &mut Reader<'_>, key: &str) -> Result<()> {
     match key {
         "x" => {
             match r.kind()? {
@@ -545,6 +554,394 @@ pub(crate) fn property<T: ReadValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result
         }
         Property::Static(T::fallback())
     }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Whole-file prototype: the reader's counterpart of `Parse`.
+
+/// Mirrors [`Parse`] for the reader: something read from a JSON value with the context.
+pub(crate) trait Read: Sized {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self>;
+}
+
+/// Reads a `T` (the reader's `value`).
+pub(crate) fn read<T: Read>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<T> {
+    T::read(cx, r)
+}
+
+/// Calls `f` for each element of an array, with its index on the JSON path.
+pub(crate) fn elements<'a>(
+    cx: &mut Ctx,
+    r: &mut Reader<'a>,
+    mut f: impl FnMut(&mut Ctx, &mut Reader<'a>) -> Result<()>,
+) -> Result<()> {
+    r.begin_array()?;
+    let mut first = true;
+    let mut i = 0;
+    loop {
+        cx.push_index(i);
+        if !r.next_element(&mut first)? {
+            cx.pop();
+            return Ok(());
+        }
+        f(cx, r)?;
+        cx.pop();
+        i += 1;
+    }
+}
+
+/// Fails unless the next value is an object (as serde_json's `deserialize_map`).
+pub(crate) fn expect_object(r: &mut Reader<'_>, what: &'static str) -> Result<()> {
+    if r.kind()? == Kind::Object {
+        Ok(())
+    } else {
+        Err(r.wrong_type(what))
+    }
+}
+
+fn num_string(n: Num) -> String {
+    match n {
+        Num::Int(v) => v.to_string(),
+        Num::UInt(v) => v.to_string(),
+        Num::Float(v) => v.to_string(),
+    }
+}
+
+impl Read for f32 {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        f32_value(cx, r)
+    }
+}
+
+impl Read for i64 {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::Number => match r.number()? {
+                Num::Int(v) => Ok(v),
+                Num::UInt(v) => Ok(i64::try_from(v).unwrap_or(i64::MAX)),
+                Num::Float(v) if v.is_finite() => Ok(v as i64),
+                Num::Float(_) => Err(cx.invalid("number out of range")),
+            },
+            Kind::Bool => Ok(i64::from(r.bool()?)),
+            _ => Err(r.wrong_type("expected an integer")),
+        }
+    }
+}
+
+impl Read for bool {
+    fn read(_cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        bool_value(r)
+    }
+}
+
+impl Read for String {
+    fn read(_cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::String => Ok(r.string()?.into_owned()),
+            Kind::Number => Ok(num_string(r.number()?)),
+            _ => Err(r.wrong_type("expected a string")),
+        }
+    }
+}
+
+impl Read for Word {
+    fn read(_cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::String => Ok(Word::new(&r.string()?)),
+            Kind::Number => Ok(Word::new(&num_string(r.number()?))),
+            _ => Err(r.wrong_type("expected a string")),
+        }
+    }
+}
+
+impl Read for LooseInt {
+    fn read(_cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        Ok(LooseInt(match r.kind()? {
+            Kind::Number => match r.number()? {
+                Num::Int(v) => Some(v),
+                Num::UInt(v) => i64::try_from(v).ok(),
+                Num::Float(v) => v.is_finite().then_some(v as i64),
+            },
+            Kind::Bool => Some(i64::from(r.bool()?)),
+            Kind::String => r.string()?.trim().parse().ok(),
+            Kind::Null => {
+                r.null()?;
+                None
+            }
+            Kind::Array | Kind::Object => {
+                r.skip()?;
+                None
+            }
+        }))
+    }
+}
+
+/// `null` reads as `None`.
+impl<T: Read> Read for Option<T> {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        if r.kind()? == Kind::Null {
+            r.null()?;
+            return Ok(None);
+        }
+        T::read(cx, r).map(Some)
+    }
+}
+
+/// Arrays of `T`, skipping `null` elements; `null` is an empty array.
+impl<T: Read> Read for Vec<T> {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::Null => {
+                r.null()?;
+                return Ok(Vec::new());
+            }
+            Kind::Array => {}
+            _ => return Err(r.wrong_type("expected an array")),
+        }
+        let mut out = Vec::new();
+        elements(cx, r, |cx, r| {
+            if let Some(item) = read::<Option<T>>(cx, r)? {
+                out.push(item);
+            }
+            Ok(())
+        })?;
+        Ok(out)
+    }
+}
+
+impl<T: Read> Read for ObjectOrSkip<T> {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        if r.kind()? == Kind::Object {
+            return T::read(cx, r).map(|t| ObjectOrSkip(Some(t)));
+        }
+        r.skip()?;
+        Ok(ObjectOrSkip(None))
+    }
+}
+
+impl<T: ReadValue> Read for Property<T> {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        property(cx, r)
+    }
+}
+
+fn data_range(start: usize, len: usize) -> DataRange {
+    DataRange {
+        start: u32::try_from(start).unwrap_or(u32::MAX),
+        len: u32::try_from(len).unwrap_or(u32::MAX),
+    }
+}
+
+impl ReadValue for GradientRaw {
+    fn read_seq(cx: &mut Ctx, r: &mut Reader<'_>, first: f32) -> Result<Self> {
+        let start = cx.gradient_data.len();
+        let max = cx.opts.max_gradient_stops.saturating_mul(4);
+        cx.gradient_data.push(first);
+        let mut i = 1;
+        let mut at_first = false;
+        loop {
+            cx.push_index(i);
+            if !r.next_element(&mut at_first)? {
+                cx.pop();
+                break;
+            }
+            // Fast path, as in `read_rest`: a plain number needs no path step.
+            let v = if matches!(r.peek(), Some(b'-' | b'0'..=b'9')) {
+                match r.number()? {
+                    Num::Int(v) => v as f32,
+                    Num::UInt(v) => v as f32,
+                    Num::Float(v) => finite(cx, v)?,
+                }
+            } else {
+                f32_value(cx, r)?
+            };
+            cx.pop();
+            if i >= max {
+                return Err(cx.limit(Limit::GradientStops));
+            }
+            cx.gradient_data.push(v);
+            i += 1;
+        }
+        Ok(GradientRaw(data_range(start, i)))
+    }
+}
+
+impl Read for GradientData {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected gradient data")?;
+        let mut count = -1;
+        let mut stops = None;
+        fields(cx, r, |cx, r, key| {
+            match key {
+                "p" => count = read(cx, r)?,
+                "k" => stops = Some(read(cx, r)?),
+                _ => r.skip()?,
+            }
+            Ok(())
+        })?;
+        Ok(GradientData {
+            count,
+            stops: stops.unwrap_or_default(),
+        })
+    }
+}
+
+impl Read for Position {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::Array => return k_value::<Vec2>(cx, r).map(Position::Combined),
+            Kind::Object => {}
+            _ => return Err(r.wrong_type("expected a position property")),
+        }
+        let mut k: Option<Property<Vec2>> = None;
+        let mut split = false;
+        let (mut x, mut y) = (None, None);
+        fields(cx, r, |cx, r, key| match key {
+            "k" => {
+                k = Some(k_value::<Vec2>(cx, r)?);
+                Ok(())
+            }
+            "s" => {
+                split = bool_value(r)?;
+                Ok(())
+            }
+            // `x` is the X property of a split position, or an expression string.
+            "x" => match r.kind()? {
+                Kind::String => {
+                    if !r.string()?.trim().is_empty() {
+                        cx.feature(Feature::Expressions);
+                        cx.report.expression_count = cx.report.expression_count.saturating_add(1);
+                    }
+                    Ok(())
+                }
+                Kind::Object => {
+                    x = Some(property::<f32>(cx, r)?);
+                    Ok(())
+                }
+                Kind::Null => r.null(),
+                _ => Err(r.wrong_type("expected a property or an expression")),
+            },
+            "y" => {
+                y = Some(property::<f32>(cx, r)?);
+                Ok(())
+            }
+            "z" => {
+                cx.feature(Feature::ThreeD);
+                r.skip()
+            }
+            _ => common_key(cx, r, key),
+        })?;
+        if split || (k.is_none() && (x.is_some() || y.is_some())) {
+            cx.feature(Feature::SplitPosition);
+            return Ok(Position::Split {
+                x: x.unwrap_or_default(),
+                y: y.unwrap_or_default(),
+            });
+        }
+        let k = k.unwrap_or_default();
+        if k.track().is_some_and(|t| !t.spatial.is_empty()) {
+            cx.feature(Feature::SpatialTangents);
+        }
+        Ok(Position::Combined(k))
+    }
+}
+
+/// Parses a whole file with the reader, as [`super::parse`] does with serde_json: same input
+/// checks, same UTF-8 repair, same validation afterwards.
+fn parse_reader(input: &[u8], options: &LoadOptions) -> FileResult {
+    if input.len() > options.max_input_bytes {
+        return FileResult::Err(Error::LimitExceeded {
+            limit: Limit::InputBytes,
+            max: options.max_input_bytes as u64,
+            offset: Some(options.max_input_bytes),
+            path: String::new(),
+        });
+    }
+    let (body, skipped) = match input.strip_prefix(b"\xEF\xBB\xBF") {
+        Some(rest) => (rest, 3),
+        None => (input, 0),
+    };
+    let mut cx = Ctx::new(*options);
+    let repaired;
+    let text = match core::str::from_utf8(body) {
+        Ok(text) => text,
+        Err(_) => {
+            let (fixed, bad) = super::repair_utf8(body);
+            for _ in 0..bad {
+                cx.warn(WarningKind::InvalidUtf8);
+            }
+            repaired = fixed;
+            match core::str::from_utf8(&repaired) {
+                Ok(t) => t,
+                Err(e) => {
+                    return FileResult::Err(Error::Syntax {
+                        offset: e.valid_up_to().saturating_add(skipped),
+                        path: String::new(),
+                        message: "invalid UTF-8".into(),
+                    });
+                }
+            }
+        }
+    };
+    let mut r = Reader::new(text);
+    let result = read::<super::RawRoot>(&mut cx, &mut r).and_then(|root| {
+        r.end()?;
+        Ok(root)
+    });
+    let offset = r.offset().saturating_add(skipped);
+    match result {
+        Ok(root) => match crate::validate::finish(cx, root) {
+            Ok(c) => FileResult::Ok(c),
+            Err(e) => FileResult::Err(e),
+        },
+        Err(ReadError::Unsupported) => FileResult::Unsupported,
+        Err(ReadError::Stored) => match cx.error.take() {
+            Some(mut e) => {
+                e.set_offset(offset);
+                FileResult::Err(e)
+            }
+            None => FileResult::Err(Error::Syntax {
+                offset,
+                path: cx.path_string(),
+                message: "lottier error".into(),
+            }),
+        },
+        Err(ReadError::Syntax { offset, message }) => FileResult::Err(Error::Syntax {
+            offset: offset.saturating_add(skipped),
+            path: cx.path_string(),
+            message: message.into(),
+        }),
+        Err(ReadError::Type { offset, message }) => FileResult::Err(Error::Invalid {
+            offset: Some(offset.saturating_add(skipped)),
+            path: cx.path_string(),
+            message: message.into(),
+        }),
+    }
+}
+
+/// What parsing a whole file gave. (Not boxed: an allocation would land in the timed region.)
+#[derive(Debug)]
+#[allow(clippy::large_enum_variant)]
+pub enum FileResult {
+    /// Parsed and validated.
+    Ok(Composition),
+    /// Rejected.
+    Err(Error),
+    /// The prototype reader does not read something in the file (text, fonts, glyphs, slots).
+    Unsupported,
+}
+
+/// Parses a whole file with serde_json (`reader == false`, the real parser) or the prototype
+/// reader.
+pub fn parse_file(input: &[u8], opts: &LoadOptions, reader: bool) -> FileResult {
+    if reader {
+        parse_reader(input, opts)
+    } else {
+        match super::parse(input, opts) {
+            Ok(c) => FileResult::Ok(c),
+            Err(e) => FileResult::Err(e),
+        }
+    }
 }
 
 /// Which value type a benchmark snippet holds.

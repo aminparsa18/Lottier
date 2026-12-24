@@ -5,15 +5,28 @@
 //! Needs the property snippets extracted from the corpus (one JSON value per line, files
 //! `f32.jsonl`, `vec2.jsonl`, `vector.jsonl`, `bezier.jsonl`, made by
 //! `benches/reader_proto_snippets.py`) in `$PROTO_SNIPPETS`, by default
-//! `reference/parse-compare/snippets/`; without them it prints a message and exits. Results:
+//! `reference/parse-compare/snippets/`; without them it prints a message and exits.
+//!
+//! Then whole files: every file listed in `reference/parse-compare/files.txt` (one path per
+//! line) is parsed with the real parser (serde_json) and with the prototype reader
+//! (`parse_file`); the results must be identical (same `Composition`, report included, or both
+//! rejected). Files the prototype does not read (text, fonts, glyphs, slots) are left out. The
+//! two paths are then timed per file, alternately, keeping the best time of each.
+//! `PROTO_ONLY=files` skips the snippets, `PROTO_ONLY=snippets` the files. Results:
 //! docs/benchmarks.md.
 
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic, missing_docs)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing,
+    missing_docs
+)]
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use lottier_format::__proto::{Which, parse_all, run};
+use lottier_format::__proto::{FileResult, Which, parse_all, parse_file, run};
 
 fn best_of(rounds: usize, mut f: impl FnMut()) -> Duration {
     let mut best = Duration::MAX;
@@ -27,6 +40,20 @@ fn best_of(rounds: usize, mut f: impl FnMut()) -> Duration {
 
 fn main() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let only = std::env::var("PROTO_ONLY").unwrap_or_default();
+    let mut ok = true;
+    if only != "files" {
+        ok &= snippets(&root);
+    }
+    if only != "snippets" {
+        ok &= files(&root);
+    }
+    if !ok {
+        std::process::exit(1);
+    }
+}
+
+fn snippets(root: &std::path::Path) -> bool {
     let dir = std::env::var_os("PROTO_SNIPPETS")
         .map(PathBuf::from)
         .unwrap_or_else(|| root.join("reference/parse-compare/snippets"));
@@ -43,7 +70,7 @@ fn main() {
                 "reader_proto: no snippets in {} (see the file's doc)",
                 dir.display()
             );
-            return;
+            return true;
         };
         data.push((which, name, text));
     }
@@ -112,25 +139,148 @@ fn main() {
         total_reader.as_secs_f64() / total_serde.as_secs_f64()
     );
 
-    // 3. Share of full-file parse time spent on these properties (serde path).
-    let list = root.join("reference/parse-compare/files.txt");
-    if let Ok(list) = std::fs::read_to_string(list) {
-        let files: Vec<Vec<u8>> = list.lines().filter_map(|p| std::fs::read(p).ok()).collect();
-        let opts = lottier_format::LoadOptions::default();
-        let full = best_of(rounds, || {
-            for f in &files {
-                let _ = std::hint::black_box(lottier_format::parse_json(f, &opts));
+    all_same
+}
+
+/// Time of one call, best of `reps` alternating with the other path (done by the caller).
+fn time_once(f: impl FnOnce()) -> Duration {
+    let t = Instant::now();
+    f();
+    t.elapsed()
+}
+
+fn files(root: &std::path::Path) -> bool {
+    let Ok(list) = std::fs::read_to_string(root.join("reference/parse-compare/files.txt")) else {
+        eprintln!("reader_proto: no reference/parse-compare/files.txt (see the file's doc)");
+        return true;
+    };
+    let files: Vec<(String, Vec<u8>)> = list
+        .lines()
+        .filter_map(|p| Some((p.to_string(), std::fs::read(p).ok()?)))
+        .collect();
+
+    let opts = lottier_format::LoadOptions::default();
+    // 1. Same result on every file the prototype reads.
+    let (mut unsupported, mut same_ok, mut same_err, mut differ) = (0, 0, 0, 0);
+    let mut timed: Vec<&(String, Vec<u8>)> = Vec::new();
+    for f in &files {
+        let a = parse_file(&f.1, &opts, false);
+        let b = parse_file(&f.1, &opts, true);
+        match (&a, &b) {
+            (_, FileResult::Unsupported) => unsupported += 1,
+            (FileResult::Ok(x), FileResult::Ok(y)) if x == y => {
+                same_ok += 1;
+                timed.push(f);
             }
+            (FileResult::Err(_), FileResult::Err(_)) => same_err += 1,
+            _ => {
+                if differ < 5 {
+                    let short = |r: &FileResult| match r {
+                        FileResult::Ok(_) => "Ok".to_string(),
+                        FileResult::Err(e) => format!("Err({e})"),
+                        FileResult::Unsupported => "Unsupported".to_string(),
+                    };
+                    eprintln!(
+                        "  differs: {}\n    serde:  {}\n    reader: {}",
+                        f.0,
+                        short(&a),
+                        short(&b)
+                    );
+                }
+                differ += 1;
+            }
+        }
+    }
+    println!(
+        "\nfiles   {} read: {same_ok} same model, {same_err} rejected by both, {differ} differ, \
+         {unsupported} not read by the prototype (text, fonts, glyphs, slots)",
+        files.len()
+    );
+
+    // 2. Timing: per file, alternate the two paths and keep the best of each.
+    let mut rows = Vec::new();
+    for f in &timed {
+        let (mut s, mut r) = (Duration::MAX, Duration::MAX);
+        let est = time_once(|| {
+            std::hint::black_box(parse_file(&f.1, &opts, false));
         });
+        let reps = ((5e-3 / est.as_secs_f64().max(1e-7)) as usize).clamp(3, 200);
+        for _ in 0..reps {
+            s = s.min(time_once(|| {
+                std::hint::black_box(parse_file(&f.1, &opts, false));
+            }));
+            r = r.min(time_once(|| {
+                std::hint::black_box(parse_file(&f.1, &opts, true));
+            }));
+        }
+        rows.push((f.0.as_str(), f.1.len(), s, r));
+    }
+    if rows.is_empty() {
+        return differ == 0;
+    }
+    let total_s: Duration = rows.iter().map(|x| x.2).sum();
+    let total_r: Duration = rows.iter().map(|x| x.3).sum();
+    let mut ratios: Vec<f64> = rows
+        .iter()
+        .map(|x| x.3.as_secs_f64() / x.2.as_secs_f64())
+        .collect();
+    ratios.sort_by(f64::total_cmp);
+    let pct = |p: f64| ratios[((ratios.len() - 1) as f64 * p).round() as usize];
+    println!(
+        "whole   {} files: serde {:.2} ms, reader {:.2} ms, total ratio {:.3}; per-file ratio \
+         median {:.3}, p10 {:.3}, p90 {:.3}, min {:.3}, max {:.3}",
+        rows.len(),
+        total_s.as_secs_f64() * 1e3,
+        total_r.as_secs_f64() * 1e3,
+        total_r.as_secs_f64() / total_s.as_secs_f64(),
+        pct(0.5),
+        pct(0.1),
+        pct(0.9),
+        ratios[0],
+        ratios[ratios.len() - 1]
+    );
+    for (lo, hi, name) in [
+        (0, 10_000, "under 10 KB"),
+        (10_000, 100_000, "10-100 KB"),
+        (100_000, 1_000_000, "100 KB-1 MB"),
+        (1_000_000, usize::MAX, "1 MB and over"),
+    ] {
+        let mut r: Vec<f64> = rows
+            .iter()
+            .filter(|x| x.1 >= lo && x.1 < hi)
+            .map(|x| x.3.as_secs_f64() / x.2.as_secs_f64())
+            .collect();
+        if r.is_empty() {
+            continue;
+        }
+        r.sort_by(f64::total_cmp);
         println!(
-            "\nfull parse of {} corpus files: {:.2} ms; these properties (serde): {:.2} ms = {:.0}%",
-            files.len(),
-            full.as_secs_f64() * 1e3,
-            total_serde.as_secs_f64() * 1e3,
-            total_serde.as_secs_f64() / full.as_secs_f64() * 100.0
+            "whole   {name:13} {:4} files: median ratio {:.3}",
+            r.len(),
+            r[r.len() / 2]
         );
     }
-    if !all_same {
-        std::process::exit(1);
+    for want in [
+        "rlottie/example/resource/loading.json",
+        "lottie-web/test/animations/monster.json",
+        "issue_1403.json",
+        "skottie-invert-effect.json",
+    ] {
+        if let Some(x) = rows.iter().find(|x| x.0.ends_with(want)) {
+            println!(
+                "whole   {want}: serde {:.1} us, reader {:.1} us, ratio {:.3}",
+                x.2.as_secs_f64() * 1e6,
+                x.3.as_secs_f64() * 1e6,
+                x.3.as_secs_f64() / x.2.as_secs_f64()
+            );
+        }
     }
+    if let Ok(out) = std::env::var("PROTO_TSV") {
+        let mut tsv = String::new();
+        for x in &rows {
+            tsv += &format!("{}\t{}\t{}\t{}\n", x.0, x.1, x.2.as_nanos(), x.3.as_nanos());
+        }
+        let _ = std::fs::write(out, tsv);
+    }
+    differ == 0
 }

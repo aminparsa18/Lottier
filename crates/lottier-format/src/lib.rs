@@ -37,7 +37,9 @@ pub use error::Error;
 #[cfg(feature = "bench-internals")]
 #[doc(hidden)]
 pub mod __proto {
-    pub use crate::parse::proto::{AnyProp, Outcome, Which, parse_all, run};
+    pub use crate::parse::proto::{
+        AnyProp, FileResult, Outcome, Which, parse_all, parse_file, run,
+    };
 }
 pub use model::Composition;
 pub use options::{Limit, LoadOptions};
