@@ -31,6 +31,14 @@ pub mod report;
 mod validate;
 
 pub use error::Error;
+
+/// Prototype of a hand-written JSON reader, for the `reader_proto` benchmark only. Not part of
+/// the API.
+#[cfg(feature = "bench-internals")]
+#[doc(hidden)]
+pub mod __proto {
+    pub use crate::parse::proto::{AnyProp, Outcome, Which, parse_all, run};
+}
 pub use model::Composition;
 pub use options::{Limit, LoadOptions};
 pub use report::{Feature, FeatureReport, Warning, WarningKind};

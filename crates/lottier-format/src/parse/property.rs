@@ -350,8 +350,8 @@ impl<'de> Visitor<'de> for PointsSeed<'_, '_> {
 /// An easing handle: `{"x": n | [n...], "y": n | [n...]}`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct EaseHandle {
-    x: Numbers,
-    y: Numbers,
+    pub x: Numbers,
+    pub y: Numbers,
 }
 
 impl FromMap for EaseHandle {
@@ -402,15 +402,15 @@ fn easing(out: &EaseHandle, inn: &EaseHandle, axis: &mut Vec<CubicEase>) -> Easi
 }
 
 /// One keyframe as written in the file.
-struct RawKeyframe<T> {
-    t: Option<f32>,
-    s: Option<T>,
-    e: Option<T>,
-    hold: bool,
-    o: Option<EaseHandle>,
-    i: Option<EaseHandle>,
-    to: Option<Vec2>,
-    ti: Option<Vec2>,
+pub(crate) struct RawKeyframe<T> {
+    pub t: Option<f32>,
+    pub s: Option<T>,
+    pub e: Option<T>,
+    pub hold: bool,
+    pub o: Option<EaseHandle>,
+    pub i: Option<EaseHandle>,
+    pub to: Option<Vec2>,
+    pub ti: Option<Vec2>,
 }
 
 impl<T> Default for RawKeyframe<T> {
@@ -600,11 +600,11 @@ impl<'de, T: PropValue> Visitor<'de> for ValueSeed<'_, T> {
     }
 }
 
-fn number_value<T: PropValue, E: de::Error>(cx: &mut Ctx, v: f32) -> Result<T, E> {
+pub(crate) fn number_value<T: PropValue, E: de::Error>(cx: &mut Ctx, v: f32) -> Result<T, E> {
     T::from_number(cx, v).ok_or_else(|| cx.invalid("unexpected number"))
 }
 
-fn str_value<T: PropValue, E: de::Error>(cx: &mut Ctx, v: &str) -> Result<T, E> {
+pub(crate) fn str_value<T: PropValue, E: de::Error>(cx: &mut Ctx, v: &str) -> Result<T, E> {
     T::from_str(cx, v).ok_or_else(|| cx.invalid("unexpected string"))
 }
 
@@ -671,7 +671,7 @@ impl<'de, T: PropValue> Visitor<'de> for FirstSeed<'_, T> {
 }
 
 /// Builds a [`Track`] from keyframes as they are read.
-struct TrackBuilder<T> {
+pub(crate) struct TrackBuilder<T> {
     track: Track<T>,
     prev_end: Option<T>,
     /// Keyframes at the start that had no value yet.
@@ -680,7 +680,7 @@ struct TrackBuilder<T> {
 }
 
 impl<T: PropValue> TrackBuilder<T> {
-    fn new() -> Self {
+    pub fn new() -> Self {
         Self {
             track: Track {
                 times: Vec::new(),
@@ -695,7 +695,7 @@ impl<T: PropValue> TrackBuilder<T> {
         }
     }
 
-    fn push<E: de::Error>(&mut self, cx: &mut Ctx, kf: RawKeyframe<T>) -> Result<(), E> {
+    pub fn push<E: de::Error>(&mut self, cx: &mut Ctx, kf: RawKeyframe<T>) -> Result<(), E> {
         cx.count(Limit::Keyframes, 1)?;
         let t = &mut self.track;
         let time = match kf.t {
@@ -750,7 +750,7 @@ impl<T: PropValue> TrackBuilder<T> {
         Ok(())
     }
 
-    fn finish(self, cx: &mut Ctx) -> Property<T> {
+    pub fn finish(self, cx: &mut Ctx) -> Property<T> {
         let mut t = self.track;
         match t.times.len() {
             0 => {
