@@ -1,0 +1,19 @@
+[package]
+name = "lottier"
+description = "A Lottie animation renderer: parse .json, .tgs and .lottie files and render frames into a pixel buffer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["std"]
+std = ["lottier-geom/std", "lottier-format/std", "lottier-raster/std"]
+
+[dependencies]
+lottier-geom.workspace = true
+lottier-format.workspace = true
+lottier-raster.workspace = true
+
+[lints]
+workspace = true

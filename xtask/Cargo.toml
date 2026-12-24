@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+description = "Development tasks for Lottier: corpus download, golden images, benchmarks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true

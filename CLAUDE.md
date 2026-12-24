@@ -11,7 +11,7 @@ rlottie, safe on untrusted input, and free of global state.
 **[planning.md](planning.md) is the source of truth** for goals, architecture, feature scope,
 decisions and milestones. Read the relevant section before starting work, and keep it current in
 the same change:
-- a finished milestone item is **deleted** from "Milestones" (git history keeps the record);
+- a finished milestone is **marked "✅ Done"** in its heading in "Milestones", not deleted;
 - an "Open decision" that gets settled moves to "Decisions" with its reason;
 - a hard-to-reverse architecture decision also gets `docs/adr/NNNN-title.md` (numbered, never
   edited afterwards; a changed decision gets a new ADR that supersedes the old one).
@@ -31,16 +31,23 @@ rlottie is a reference for behaviour, edge cases and speed, not code to translat
 - When behaviour is unclear, the order of authority is: the Lottie spec
   (https://lottie.github.io/lottie-spec/), then lottie-web, then rlottie/Skottie.
 
-## Layout (planned; see planning.md §3.2)
+## Layout (see planning.md §3.2)
 
+Exists now (M0 skeleton, all empty):
 ```
 crates/lottier-geom     f32 geometry: paths, transforms, beziers, flattening, stroking, dashing, trim
 crates/lottier-format   data model + parser, FeatureReport, LoadOptions limits, .tgs/.lottie containers
+crates/lottier-raster   coverage rasterizer, span masks, compositing, gradients; unsafe only in src/simd.rs
+crates/lottier          public facade: Composition, Player, Surface, Error;
+                        scene evaluation lives in src/scene.rs until it is split into lottier-scene
+xtask/                  corpus, golden images, benchmarks (`cargo xtask`, alias in .cargo/config.toml)
+```
+
+Planned:
+```
 crates/lottier-scene    load-time compile + per-frame evaluation -> backend-neutral display list
-crates/lottier-raster   coverage rasterizer, span masks, compositing, gradients, SIMD (only place with unsafe)
-crates/lottier          public facade: Composition, Player, Surface, Error
 crates/lottier-capi     C API (cbindgen)            crates/lottier-cli   `lottier` command line tool
-crates/lottier-wasm     wasm-bindgen bindings       xtask/               corpus, golden images, benchmarks
+crates/lottier-wasm     wasm-bindgen bindings
 tests/fixtures/         small hand-written one-feature Lottie files (our own; no licence questions)
 corpus/manifest.toml    public animations with source URL + licence; downloaded, committed only if licence allows
 fuzz/                   cargo-fuzz targets
@@ -55,7 +62,11 @@ cargo test --workspace
 cargo test -p lottier-geom stroke          # one crate, tests matching a name
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
-cargo +nightly fuzz run parse              # fuzz targets live in fuzz/
+cargo deny check                           # licences, advisories, sources (deny.toml)
+cargo build --target wasm32-unknown-unknown --no-default-features \
+  -p lottier-geom -p lottier-format -p lottier-raster -p lottier   # proves the no_std build
+cargo +nightly fuzz run parse              # fuzz targets live in fuzz/ (from M1)
+# xtask subcommands are stubs until their milestone (corpus M1, golden M4, bench-compare M6)
 cargo xtask corpus                         # download the test corpus
 cargo xtask golden [--update]              # compare against reference renders; HTML report in out/
 cargo xtask bench-compare                  # speed table vs rlottie and tlottie

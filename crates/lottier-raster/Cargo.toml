@@ -1,0 +1,15 @@
+[package]
+name = "lottier-raster"
+description = "Coverage rasterizer, span masks and compositing for Lottier"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["std"]
+# Run-time CPU feature detection (AVX2) will need std.
+std = []
+
+[lints]
+workspace = true

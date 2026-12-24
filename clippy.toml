@@ -1,0 +1,6 @@
+# The panic-related lints in Cargo.toml's [workspace.lints.clippy] guard code that handles file
+# data. Tests are allowed to unwrap, expect, panic and index.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
