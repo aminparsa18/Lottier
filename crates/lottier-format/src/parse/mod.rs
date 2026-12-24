@@ -46,7 +46,27 @@ pub fn parse(input: &[u8], options: &LoadOptions) -> Result<Composition, Error> 
         None => (input, 0),
     };
     let mut cx = Ctx::new(*options);
-    let mut de = serde_json::Deserializer::from_slice(body);
+    // The whole input is checked for UTF-8 once, so serde_json's `&str` reader does not check
+    // every string again. Invalid bytes are replaced with `?` (one byte for one, so offsets in
+    // errors stay exact) and reported, as browsers decode such files with replacement
+    // characters and lottie-web plays them.
+    let repaired;
+    let text = match core::str::from_utf8(body) {
+        Ok(text) => text,
+        Err(_) => {
+            let (fixed, bad) = repair_utf8(body);
+            for _ in 0..bad {
+                cx.warn(WarningKind::InvalidUtf8);
+            }
+            repaired = fixed;
+            core::str::from_utf8(&repaired).map_err(|e| Error::Syntax {
+                offset: e.valid_up_to().saturating_add(skipped),
+                path: String::new(),
+                message: "invalid UTF-8".into(),
+            })?
+        }
+    };
+    let mut de = serde_json::Deserializer::from_str(text);
     let result = Seed::<RawRoot>::new(&mut cx)
         .deserialize(&mut de)
         .and_then(|root| {
@@ -56,6 +76,32 @@ pub fn parse(input: &[u8], options: &LoadOptions) -> Result<Composition, Error> 
     match result {
         Ok(root) => crate::validate::finish(cx, root),
         Err(e) => Err(cx.into_error(&e, body, skipped)),
+    }
+}
+
+/// Copies `bytes` with every byte that is not part of valid UTF-8 replaced by `?`; also returns
+/// the number of invalid sequences.
+fn repair_utf8(bytes: &[u8]) -> (Vec<u8>, usize) {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    let mut bad = 0;
+    loop {
+        let e = match core::str::from_utf8(rest) {
+            Ok(valid) => {
+                out.extend_from_slice(valid.as_bytes());
+                return (out, bad);
+            }
+            Err(e) => e,
+        };
+        let Some((valid, after)) = rest.split_at_checked(e.valid_up_to()) else {
+            return (out, bad);
+        };
+        out.extend_from_slice(valid);
+        // `None`: the input ends inside a sequence, so the rest is invalid.
+        let n = e.error_len().unwrap_or(after.len()).max(1);
+        out.extend(core::iter::repeat_n(b'?', n.min(after.len())));
+        bad += 1;
+        rest = after.get(n..).unwrap_or(&[]);
     }
 }
 

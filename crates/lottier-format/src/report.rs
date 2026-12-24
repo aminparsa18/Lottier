@@ -240,6 +240,8 @@ pub enum WarningKind {
     SplitShapePosition,
     /// The canvas is 0 pixels wide or high.
     EmptyCanvas,
+    /// The file is not valid UTF-8; each invalid byte was read as `?`.
+    InvalidUtf8,
 }
 
 impl WarningKind {
@@ -272,6 +274,7 @@ impl WarningKind {
             Self::MissingLayerType => "layer has no type; kept as unknown",
             Self::SplitShapePosition => "split position on a shape; 0 used",
             Self::EmptyCanvas => "canvas has zero width or height",
+            Self::InvalidUtf8 => "invalid UTF-8; invalid bytes read as '?'",
         }
     }
 }

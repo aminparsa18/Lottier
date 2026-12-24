@@ -18,3 +18,10 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - `lottier-cli`: `lottier info <file> [--json]`.
 - Workspace skeleton: `lottier`, `lottier-geom`, `lottier-format` and `lottier-raster` crates,
   with no public API yet.
+- `lottier-format`: `WarningKind::InvalidUtf8`.
+
+### Changed
+- `lottier-format`: input that is not valid UTF-8 is no longer rejected when the bad bytes are
+  inside strings; each invalid byte is read as `?` and reported as `WarningKind::InvalidUtf8`
+  (lottie-web plays such files). Invalid bytes outside strings are still a syntax error at the
+  same offset.
