@@ -5,6 +5,7 @@ members = [
     "crates/lottier-format",
     "crates/lottier-raster",
     "crates/lottier",
+    "crates/lottier-cli",
     "xtask",
 ]
 
