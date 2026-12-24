@@ -163,6 +163,49 @@ divan after the pass (fastest; medians on a busy machine are less reliable): `co
 `sample/median` 72.7 µs (was 80.2), `sample/smallest` 2.72 µs (was 2.90),
 `sample/text_heavy` 1.29 ms (was 1.39), `sample/shape_heavy` 3.29 ms (was 3.59).
 
+## Hand-written reader prototype (2026-12-25, branch `json-reader-proto`)
+
+The question (D6): would a hand-written JSON reader be worth replacing serde_json for? Before
+rewriting the parser, a prototype reader (`parse/reader.rs`) and a port of only the hottest
+path, properties and keyframes (`parse/proto.rs`), were measured against the current serde
+path on the same input.
+
+Method: every `f32`, `Vec2`, `Vector` and `Bezier` property in the corpus was extracted as a
+standalone snippet (`benches/reader_proto_snippets.py`; 132,246 snippets, 22.6 MB). Each
+snippet is parsed by both paths into the same model with the same `Ctx` (limits, JSON path,
+warnings, features), and the results are compared: **all 132,246 give identical results**
+(property, point buffer, warnings, features, slots). Then both paths parse all snippets,
+alternately, 7 rounds, best time kept
+(`cargo bench -p lottier-format --features bench-internals --bench reader_proto`).
+
+| Step | f32 | Vec2 | Vector | Bezier | All properties |
+|---|---:|---:|---:|---:|---:|
+| reader, same structure as the serde visitors | 0.83 | 0.91 | 0.97 | 1.00 | 0.96 |
+| ...numbers read in one pass | 0.88 | 0.83 | 0.82 | 0.91 | 0.89 |
+| ...plain `[x, y]` points read in one step | 0.87 | 0.81 | 0.88 | 0.72 | 0.77 |
+| ...plain numbers in arrays without a path step | **0.81** | **0.75** | **0.77** | **0.71** | **0.74** |
+
+(Time of the reader path divided by the serde path; below 1 is faster.)
+
+What it shows:
+
+- **Replacing the tokenizer alone gains little** (first row: 4%). serde_json's number and
+  string reading is fast, and its visitor calls are mostly inlined away.
+- **The gain comes from fast paths for Lottie's common shapes**, which a peek-based reader makes
+  cheap: a plain `[x, y]` point or a plain number in an array is read in one step, skipping the
+  general machinery (type dispatch, the `Numbers` buffer, a JSON-path step per element). The
+  general code still handles everything else, and the path is still recorded where an error or
+  warning can happen, so results stay identical.
+- Properties are about 70% of whole-file parse time (162.5 ms of 230.1 ms for the corpus through
+  serde). At 26% faster, that projects to **about 19% off whole-file parsing**, before any fast
+  path outside properties (layers, shapes, keys). Applied evenly, that would put the per-file
+  median at about 0.92x rlottie and 1.02x tlottie. This is a projection, not a measurement.
+
+What a switch would involve: port the remaining visitors (layers, shapes, assets, text, effects,
+composition) to the reader, keep error messages and byte offsets (the reader knows exact byte
+positions), and add a differential fuzz target (serde path vs reader on the same input) before
+removing the serde path. It would replace D6 with a new ADR.
+
 ## divan benchmarks
 
 `cargo bench -p lottier-format --bench parse` runs:
