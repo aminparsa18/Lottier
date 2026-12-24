@@ -4,6 +4,10 @@ Cargo.lock.bak
 /reference/
 /fuzz/artifacts/
 /fuzz/corpus/
+/fuzz/target/
+/fuzz/logs/
+# Downloaded corpus files (corpus/manifest.toml lists them; `cargo xtask corpus` fetches them).
+/corpus/cache/
 /out/
 *.profraw
 .DS_Store
