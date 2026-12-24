@@ -95,6 +95,9 @@ pub(crate) struct Ctx {
     n_effects: usize,
     /// Reused buffers for the vertex, in-tangent and out-tangent arrays of one bezier.
     pub scratch: [Vec<Vec2>; 3],
+    /// Emptied buffers for shape lists being read (one is in use per nesting level), reused so
+    /// a list does not allocate.
+    pub shape_lists: Vec<Vec<Shape>>,
 }
 
 impl Ctx {
@@ -120,6 +123,7 @@ impl Ctx {
             n_masks: 0,
             n_effects: 0,
             scratch: [Vec::new(), Vec::new(), Vec::new()],
+            shape_lists: Vec::new(),
         }
     }
 

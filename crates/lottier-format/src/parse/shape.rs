@@ -14,6 +14,7 @@ use core::fmt;
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 
 use super::layer::RawTransform;
+use super::prim::Word;
 use super::property::{GradientData, convert};
 use super::{Ctx, FromMap, Parse, elements, fields, skip, value};
 use crate::model::{
@@ -37,12 +38,14 @@ impl Parse for ShapeList {
                 f.write_str("an array of shape items")
             }
             fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<ShapeList, A::Error> {
-                let mut items = Vec::new();
+                let mut items = self.0.shape_lists.pop().unwrap_or_default();
                 elements::<Option<Shape>, A>(self.0, &mut seq, |_, s| {
                     items.extend(s);
                     Ok(())
                 })?;
-                Ok(ShapeList(append(self.0, items)))
+                let range = append(self.0, &mut items);
+                self.0.shape_lists.push(items);
+                Ok(ShapeList(range))
             }
             fn visit_unit<E: de::Error>(self) -> Result<ShapeList, E> {
                 Ok(ShapeList(ShapeRange::default()))
@@ -52,11 +55,11 @@ impl Parse for ShapeList {
     }
 }
 
-/// Moves finished items into the arena so a list's items are contiguous.
-fn append(cx: &mut Ctx, items: Vec<Shape>) -> ShapeRange {
+/// Moves finished items into the arena so a list's items are contiguous, leaving `items` empty.
+fn append(cx: &mut Ctx, items: &mut Vec<Shape>) -> ShapeRange {
     let start = u32::try_from(cx.shapes.len()).unwrap_or(u32::MAX);
     let len = u32::try_from(items.len()).unwrap_or(u32::MAX);
-    cx.shapes.extend(items);
+    cx.shapes.append(items);
     ShapeRange { start, len }
 }
 
@@ -163,8 +166,8 @@ impl FromMap for Dash {
         fields(cx, &mut map, |cx, map, key| {
             match key {
                 "n" => {
-                    let n: Option<String> = value(cx, map)?;
-                    kind = match n.as_deref() {
+                    let n: Option<Word> = value(cx, map)?;
+                    kind = match n.as_ref().map(Word::as_str) {
                         Some("d") | None => DashKind::Dash,
                         Some("g") => DashKind::Gap,
                         Some("o") => DashKind::Offset,
@@ -188,7 +191,7 @@ super::parse_map!(Dash);
 /// Every key any shape item can have.
 #[derive(Default)]
 struct RawShape {
-    ty: Option<String>,
+    ty: Option<Word>,
     name: Option<String>,
     match_name: Option<String>,
     hidden: bool,
@@ -475,8 +478,9 @@ fn shape_transform(cx: &mut Ctx, r: &mut RawShape) -> Transform {
 }
 
 fn build<E: de::Error>(cx: &mut Ctx, mut r: RawShape) -> Result<Shape, E> {
-    let ty = r.ty.take().unwrap_or_default();
-    let kind = match ty.as_str() {
+    let ty = r.ty.take();
+    let ty = ty.as_ref().map_or("", Word::as_str);
+    let kind = match ty {
         "gr" => {
             cx.feature(Feature::Group);
             ShapeKind::Group {
@@ -671,7 +675,7 @@ fn build<E: de::Error>(cx: &mut Ctx, mut r: RawShape) -> Result<Shape, E> {
         "no" => ShapeKind::NoStyle,
         _ => {
             cx.feature(Feature::UnknownShape);
-            ShapeKind::Unknown { ty }
+            ShapeKind::Unknown { ty: ty.into() }
         }
     };
     let blend_mode = blend_mode(cx, r.blend_mode);

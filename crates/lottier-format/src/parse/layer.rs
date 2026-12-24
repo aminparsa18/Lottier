@@ -6,7 +6,7 @@ use core::fmt;
 
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 
-use super::prim::{LooseInt, hex_color};
+use super::prim::{LooseInt, Word, hex_color};
 use super::shape::{ShapeList, blend_mode};
 use super::text::RawText;
 use super::{Ctx, FromMap, LayerLinks, ObjectOrSkip, Parse, elements, fields, skip, value};
@@ -104,8 +104,8 @@ impl FromMap for Mask {
                 "nm" => m.name = value(cx, map)?,
                 "inv" => m.inverted = value(cx, map)?,
                 "mode" => {
-                    let mode: Option<String> = value(cx, map)?;
-                    m.mode = match mode.as_deref() {
+                    let mode: Option<Word> = value(cx, map)?;
+                    m.mode = match mode.as_ref().map(Word::as_str) {
                         Some("n") => MaskMode::None,
                         Some("a") => MaskMode::Add,
                         Some("s") => MaskMode::Subtract,
