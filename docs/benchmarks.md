@@ -110,6 +110,59 @@ samples, three of its own type-confusion repros, a few lottie-ios issue files); 
 - Tokenizing share: the Lottier program also times `serde_json::from_slice::<IgnoredAny>` on each
   file with the same method.
 
+## After the first speed pass (2026-12-25, branch `parse-speed`)
+
+Same machine and method as above, but the three parsers were each run twice and the best time
+per file was kept, because the machine was busier (browser and editor running; load average
+about 4). Each change below was measured on its own: the old and new builds ran alternately
+(three rounds each, best time per file), and changes that did not measure were reverted.
+
+| Change | Per-file median | Corpus total | Kept |
+|---|---:|---:|---|
+| base64 decoded four characters at a time (lookup table) | unchanged | -25% (largest file 66.9 -> 13.0 ms) | yes |
+| object keys taken from serde_json's borrowed slice, not re-checked as UTF-8 | -5% | -2.4% | yes |
+| shape `ty` read into an inline string; shape-list buffers reused | within noise | -2.8% (allocations 214k -> 159k) | yes |
+| whole input checked for UTF-8 once, parsed with serde_json's `&str` reader | -5.6% | -6.1% | yes |
+| keyframe-track arrays built in reused buffers | within noise | -1.6% (reallocations 40k -> 28k) | no |
+| JSON-path index updated in place instead of push and pop per element | within noise | +1.4% | no |
+
+Result on the 500 files all three load:
+
+| | Total | Throughput | Per-file median, Lottier / other | Lottier slower on |
+|---|---:|---:|---:|---:|
+| Lottier | 160.1 ms (was 184-193) | 193 MB/s | | |
+| rlottie | 230.1 ms | 134 MB/s | 1.13 (was 1.22-1.24) | 405 of 500 (was 438-446) |
+| tlottie | 176.2 ms | 175 MB/s | 1.26 (was 1.37-1.40) | 384 of 500 (was 405-434) |
+| serde_json into `IgnoredAny` | 51.5 ms | 600 MB/s | | |
+
+- Lottier now has the lowest total, but **it is still slower than both on most files**. The gap
+  is largest on small files: under 10 KB, 1.20x rlottie and 1.38x tlottie; from 100 KB to 1 MB,
+  1.06x and 1.01x.
+- The worst files against tlottie are now small text files with embedded glyph outlines
+  (`Text_*.json` from lottie-ios, up to 6.5x). tlottie does not read text; rlottie is 1.6x faster
+  than Lottier on them.
+- Tokenizing alone is now 32% of Lottier's parse time (per-file median 27%). Allocation and our
+  own bookkeeping no longer show up as large costs (the two reverted changes). What remains is
+  the per-value cost of reading through serde_json's visitor interface (numbers through
+  `deserialize_any`, f64 then f32, every value through a visitor) plus building the model.
+  Closing the rest of the gap likely needs a different JSON reader (D6).
+
+Representative files after the pass (fastest time, µs):
+
+| Role | Lottier | rlottie | tlottie |
+|---|---:|---:|---:|
+| smallest | 2.8 | 1.7 | 0.9 |
+| median | 73.1 | 61.9 | 40.9 |
+| largest (145 embedded JPEGs) | 12,943 | rejected | 5,553 |
+| largest without images | 24,559 | 24,713 | rejected |
+| text-heavy | 1,414 | 1,259 | 1,035 |
+| shape-heavy | 3,458 | 3,078 | 2,623 |
+
+divan after the pass (fastest; medians on a busy machine are less reliable): `corpus/all`
+227.4 ms (was 304.7), `committed` 870 µs (was 980), `sample/largest` 12.9 ms (was 60.7),
+`sample/median` 72.7 µs (was 80.2), `sample/smallest` 2.72 µs (was 2.90),
+`sample/text_heavy` 1.29 ms (was 1.39), `sample/shape_heavy` 3.29 ms (was 3.59).
+
 ## divan benchmarks
 
 `cargo bench -p lottier-format --bench parse` runs:

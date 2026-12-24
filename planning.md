@@ -441,7 +441,10 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   parsing is a measurable part of load time. Errors carry a byte offset (from serde_json's line and
   column) and a JSON path tracked by the visitors. Measured in M1 (docs/benchmarks.md): serde_json's
   tokenizing is about 26% of `parse_json`, so a tokenizer twice as fast would save at most about
-  13%; the simd-json comparison has not been run, and the parser is unchanged.
+  13%; the simd-json comparison has not been run, and the parser is unchanged. After the first
+  speed pass (docs/benchmarks.md, 2026-12-25) tokenizing is 32% of `parse_json` and the per-file
+  median is 1.13x rlottie and 1.26x tlottie; the remaining cost is mostly per value through
+  serde_json's visitor interface, so the tokenizer comparison is now the main open lever.
 - **D7. Static vs animated is decided from the shape of `k`, not from `a`** (decided 2026-12-24),
   as lottie-web does: a number, string, object or array of numbers is static; an array of objects
   is a keyframe list. Colours: 0-255 for exporter versions before 4.1.9 (lottie-web's rule), and
@@ -466,6 +469,13 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   Counts are checked while reading; precomposition depth and instances and compounded repeater
   copies (stacked and nested repeaters multiply) need the whole file and are checked right after
   parsing.
+- **D12. Invalid UTF-8 is read as `?` with a warning, not rejected** (decided 2026-12-25). The
+  whole input is checked for UTF-8 once (so serde_json's `&str` reader can skip checking every
+  string; per-file median -5.6%). Each invalid byte is replaced by `?`, one byte for one, so
+  error offsets stay exact, and `WarningKind::InvalidUtf8` is reported. Reason: browsers decode
+  such files with replacement characters and lottie-web plays them (and rlottie does not check),
+  while before Lottier rejected them only when the bad bytes sat in a string it kept. Invalid
+  bytes outside strings are still a syntax error at the same offset.
 - **D11. Corpus policy** (decided 2026-12-24). `corpus/manifest.toml` pins each source to a commit
   and each file to a SHA-256. Only the Lottie spec's samples (MIT sample code) are committed; the
   rest (lottie-web, Samsung rlottie examples whose individual origins are unclear, lottie-ios,
