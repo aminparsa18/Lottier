@@ -439,7 +439,9 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   Lottie's irregular values and over limits while reading. `simd-json` and a hand-written tokenizer
   are to be compared once parse time has been measured against rlottie and tlottie; switch only if
   parsing is a measurable part of load time. Errors carry a byte offset (from serde_json's line and
-  column) and a JSON path tracked by the visitors.
+  column) and a JSON path tracked by the visitors. Measured in M1 (docs/benchmarks.md): serde_json's
+  tokenizing is about 26% of `parse_json`, so a tokenizer twice as fast would save at most about
+  13%; the simd-json comparison has not been run, and the parser is unchanged.
 - **D7. Static vs animated is decided from the shape of `k`, not from `a`** (decided 2026-12-24),
   as lottie-web does: a number, string, object or array of numbers is static; an array of objects
   is a keyframe list. Colours: 0-255 for exporter versions before 4.1.9 (lottie-web's rule), and
@@ -495,7 +497,7 @@ finished; don't delete it.
   clippy configuration, GitHub Actions CI.
 - Exit: `cargo test --workspace` and CI pass on an empty skeleton.
 
-### M1. Data model and parser
+### M1. Data model and parser ✅ Done
 - Model types for the whole spec (including the parts v1 doesn't render), `Property<T>` and tracks.
 - Parser with the known format variants, `FeatureReport`, `LoadOptions` limits, cycle detection.
 - `cargo-fuzz` target for the parser; seed corpus with the malformed inputs from rlottie history.
@@ -503,7 +505,7 @@ finished; don't delete it.
 - Exit: parses every corpus file or rejects it with a clear error; 1 hour of fuzzing without a
   crash; parse time measured against rlottie.
 
-Status (2026-12-24, branch `m1-model-parser`): in progress.
+Status (2026-12-24, branches `m1-model-parser` and `m1-finish`): done.
 - Done: model for the whole spec (`lottier-format::model`), parser with every known format
   variant (D6-D8), validation (D9), `FeatureReport`, `LoadOptions` limits (D10), 75 fixtures in
   `tests/fixtures/` with one test per variant, limit tests, regression tests from rlottie's crash
@@ -515,8 +517,19 @@ Status (2026-12-24, branch `m1-model-parser`): in progress.
 - Fuzzing: 1 hour per target on 2026-12-24 (macOS x86_64, nightly), no crash: `parse` 36.4
   million runs (14 096 coverage edges), `parse_json` 20.9 million runs (11 108 edges); peak memory
   about 1.1 GB per process with libFuzzer's corpus.
-- Left: parse-speed `divan` benchmark and the one-off comparison with rlottie and tlottie
-  (`docs/benchmarks.md`); a short fuzz job in CI.
+- Parse speed ([docs/benchmarks.md](docs/benchmarks.md)): a `divan` benchmark
+  (`cargo bench -p lottier-format --bench parse`: whole corpus, committed samples, six
+  representative files) and a one-off comparison on the 500 files all three load, same method for
+  each. **Lottier is slower per file**: median 1.22-1.24x Samsung rlottie and 1.37-1.40x tlottie.
+  Its corpus total (184-193 ms) beats rlottie's (236 ms) only because rlottie decodes embedded
+  images; without the 21 image files Lottier is 18% slower in total (175 ms against 148 ms).
+  tlottie: 175-183 ms. Tokenizing (serde_json into `IgnoredAny`) is 26-27% of Lottier's parse
+  time, so most of the cost is in our visitors, model building and validation, not in serde_json
+  (see D6). Known slow spots for M6: base64 `data:` URL decoding (byte at a time, about 130 MB/s;
+  up to 15x tlottie on image-heavy files), a high fixed cost on small files (1.50x tlottie under
+  10 KB), and 8-10% of the time in `malloc`/`free`.
+- CI: a 60-second fuzz run per target (`parse`, `parse_json`) on every push and PR, seeded with
+  `tests/fixtures` and `fuzz/seeds`; artifacts are uploaded on a crash.
 
 ### M2. Geometry
 - Paths, transforms, bezier maths, adaptive flattening, path measuring, trimming.

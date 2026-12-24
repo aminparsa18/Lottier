@@ -38,7 +38,7 @@ Exists now:
 crates/lottier-format   data model (src/model/), JSON parser (src/parse/: one serde visitor per
                         object, a Ctx with arenas, limit counters and the JSON path), validation
                         (src/validate.rs), FeatureReport, LoadOptions limits, Error. tests/: variants,
-                        limits, malformed (rlottie crash fixes), dos (tlottie cases)
+                        limits, malformed (rlottie crash fixes), dos (tlottie cases); benches/parse.rs
 crates/lottier-cli      `lottier info <file> [--json]` (binary name `lottier`; std)
 crates/lottier-geom     f32 geometry (empty until M2)
 crates/lottier-raster   rasterizer (empty until M3); unsafe only in src/simd.rs
@@ -47,7 +47,9 @@ xtask/                  `cargo xtask corpus [--check] [--offline]`; golden and b
 tests/fixtures/         hand-written one-feature Lottie files (our own; no licence questions)
 corpus/manifest.toml    public animations pinned by commit + SHA-256; corpus/files/ committed (spec
                         samples), everything else downloaded into corpus/cache/ (gitignored)
-fuzz/                   cargo-fuzz targets parse, parse_json (own workspace, nightly); seeds in fuzz/seeds
+fuzz/                   cargo-fuzz targets parse, parse_json (own workspace, nightly); seeds in fuzz/seeds;
+                        CI runs each for 60 s
+docs/benchmarks.md      parse-speed comparison with rlottie and tlottie (method, machine, numbers)
 docs/adr/               architecture decision records
 ```
 
@@ -56,7 +58,7 @@ Planned:
 crates/lottier-scene    load-time compile + per-frame evaluation -> backend-neutral display list
 crates/lottier-capi     C API (cbindgen)
 crates/lottier-wasm     wasm-bindgen bindings
-docs/                   guide, benchmarks.md
+docs/                   guide
 ```
 
 ## Commands
@@ -73,6 +75,7 @@ cargo build --target wasm32-unknown-unknown --no-default-features \
 cd fuzz && cargo +nightly fuzz run parse corpus/parse ../tests/fixtures seeds   # or parse_json
 cargo xtask corpus                         # download + verify the corpus into corpus/cache/
 cargo xtask corpus --check                 # ...then parse every file: loads / rejections
+cargo bench -p lottier-format --bench parse  # divan parse speed (corpus needs the cache)
 cargo run -p lottier-cli -- info anim.json [--json]
 # stubs until their milestone:
 cargo xtask golden [--update]              # M4: compare against reference renders; report in out/
