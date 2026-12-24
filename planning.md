@@ -1,0 +1,415 @@
+# Lottier: planning
+
+Lottier is a Lottie animation renderer written from scratch in Rust. It is not a port of
+[rlottie](https://github.com/Samsung/rlottie). We read rlottie, the
+[Lottie specification](https://lottie.github.io/lottie-spec/), lottie-web and Skottie to understand
+the format and its edge cases, then design our own architecture with the goal of being faster,
+safer on untrusted input, and easier to embed.
+
+This file is the single source of truth for scope, architecture, decisions and milestones. Keep it
+current: when a milestone item is done, delete it from the "Milestones" section (git history keeps
+the record), and when a decision is made, move it from "Open decisions" into "Decisions".
+
+---
+
+## 1. Goals and non-goals
+
+### Goals
+1. **Correct rendering** of the Lottie features that real-world animations use (stickers, UI
+   animations, illustrations), measured against a reference corpus.
+2. **Faster than rlottie** on the same corpus, same output size, single-threaded, on both
+   aarch64 (Apple Silicon) and x86_64. Target: at least 1.5x faster per frame on median, no file
+   slower than rlottie.
+3. **Lower memory**: one parsed animation shared by any number of players and threads; no per-frame
+   heap allocation once a player has warmed up.
+4. **Safe on untrusted input**: no panics, no unbounded memory or time, no `unsafe` outside a small
+   audited SIMD module. Fuzzed from the first parser commit.
+5. **Easy to embed**: a small Rust API, a C API, WebAssembly, and no global state (no hidden thread
+   pool, no global cache).
+6. **Modular**: the code that works out what the animation looks like at frame N is separate from
+   the code that draws it, so other drawing backends (GPU, tiny-skia, vello) can be added later.
+
+### Non-goals for v1
+- **Expressions** (JavaScript inside Lottie files). Parsed and reported as unsupported. A later
+  optional feature could add them (see Milestone 9).
+- **3D layers and 3D cameras.** 3D keyframes are parsed and their 2D part is used, as rlottie does.
+- **Editing or saving Lottie files.** Lottier reads and renders; it does not write.
+- **Being a player UI.** No windowing, timing loop or audio. Callers ask for frame N and get pixels.
+
+---
+
+## 2. What we learned from rlottie
+
+rlottie's pipeline is: parse JSON (rapidjson, SAX style) into a model; build a tree of render
+items (composition, layers, groups, shapes, paints); for each frame, update the tree (dirty flags,
+rebuild paths), turn each path into run-length coverage spans (a rasterizer derived from FreeType's
+"grays"), then blend those spans into an ARGB32 buffer using pixman-style blend functions with SSE2
+and NEON versions. Masks and track mattes are done by combining span lists or with offscreen
+bitmaps.
+
+What rlottie does well, and we keep in spirit:
+- Span-based (run-length) coverage. It makes masks and mattes cheap: intersecting two span lists is
+  much cheaper than compositing two bitmaps.
+- Dirty flags, so static parts are not rebuilt every frame.
+- Small dependency footprint.
+
+Where we expect to do better:
+
+| Area | rlottie | Lottier plan |
+|---|---|---|
+| Model ownership | Shared pointers everywhere; model and render state are mixed | Immutable, index-based model (`Arc<Composition>`); all per-player state lives in the player |
+| Global state | Global thread pool and global model cache keyed by file path | None. Caching and threading are the caller's choice |
+| Threading | One raster task per path, results collected with futures | No threads by default. Optional parallelism by tile or by frame, which needs much less synchronisation |
+| Static content | Paths rebuilt when dirty flags say so | Static analysis at load: fully static subtrees are rendered once and reused as cached coverage |
+| Keyframe lookup | Search per property per frame | Remember the last keyframe position per property, so normal playback is O(1) |
+| Easing | Cubic bezier solved per evaluation | Precomputed lookup table per easing curve, refined with Newton's method only when needed |
+| Untrusted input | Crash fixes added over time (Telegram's fork carries many more) | No panics by design, explicit limits, fuzzing in CI, cycle detection at load |
+| Pixel formats | ARGB32 premultiplied only | Premultiplied RGBA8 and BGRA8, with an optional unpremultiplied conversion |
+| Backends | CPU only, drawing code tied to the render tree | Display list in between, so the CPU rasterizer is one backend among possible others |
+| Feature reporting | Unsupported features are silently ignored | The parser reports which unsupported features a file uses, so callers can warn or fall back |
+
+Telegram's copy of rlottie is LGPL-2.1 and its code must not be copied. Its list of crash fixes is
+still useful as a list of malformed-input cases to add to our tests and fuzz seeds. Samsung's
+rlottie is MIT (with bundled parts under their own licences); if any algorithm is adapted closely
+from it, credit it in the source file and in `THIRD_PARTY.md`.
+
+---
+
+## 3. Architecture
+
+### 3.1 Pipeline
+
+```
+bytes (.json / .tgs / .lottie)
+   │  lottier-format: decompress (gzip, zip), parse, validate, report unsupported features
+   ▼
+Composition (immutable, Send + Sync, shared with Arc)
+   │  load-time compile: resolve precomps and parents, detect cycles, mark static/animated,
+   │  precompute layer visibility ranges, easing tables, gradient stop tables
+   ▼
+Player (one per playback; owns caches and scratch buffers; Send, not Sync)
+   │  evaluate(frame): interpolate properties, build paths, apply modifiers
+   │  (trim, round corners, offset, repeater, merge), resolve transforms and opacity
+   ▼
+Display list (backend-neutral): fill path / stroke path / push mask / push matte / push layer…
+   │
+   ├──► lottier-raster (our CPU rasterizer)  ← the main backend
+   ├──► tiny-skia backend (tests only, as a second opinion)
+   └──► GPU backends later (vello / wgpu), not in v1
+   ▼
+Surface (caller's pixel buffer: width, height, stride, format)
+```
+
+### 3.2 Crates (Cargo workspace)
+
+| Crate | Role | `no_std` + `alloc` |
+|---|---|---|
+| `lottier-geom` | Points, affine transforms, paths, cubic beziers, flattening, stroking, dashing, path measuring and trimming | yes |
+| `lottier-format` | Lottie data model and parser; `.tgs` (gzip) and dotLottie (zip) containers behind features | yes (containers need `std` or extra crates) |
+| `lottier-scene` | Load-time compile and per-frame evaluation; produces the display list | yes |
+| `lottier-raster` | Coverage rasterizer, span masks, compositing, gradients, image sampling, SIMD | yes |
+| `lottier` | Public facade: `Composition`, `Player`, `Surface`, errors, features | yes |
+| `lottier-capi` | C API (`cbindgen` header), shipped as `cdylib` and `staticlib` | no |
+| `lottier-cli` | `lottier render/info/bench/diff`: PNG frames, APNG/GIF/WebP, feature report | no |
+| `lottier-wasm` | `wasm-bindgen` bindings plus a small JS wrapper | no |
+| `xtask` | Corpus download, golden image generation, benchmarks against rlottie, release chores | no |
+
+Start with `lottier-geom`, `lottier-format`, `lottier-raster` and `lottier`; split
+`lottier-scene` out of `lottier` once its boundary is clear. Bindings come later.
+
+### 3.3 Data model (`lottier-format`)
+- **Arena and indices, not pointers.** Layers, shapes and assets live in `Vec`s inside the
+  `Composition` and refer to each other by typed indices (`LayerId(u32)`, `AssetId(u32)`). No
+  `Rc`/`Arc` inside the model, no cycles, cheap to share.
+- **Properties are enums of static or animated values.**
+  `Property<T> = Static(T) | Animated(Track<T>)`. Most properties in real files are static; the
+  static case costs one branch and no lookup.
+- **Tracks are stored as structure-of-arrays**: keyframe times in one `Vec<f32>`, values in
+  another, easing in a third. Lookups touch less memory.
+- **Shape data (bezier paths) is stored once** in a shared buffer of points, with keyframes
+  pointing into ranges of it, instead of one allocation per keyframe.
+- **Lenient where real files are messy, strict where safety matters.** Accept the known variants
+  (a value given as a number or a one-element array, old and new keyframe layouts, `"s"` arrays
+  versus scalars). Reject or clamp anything that could explode memory or time (see 3.8).
+- **Unknown and unsupported fields are recorded**, not silently dropped, in a `FeatureReport`
+  (for example: expressions present, 3D layer, unsupported effect type, text layer without fonts).
+
+### 3.4 Evaluation (`lottier-scene`)
+- **Load-time compile step** turns the `Composition` into a flat "render program": layers in draw
+  order, parent chains resolved, precomps linked, track mattes paired, and per-node flags for
+  "static", "animated" and "visible in frame range [a, b)".
+- **Per-frame evaluation** walks only nodes visible at that frame. Results that don't change
+  (static transforms, static paths) are computed once and kept in the player.
+- **Cached coverage for static subtrees.** If a whole layer or group is static, including its
+  transform, its rasterized coverage is kept and reused until the output size changes. For typical
+  stickers with static backgrounds this skips most of the drawing work.
+- **Keyframe cursor**: each animated track remembers the index of the last keyframe used.
+  Sequential playback hits the same or next keyframe, so lookup is O(1). Random seeking falls back
+  to binary search.
+- **Modifiers** (trim paths, round corners, offset path, zig-zag, pucker/bloat, twist, repeater,
+  merge paths) are applied in the spec's order on the geometry types from `lottier-geom`.
+- **Dynamic properties.** Callers can override properties by key path (`"**.Fill 1.Color"`), as
+  rlottie and lottie-ios allow. Overrides live in the player, never in the shared composition.
+  Telegram-style colour replacement becomes a special case of this.
+
+### 3.5 Rasterizer (`lottier-raster`)
+- **Coverage, not supersampling.** Curves are flattened to lines with a tolerance in device pixels
+  (0.25 px by default, adaptive by curvature). Lines accumulate signed area and cover per cell,
+  the method used by FreeType, font-rs and stb_truetype, which gives exact anti-aliasing in one pass.
+- **Sparse output.** Coverage comes out as sorted runs (spans) per row, so empty space costs
+  nothing. Both non-zero and even-odd fill rules.
+- **Span masks.** Masks (add, subtract, intersect, difference, with opacity and feather) and track
+  mattes (alpha, inverted alpha, luma, inverted luma) are done as operations on span lists where
+  possible, and fall back to an offscreen layer only when needed (luma mattes, blend modes,
+  layer opacity on overlapping content).
+- **Tiles.** Work is organised in horizontal bands (for example 16 or 32 rows) so the working set
+  stays in L1/L2 cache, and so bands can later be rendered in parallel without locks.
+- **Compositing** on premultiplied 8-bit colour in 16-bit lanes, 4 to 16 pixels at a time.
+  Blend modes from the spec (normal, multiply, screen, overlay…), normal first.
+- **Gradients** (linear and radial, with highlight) use a 256-entry colour table per gradient,
+  rebuilt only when stops change, with opacity stops merged in.
+- **SIMD** in one internal module with a portable scalar version, plus `core::arch` versions for
+  NEON (aarch64), SSE2/AVX2 (x86_64, detected at run time) and SIMD128 (wasm). Every SIMD
+  function has a test that compares it with the scalar version. This module is the only place
+  `unsafe` is allowed.
+
+### 3.6 Public API sketch
+
+```rust
+use lottier::{Composition, Player, Surface, PixelFormat};
+
+let comp = Composition::from_slice(&bytes)?;          // detects JSON / .tgs / .lottie
+println!("{}x{}, {} frames at {} fps", comp.width(), comp.height(),
+         comp.frame_count(), comp.frame_rate());
+for f in comp.feature_report().unsupported() { eprintln!("unsupported: {f}"); }
+
+let mut player = Player::new(comp.clone());           // comp is cheap to clone (Arc)
+player.set_property("**.Fill 1.Color", Color::rgb(1.0, 0.2, 0.2))?;
+
+let mut pixels = vec![0u8; 512 * 512 * 4];
+let mut surface = Surface::new(&mut pixels, 512, 512, 512 * 4, PixelFormat::Rgba8Premul)?;
+player.render(frame, &mut surface)?;                  // frame: f32, sub-frames allowed
+```
+
+- `render` returns the dirty rectangle (the part that changed since the previous frame rendered by
+  this player) so callers can upload less to the GPU.
+- Errors are a single `lottier::Error` enum; nothing panics on bad input.
+- The C API mirrors this with opaque handles. It is designed so an rlottie user can switch with
+  small changes, without copying rlottie's API exactly.
+
+### 3.7 Threading and memory
+- `Composition`: immutable, `Send + Sync`, shared with `Arc`. Parse once, render from many threads.
+- `Player`: `Send`, not `Sync`. One per thread or per on-screen animation.
+- Optional `parallel` feature (rayon): render bands of one frame in parallel, or pre-render a range
+  of frames in parallel. Off by default. No threads are ever started without the caller asking.
+- Steady state has no heap allocation per frame: scratch buffers are kept in the player and
+  reused. A test with a counting allocator enforces this.
+
+### 3.8 Limits for untrusted input
+Configurable through `LoadOptions`, with safe defaults:
+- maximum input size (compressed and decompressed, which also stops zip/gzip bombs)
+- maximum layers, shapes, keyframes and path points
+- maximum precomp nesting depth, and detection of precomp and parent cycles
+- maximum canvas size and maximum output surface size
+- maximum repeater copies and maximum dash segments per path
+- frame rate and frame range checks (no NaN, infinity or negative durations)
+
+---
+
+## 4. Feature scope
+
+The [Lottie specification](https://lottie.github.io/lottie-spec/) and its JSON schema are the
+primary reference; lottie-web behaviour decides the cases the spec leaves open.
+
+| Feature | v1 | Later |
+|---|---|---|
+| Shape layers: rectangle, ellipse, polystar, path | ✅ | |
+| Fill, stroke (caps, joins, miter limit, dashes) | ✅ | |
+| Linear and radial gradients (fill and stroke), highlight | ✅ | |
+| Groups and transforms (anchor, position incl. separated, scale, rotation, skew, opacity) | ✅ | |
+| Parenting, null layers, solid layers | ✅ | |
+| Precomposition layers, time remapping, time stretch, start offset | ✅ | |
+| Masks (all modes, opacity, expansion) | ✅ | Feather |
+| Track mattes (alpha, inverted alpha, luma, inverted luma), including the newer `tp` field | ✅ | |
+| Trim paths (simultaneous and individual) | ✅ | |
+| Repeater, round corners, merge paths | ✅ | |
+| Offset path, zig-zag, pucker/bloat, twist | | ✅ |
+| Layer blend modes | Normal, multiply, screen | All |
+| Image layers (embedded base64 and dotLottie assets; PNG, JPEG, WebP) | ✅ (feature `images`) | |
+| Telegram `.tgs` (gzip) | ✅ (feature `gzip`) | |
+| dotLottie `.lottie` (zip, manifest, multiple animations) | ✅ (feature `dotlottie`) | Themes and slots |
+| Dynamic properties by key path | ✅ | |
+| Markers (named segments) | ✅ | |
+| Text layers | | ✅ glyph outlines through `skrifa`, with font provided by caller |
+| Layer effects (fill, tint, tritone, drop shadow, gaussian blur) | | ✅ |
+| Expressions | | Optional feature, see Milestone 9 |
+| 3D layers and cameras | ❌ | |
+
+---
+
+## 5. Testing and quality
+
+- **Unit tests** per crate for the maths: bezier evaluation, flattening error bounds, stroker
+  output, keyframe interpolation and easing, colour and blending maths.
+- **Feature fixtures.** Small hand-written Lottie files, one feature each, in `tests/fixtures/`.
+  We write these ourselves, so their licence is never in question.
+- **Golden images.** For every fixture and every corpus file, render chosen frames and compare with
+  stored reference PNGs using a perceptual metric (FLIP or DSSIM) with a per-file threshold, not
+  exact bytes, since anti-aliasing differs slightly between renderers.
+  - References come from lottie-web (run headless with Playwright), which is the closest to After
+    Effects behaviour. rlottie (through its C API, used only by `xtask`, never shipped) is a second
+    reference and the speed baseline.
+  - `cargo xtask golden --update` regenerates them; a diff report (HTML with side-by-side images)
+    is written to `out/`.
+- **Corpus.** A list of public animations with their licences and source URLs in
+  `corpus/manifest.toml`, downloaded by `cargo xtask corpus`; files are committed only when their
+  licence allows. Includes the malformed inputs behind the crash fixes in Telegram's and Samsung's
+  rlottie history.
+- **Fuzzing** with `cargo-fuzz`: parser, containers, and full parse-plus-render of a few frames.
+  Run briefly in CI on each PR and longer on a schedule. Every crash becomes a regression test.
+- **Property tests** (`proptest`) for geometry: flattening stays within tolerance, trim of [0, 1]
+  equals the input, stroking never produces NaN.
+- **Miri** on the non-SIMD parts of `lottier-geom` and `lottier-raster`.
+- **Benchmarks** with `divan`: parse time, first frame, steady-state frame, memory, for the corpus
+  at 256, 512 and 1024 px. `cargo xtask bench-vs-rlottie` runs the same files through both
+  libraries and writes a comparison table.
+- **CI** (GitHub Actions): fmt, clippy (`-D warnings`), tests on macOS aarch64, Linux x86_64 and
+  Windows; `wasm32` build; `cargo deny` (licences and advisories); MSRV check; short fuzz run.
+
+---
+
+## 6. Engineering rules
+- Rust edition 2024. MSRV is set when the first version is published and only raised on purpose.
+- `#![forbid(unsafe_code)]` in every crate except `lottier-raster`, where `unsafe` is limited to
+  the `simd` module and every block has a `// SAFETY:` comment.
+- No `unwrap`/`expect`/indexing that can panic on data that came from a file. Clippy lints
+  (`unwrap_used`, `indexing_slicing` in the parser and scene code) enforce it.
+- `f32` for geometry and rendering (enough precision at screen sizes and faster with SIMD); `f64`
+  only where error builds up, such as long path-length sums for trim paths.
+- Every optimisation lands with a benchmark that shows it helps; keep the simpler version if it
+  doesn't.
+- Public API changes are recorded in `CHANGELOG.md`; architecture decisions that are hard to reverse
+  get a short ADR in `docs/adr/NNNN-title.md`.
+
+---
+
+## 7. Decisions
+
+Each entry: what was decided and why. Record new ones here (and as an ADR if significant).
+
+- **D1. Written from scratch, not ported.** rlottie is a reference for behaviour and edge cases,
+  not a source to translate. This lets us choose an arena model, no global state, and a
+  backend-neutral display list.
+- **D2. Own rasterizer as the main backend.** Speed is a main goal and the rasterizer is where
+  most of the time goes; owning it lets us do span masks, cached static coverage and band-based
+  parallelism. tiny-skia is used only in tests as a second opinion.
+- **D3. No global state, no threads by default.** Embedders (mobile apps, browsers, game engines)
+  want control over threads and caches.
+
+## 8. Open decisions
+
+Each has a recommendation; confirm or change before the milestone that needs it.
+
+| # | Question | Recommendation | Needed by |
+|---|---|---|---|
+| O1 | Licence | MIT OR Apache-2.0 (the Rust norm; lets us adapt Samsung's MIT code with credit; incompatible with copying LGPL code, which we don't do) | M0 |
+| O2 | JSON parser | `serde_json` with hand-written `Deserialize` impls for Lottie's irregular values. Benchmark against `simd-json` and a hand-written token parser once the model is complete; switch only if parsing is a measurable part of load time | M1 |
+| O3 | Geometry types | Own small `f32` types in `lottier-geom`. `kurbo` is excellent but `f64`-based and broader than we need; read its stroker and flattening as references | M2 |
+| O4 | Image decoding | `png` + `zune-jpeg` + `image-webp`, each behind its own feature | M7 |
+| O5 | Zip and gzip | `miniz_oxide` for gzip; `zip` (deflate only) for dotLottie | M7 |
+| O6 | Text shaping | `skrifa` for glyph outlines, simple left-to-right layout first; `rustybuzz` only if complex scripts are needed | M9 |
+| O7 | Expressions engine | Skip for v1. Later candidates: `rquickjs` (fast, C dependency) or `boa` (pure Rust, slower) | M9 |
+| O8 | Default pixel format | Premultiplied RGBA8, plus BGRA8 for platforms that expect it (Windows, Android bitmaps, rlottie users) | M3 |
+
+---
+
+## 9. Milestones
+
+Each milestone ends with its exit criteria met and passing CI. Delete items when done.
+
+### M0. Project setup
+- Cargo workspace with `lottier-geom`, `lottier-format`, `lottier-raster`, `lottier`, `xtask`.
+- Licence files (O1), `README.md`, `CHANGELOG.md`, `THIRD_PARTY.md`, `deny.toml`, `rustfmt.toml`,
+  clippy configuration, GitHub Actions CI.
+- Exit: `cargo test --workspace` and CI pass on an empty skeleton.
+
+### M1. Data model and parser
+- Model types for the whole spec (including the parts v1 doesn't render), `Property<T>` and tracks.
+- Parser with the known format variants, `FeatureReport`, `LoadOptions` limits, cycle detection.
+- `cargo-fuzz` target for the parser; seed corpus with the malformed inputs from rlottie history.
+- `lottier-cli info file.json`: size, frames, layers, features used, unsupported features.
+- Exit: parses every corpus file or rejects it with a clear error; 1 hour of fuzzing without a
+  crash; parse time measured against rlottie.
+
+### M2. Geometry
+- Paths, transforms, bezier maths, adaptive flattening, path measuring, trimming.
+- Stroker (caps, joins, miter limit) and dasher.
+- Shape builders for rectangle (with roundness), ellipse and polystar (matching lottie-web point
+  placement).
+- Exit: unit and property tests; stroke output compared with tiny-skia on test shapes.
+
+### M3. Rasterizer and compositing
+- Coverage rasterizer with sparse spans, both fill rules, band-based processing.
+- Solid fills, linear and radial gradients, premultiplied RGBA8 and BGRA8 surfaces.
+- Span mask operations; offscreen layers.
+- Scalar version first, then NEON and SSE2/AVX2 with equality tests against scalar.
+- Exit: pixel tests on primitive shapes within 1/255 of tiny-skia; benchmarks for fill rate.
+
+### M4. Scene evaluation, static shapes
+- Load-time compile, render program, display list.
+- Shape layers, groups, transforms, parenting, fills, strokes, gradients, opacity.
+- `lottier-cli render file.json --frame N -o out.png`.
+- Golden image tooling (`xtask golden`) with lottie-web references.
+- Exit: the static-shape fixtures match the references.
+
+### M5. Animation
+- Keyframe interpolation (linear, hold, bezier easing, spatial bezier for position), keyframe cursor.
+- Precomps, time remapping, time stretch, in/out points, markers.
+- Masks, track mattes, trim paths, repeater, round corners, merge paths.
+- Exit: at least 90% of the corpus within the image-difference threshold on sampled frames.
+
+### M6. Public API and performance
+- Final `Composition` / `Player` / `Surface` API, dynamic properties, dirty rectangles.
+- Cached coverage for static subtrees, zero-allocation steady state (enforced by test).
+- Optional `parallel` feature.
+- `xtask bench-vs-rlottie` with results published in `docs/benchmarks.md`.
+- Exit: goal 2 met (at least 1.5x rlottie on median frame time, none slower) on aarch64 and x86_64.
+
+### M7. Containers, images, CLI
+- `.tgs` and dotLottie support, image layers, the `images` feature.
+- CLI: render a frame range to PNG sequence, APNG, GIF or WebP; `diff` between two renders.
+- Exit: Telegram sticker samples and dotLottie samples render correctly.
+
+### M8. Bindings and first release
+- C API with `cbindgen` header and a small C example; WebAssembly package with a JS demo page.
+- Documentation (rustdoc for every public item, a guide in `docs/`), crates.io release 0.1.0.
+- Exit: published crates, C and wasm examples built in CI.
+
+### M9. After v1
+- Text layers, layer effects, remaining modifiers and blend modes, mask feather.
+- dotLottie themes and slots.
+- Optional expressions (O7).
+- GPU backend experiment (vello or wgpu) driven by the same display list.
+
+---
+
+## 10. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Lottie files depend on undocumented lottie-web behaviour | lottie-web is the reference renderer for golden images; record each such case as a fixture with a comment |
+| Beating rlottie's tuned SIMD code takes longer than expected | Gains come mostly from doing less work (static caching, sparse spans, O(1) keyframes), not only from SIMD; measure from M3 on so it shows early |
+| Corpus licences unclear | Write our own fixtures; only commit corpus files with a known permissive licence, download the rest |
+| Scope creep (text, effects, expressions) | Kept out of v1 and listed in M9; the `FeatureReport` lets callers see what a file needs |
+| Differences in anti-aliasing make golden tests noisy | Perceptual metric with per-file thresholds; review the HTML diff report rather than raising thresholds blindly |
+
+---
+
+## 11. References
+- Lottie specification and schema: https://lottie.github.io/lottie-spec/
+- Samsung rlottie (MIT, behaviour and speed baseline): https://github.com/Samsung/rlottie
+- Telegram rlottie (LGPL-2.1, read only for its crash-case list): https://github.com/TelegramMessenger/rlottie
+- lottie-web (reference behaviour): https://github.com/airbnb/lottie-web
+- Skottie (Skia's Lottie player): https://skia.org/docs/user/modules/skottie/
+- dotLottie format: https://dotlottie.io/
+- Rasterization background: FreeType "grays", font-rs, tiny-skia, vello's CPU renderer
