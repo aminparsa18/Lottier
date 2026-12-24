@@ -93,7 +93,7 @@ What this means for Lottier:
 - **tlottie, not rlottie, is the speed bar.** Benchmarks compare against both (§5).
 - **Lottier's reason to exist is breadth and structure**: the full spec rendered like lottie-web,
   dotLottie, images and text, dynamic properties, several crates with a public display list for
-  other backends. A tlottie clone with a different name would have no reason to exist. See O9.
+  other backends. A tlottie clone with a different name would have no reason to exist (D4).
 - tlottie is MIT, so reading it is fine and adapting an idea with credit (in the source file and
   `THIRD_PARTY.md`) is allowed. Its DoS tests and Telegram-specific compatibility fixes are a good
   list of cases to cover.
@@ -338,6 +338,11 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   parallelism. tiny-skia is used only in tests as a second opinion.
 - **D3. No global state, no threads by default.** Embedders (mobile apps, browsers, game engines)
   want control over threads and caches.
+- **D4. Lottier is built separately from tlottie, as the full-spec renderer** (decided 2026-12-24).
+  Rejected: contributing to tlottie (its scope and direction are its author's, and it aims at
+  2019-rlottie pixel parity rather than lottie-web behaviour), and starting from tlottie's code (it
+  would bring that parity goal and its single-crate structure with it). tlottie stays a reference
+  and the speed bar for the shape-only subset (§2, goal 2).
 
 ## 8. Open decisions
 
@@ -352,7 +357,6 @@ Each has a recommendation; confirm or change before the milestone that needs it.
 | O5 | Zip and gzip | `miniz_oxide` for gzip; `zip` (deflate only) for dotLottie | M7 |
 | O6 | Text shaping | `skrifa` for glyph outlines, simple left-to-right layout first; `rustybuzz` only if complex scripts are needed | M9 |
 | O7 | Expressions engine | Skip for v1. Later candidates: `rquickjs` (fast, C dependency) or `boa` (pure Rust, slower) | M9 |
-| O9 | How Lottier relates to tlottie (§2) | Decide before M0. (a) Build Lottier separately as the full-spec, multi-crate renderer, using tlottie as speed bar and reference; (b) contribute the missing features to tlottie instead; (c) start Lottier from tlottie's MIT code and restructure it | M0 |
 | O8 | Default pixel format | Premultiplied RGBA8, plus BGRA8 for platforms that expect it (Windows, Android bitmaps, rlottie users) | M3 |
 
 ---
@@ -433,7 +437,7 @@ Each milestone ends with its exit criteria met and passing CI. Delete items when
 |---|---|
 | Lottie files depend on undocumented lottie-web behaviour | lottie-web is the reference renderer for golden images; record each such case as a fixture with a comment |
 | Beating rlottie's tuned SIMD code takes longer than expected | Gains come mostly from doing less work (static caching, sparse spans, O(1) keyframes), not only from SIMD; measure from M3 on so it shows early |
-| tlottie already covers the Telegram-sticker case and is faster than rlottie | Settle O9 first; compete on breadth, lottie-web accuracy and modular design, and measure against tlottie from M3 on |
+| tlottie already covers the Telegram-sticker case and is faster than rlottie | Compete on breadth (D4), lottie-web accuracy and modular design, and measure against tlottie from M3 on |
 | Corpus licences unclear | Write our own fixtures; only commit corpus files with a known permissive licence, download the rest |
 | Scope creep (text, effects, expressions) | Kept out of v1 and listed in M9; the `FeatureReport` lets callers see what a file needs |
 | Differences in anti-aliasing make golden tests noisy | Perceptual metric with per-file thresholds; review the HTML diff report rather than raising thresholds blindly |
