@@ -33,25 +33,30 @@ rlottie is a reference for behaviour, edge cases and speed, not code to translat
 
 ## Layout (see planning.md §3.2)
 
-Exists now (M0 skeleton, all empty):
+Exists now:
 ```
-crates/lottier-geom     f32 geometry: paths, transforms, beziers, flattening, stroking, dashing, trim
-crates/lottier-format   data model + parser, FeatureReport, LoadOptions limits, .tgs/.lottie containers
-crates/lottier-raster   coverage rasterizer, span masks, compositing, gradients; unsafe only in src/simd.rs
-crates/lottier          public facade: Composition, Player, Surface, Error;
-                        scene evaluation lives in src/scene.rs until it is split into lottier-scene
-xtask/                  corpus, golden images, benchmarks (`cargo xtask`, alias in .cargo/config.toml)
+crates/lottier-format   data model (src/model/), JSON parser (src/parse/: one serde visitor per
+                        object, a Ctx with arenas, limit counters and the JSON path), validation
+                        (src/validate.rs), FeatureReport, LoadOptions limits, Error. tests/: variants,
+                        limits, malformed (rlottie crash fixes), dos (tlottie cases)
+crates/lottier-cli      `lottier info <file> [--json]` (binary name `lottier`; std)
+crates/lottier-geom     f32 geometry (empty until M2)
+crates/lottier-raster   rasterizer (empty until M3); unsafe only in src/simd.rs
+crates/lottier          public facade (empty until M4); scene evaluation will live in src/scene.rs
+xtask/                  `cargo xtask corpus [--check] [--offline]`; golden and bench-compare are stubs
+tests/fixtures/         hand-written one-feature Lottie files (our own; no licence questions)
+corpus/manifest.toml    public animations pinned by commit + SHA-256; corpus/files/ committed (spec
+                        samples), everything else downloaded into corpus/cache/ (gitignored)
+fuzz/                   cargo-fuzz targets parse, parse_json (own workspace, nightly); seeds in fuzz/seeds
+docs/adr/               architecture decision records
 ```
 
 Planned:
 ```
 crates/lottier-scene    load-time compile + per-frame evaluation -> backend-neutral display list
-crates/lottier-capi     C API (cbindgen)            crates/lottier-cli   `lottier` command line tool
+crates/lottier-capi     C API (cbindgen)
 crates/lottier-wasm     wasm-bindgen bindings
-tests/fixtures/         small hand-written one-feature Lottie files (our own; no licence questions)
-corpus/manifest.toml    public animations with source URL + licence; downloaded, committed only if licence allows
-fuzz/                   cargo-fuzz targets
-docs/                   guide, adr/, benchmarks.md
+docs/                   guide, benchmarks.md
 ```
 
 ## Commands
@@ -65,12 +70,13 @@ cargo fmt --all
 cargo deny check                           # licences, advisories, sources (deny.toml)
 cargo build --target wasm32-unknown-unknown --no-default-features \
   -p lottier-geom -p lottier-format -p lottier-raster -p lottier   # proves the no_std build
-cargo +nightly fuzz run parse              # fuzz targets live in fuzz/ (from M1)
-# xtask subcommands are stubs until their milestone (corpus M1, golden M4, bench-compare M6)
-cargo xtask corpus                         # download the test corpus
-cargo xtask golden [--update]              # compare against reference renders; HTML report in out/
-cargo xtask bench-compare                  # speed table vs rlottie and tlottie
-cargo run -p lottier-cli -- render anim.json --frame 30 -o out.png
+cd fuzz && cargo +nightly fuzz run parse corpus/parse ../tests/fixtures seeds   # or parse_json
+cargo xtask corpus                         # download + verify the corpus into corpus/cache/
+cargo xtask corpus --check                 # ...then parse every file: loads / rejections
+cargo run -p lottier-cli -- info anim.json [--json]
+# stubs until their milestone:
+cargo xtask golden [--update]              # M4: compare against reference renders; report in out/
+cargo xtask bench-compare                  # M6: speed table vs rlottie and tlottie
 ```
 
 Run only the tests related to what changed, not the whole workspace, unless the change is

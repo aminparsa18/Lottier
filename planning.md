@@ -347,13 +347,47 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   adapted from them with credit stay compatible. Rules out copying LGPL code, which we don't do.
   Every crate sets `license = "MIT"`; `cargo deny` allows only licences compatible with MIT.
 
+- **D6. JSON parser: `serde_json` with hand-written visitors** (decided 2026-12-24, closes O2;
+  [ADR 0001](docs/adr/0001-json-parser.md)). One pass of `serde_json` (`alloc` only, so `no_std`)
+  driving our own `Visitor`/`DeserializeSeed` impls that build the model directly; never through
+  `serde_json::Value`. Reason: mature, fast, no_std-capable, and visitors give full control over
+  Lottie's irregular values and over limits while reading. `simd-json` and a hand-written tokenizer
+  are to be compared once parse time has been measured against rlottie and tlottie; switch only if
+  parsing is a measurable part of load time. Errors carry a byte offset (from serde_json's line and
+  column) and a JSON path tracked by the visitors.
+- **D7. Static vs animated is decided from the shape of `k`, not from `a`** (decided 2026-12-24),
+  as lottie-web does: a number, string, object or array of numbers is static; an array of objects
+  is a keyframe list. Colours: 0-255 for exporter versions before 4.1.9 (lottie-web's rule), and
+  otherwise divided by 255 when a channel is above 1 (a heuristic for hand-edited files);
+  `#rrggbb` strings are accepted.
+- **D8. Shape items are read into one superset record** (decided 2026-12-24). Some keys change
+  meaning with `ty` (`r`, `c`, `s`, `e`, `a`, `or`, `d`, `ml`) and `ty` may come last, so those keys
+  are read in a generic form and converted once `ty` is known. Every value is read once, with no
+  buffering or re-parsing, which keeps late-`ty` input linear (a tlottie DoS case).
+- **D9. Lenient on references, strict on structure** (decided 2026-12-24). A reference that cannot
+  be used (missing or self parent, missing or wrong-kind asset, a matte with no matte layer, a link
+  closing a parent or precomposition cycle) is dropped with a warning, matching what lottie-web
+  ends up doing; values of the wrong JSON type are errors with a path, except in a few places real
+  files proved messy (effect and layer style types written as strings, strings in `sy`, objects
+  where a generic value was expected). Warnings are grouped by kind with a count, so a file cannot
+  flood the report.
+- **D10. Limits beyond planning.md §3.8** (decided 2026-12-24). Besides the listed limits,
+  `LoadOptions` bounds masks, effects, gradient stops per value, star points and **expanded
+  precomposition instances** (a precomposition used N times counts N times; stops fan-out files).
+  Counts are checked while reading; precomposition depth and instances and compounded repeater
+  copies (stacked and nested repeaters multiply) need the whole file and are checked right after
+  parsing.
+- **D11. Corpus policy** (decided 2026-12-24). `corpus/manifest.toml` pins each source to a commit
+  and each file to a SHA-256. Only the Lottie spec's samples (MIT sample code) are committed; the
+  rest (lottie-web, Samsung rlottie examples whose individual origins are unclear, lottie-ios,
+  Skia) are downloaded into a gitignored cache.
+
 ## 8. Open decisions
 
 Each has a recommendation; confirm or change before the milestone that needs it.
 
 | # | Question | Recommendation | Needed by |
 |---|---|---|---|
-| O2 | JSON parser | `serde_json` with hand-written `Deserialize` impls for Lottie's irregular values. Benchmark against `simd-json` and a hand-written token parser once the model is complete; switch only if parsing is a measurable part of load time | M1 |
 | O3 | Geometry types | Own small `f32` types in `lottier-geom`. `kurbo` is excellent but `f64`-based and broader than we need; read its stroker and flattening as references | M2 |
 | O4 | Image decoding | `png` + `zune-jpeg` + `image-webp`, each behind its own feature | M7 |
 | O5 | Zip and gzip | `miniz_oxide` for gzip; `zip` (deflate only) for dotLottie | M7 |
@@ -381,6 +415,19 @@ finished; don't delete it.
 - `lottier-cli info file.json`: size, frames, layers, features used, unsupported features.
 - Exit: parses every corpus file or rejects it with a clear error; 1 hour of fuzzing without a
   crash; parse time measured against rlottie.
+
+Status (2026-12-24, branch `m1-model-parser`): in progress.
+- Done: model for the whole spec (`lottier-format::model`), parser with every known format
+  variant (D6-D8), validation (D9), `FeatureReport`, `LoadOptions` limits (D10), 75 fixtures in
+  `tests/fixtures/` with one test per variant, limit tests, regression tests from rlottie's crash
+  fixes and tlottie's DoS cases, cargo-fuzz targets `parse` and `parse_json` with seeds,
+  `cargo xtask corpus [--check]` over 531 files (D11), `lottier info [--json]`.
+- Corpus: 530 of 531 files load; the one rejected is rlottie's deliberately malformed
+  `repro_propertyhelper_type_confusion2.json` (a keyframe list mixed with numbers), with a clear
+  error.
+- Left: parse-speed `divan` benchmark and the one-off comparison with rlottie and tlottie
+  (`docs/benchmarks.md`); a short fuzz job in CI; the result of the first 1-hour fuzz run of each
+  target.
 
 ### M2. Geometry
 - Paths, transforms, bezier maths, adaptive flattening, path measuring, trimming.
