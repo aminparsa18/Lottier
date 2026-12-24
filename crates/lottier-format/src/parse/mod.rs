@@ -46,7 +46,27 @@ pub fn parse(input: &[u8], options: &LoadOptions) -> Result<Composition, Error> 
         None => (input, 0),
     };
     let mut cx = Ctx::new(*options);
-    let mut de = serde_json::Deserializer::from_slice(body);
+    // The whole input is checked for UTF-8 once, so serde_json's `&str` reader does not check
+    // every string again. Invalid bytes are replaced with `?` (one byte for one, so offsets in
+    // errors stay exact) and reported, as browsers decode such files with replacement
+    // characters and lottie-web plays them.
+    let repaired;
+    let text = match core::str::from_utf8(body) {
+        Ok(text) => text,
+        Err(_) => {
+            let (fixed, bad) = repair_utf8(body);
+            for _ in 0..bad {
+                cx.warn(WarningKind::InvalidUtf8);
+            }
+            repaired = fixed;
+            core::str::from_utf8(&repaired).map_err(|e| Error::Syntax {
+                offset: e.valid_up_to().saturating_add(skipped),
+                path: String::new(),
+                message: "invalid UTF-8".into(),
+            })?
+        }
+    };
+    let mut de = serde_json::Deserializer::from_str(text);
     let result = Seed::<RawRoot>::new(&mut cx)
         .deserialize(&mut de)
         .and_then(|root| {
@@ -56,6 +76,32 @@ pub fn parse(input: &[u8], options: &LoadOptions) -> Result<Composition, Error> 
     match result {
         Ok(root) => crate::validate::finish(cx, root),
         Err(e) => Err(cx.into_error(&e, body, skipped)),
+    }
+}
+
+/// Copies `bytes` with every byte that is not part of valid UTF-8 replaced by `?`; also returns
+/// the number of invalid sequences.
+fn repair_utf8(bytes: &[u8]) -> (Vec<u8>, usize) {
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut rest = bytes;
+    let mut bad = 0;
+    loop {
+        let e = match core::str::from_utf8(rest) {
+            Ok(valid) => {
+                out.extend_from_slice(valid.as_bytes());
+                return (out, bad);
+            }
+            Err(e) => e,
+        };
+        let Some((valid, after)) = rest.split_at_checked(e.valid_up_to()) else {
+            return (out, bad);
+        };
+        out.extend_from_slice(valid);
+        // `None`: the input ends inside a sequence, so the rest is invalid.
+        let n = e.error_len().unwrap_or(after.len()).max(1);
+        out.extend(core::iter::repeat_n(b'?', n.min(after.len())));
+        bad += 1;
+        rest = after.get(n..).unwrap_or(&[]);
     }
 }
 
@@ -95,6 +141,9 @@ pub(crate) struct Ctx {
     n_effects: usize,
     /// Reused buffers for the vertex, in-tangent and out-tangent arrays of one bezier.
     pub scratch: [Vec<Vec2>; 3],
+    /// Emptied buffers for shape lists being read (one is in use per nesting level), reused so
+    /// a list does not allocate.
+    pub shape_lists: Vec<Vec<Shape>>,
 }
 
 impl Ctx {
@@ -120,6 +169,7 @@ impl Ctx {
             n_masks: 0,
             n_effects: 0,
             scratch: [Vec::new(), Vec::new(), Vec::new()],
+            shape_lists: Vec::new(),
         }
     }
 
@@ -332,22 +382,29 @@ impl fmt::Display for Key {
     }
 }
 
+/// Reads an object key: a copy for the JSON path, and the key itself when the input lends it
+/// (serde_json does for keys without escapes), which saves checking the copy is UTF-8 again.
 struct KeySeed;
 
 impl<'de> DeserializeSeed<'de> for KeySeed {
-    type Value = Key;
-    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Key, D::Error> {
+    type Value = (Key, Option<&'de str>);
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
         d.deserialize_str(self)
     }
 }
 
-impl Visitor<'_> for KeySeed {
-    type Value = Key;
+impl<'de> Visitor<'de> for KeySeed {
+    type Value = (Key, Option<&'de str>);
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("an object key")
     }
-    fn visit_str<E: de::Error>(self, v: &str) -> Result<Key, E> {
-        Ok(Key::new(v))
+    fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
+        // A key longer than `Key::CAP` matches no known key, as `Key::as_str` would say.
+        let s = if v.len() > Key::CAP { "\u{1}" } else { v };
+        Ok((Key::new(v), Some(s)))
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        Ok((Key::new(v), None))
     }
 }
 
@@ -417,9 +474,9 @@ pub(crate) fn fields<'de, A: MapAccess<'de>>(
     map: &mut A,
     mut f: impl FnMut(&mut Ctx, &mut A, &str) -> Result<(), A::Error>,
 ) -> Result<(), A::Error> {
-    while let Some(k) = map.next_key_seed(KeySeed)? {
+    while let Some((k, borrowed)) = map.next_key_seed(KeySeed)? {
         cx.path.push(Seg::Key(k));
-        f(cx, map, k.as_str())?;
+        f(cx, map, borrowed.unwrap_or_else(|| k.as_str()))?;
         cx.path.pop();
     }
     Ok(())

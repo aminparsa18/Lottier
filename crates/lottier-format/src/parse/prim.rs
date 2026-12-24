@@ -6,7 +6,7 @@ use core::fmt;
 
 use serde::de::{self, Deserializer, IgnoredAny, SeqAccess, Visitor};
 
-use super::{Ctx, Parse};
+use super::{Ctx, Key, Parse};
 use crate::model::Color;
 use crate::report::WarningKind;
 
@@ -137,6 +137,55 @@ impl Parse for String {
             }
             fn visit_f64<E: de::Error>(self, v: f64) -> Result<String, E> {
                 Ok(v.to_string())
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+/// A string that is only compared (a type code, an enum letter): kept inline when short, so
+/// reading it does not allocate. Numbers are written out, as for [`String`].
+pub(crate) enum Word {
+    Inline(Key),
+    Heap(String),
+}
+
+impl Word {
+    fn new(s: &str) -> Self {
+        if s.len() <= Key::CAP {
+            Self::Inline(Key::new(s))
+        } else {
+            Self::Heap(s.into())
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Inline(k) => k.as_str(),
+            Self::Heap(s) => s,
+        }
+    }
+}
+
+impl Parse for Word {
+    fn parse<'de, D: Deserializer<'de>>(_cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl Visitor<'_> for V {
+            type Value = Word;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a string")
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<Word, E> {
+                Ok(Word::new(v))
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Word, E> {
+                Ok(Word::new(&v.to_string()))
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Word, E> {
+                Ok(Word::new(&v.to_string()))
+            }
+            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Word, E> {
+                Ok(Word::new(&v.to_string()))
             }
         }
         d.deserialize_any(V)

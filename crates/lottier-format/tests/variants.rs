@@ -96,6 +96,43 @@ fn minimal_composition() {
 }
 
 #[test]
+fn escaped_and_long_keys() {
+    // Keys with escapes are not lent by serde_json and take the copied-key path; a key longer
+    // than the inline key buffer is ignored like any unknown key.
+    let json = br#"{"\u0076":"5.7.4","f\u0072":30,"ip":0,"op":60,"w":100,"h":100,
+        "a_key_much_longer_than_twenty_three_bytes":1,"layers":[]}"#;
+    let c = lottier_format::parse_json(json, &LoadOptions::default()).unwrap();
+    assert_eq!(c.version.as_deref(), Some("5.7.4"));
+    assert_eq!(c.frame_rate, 30.0);
+}
+
+#[test]
+fn invalid_utf8_is_read_as_question_marks() {
+    let opts = LoadOptions::default();
+    let count = |c: &Composition| {
+        c.report
+            .warnings
+            .iter()
+            .find(|w| w.kind == WarningKind::InvalidUtf8)
+            .map_or(0, |w| w.count)
+    };
+    // In a string that is kept, and in one that is skipped.
+    let json = b"{\"nm\":\"a\xFFb\xC3\",\"zz\":\"\x80\x80\",\"fr\":30,\"ip\":0,\"op\":60,\"w\":1,\"h\":1,\"layers\":[]}";
+    let c = lottier_format::parse_json(json, &opts).unwrap();
+    assert_eq!(c.name.as_deref(), Some("a?b?"));
+    // `\xFF`, `\xC3` (cut short by the quote), and each `\x80`.
+    assert_eq!(count(&c), 4);
+    // Outside a string it is still a syntax error, at the same byte offset as before.
+    let json = b"{\"fr\":30,\xFF}";
+    match lottier_format::parse_json(json, &opts) {
+        Err(lottier_format::Error::Syntax { offset, .. }) => assert_eq!(offset, 9),
+        other => panic!("expected a syntax error, got {other:?}"),
+    }
+    // Cut off inside a sequence at the very end.
+    assert!(lottier_format::parse_json(b"{\"nm\":\"\xE2\x82", &opts).is_err());
+}
+
+#[test]
 fn utf8_byte_order_mark_is_skipped() {
     assert_eq!(load("utf8-bom").frame_count(), 60.0);
 }
