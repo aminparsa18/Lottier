@@ -111,25 +111,24 @@ from it, credit it in the source file and in `THIRD_PARTY.md`.
 
 ### 3.1 Pipeline
 
-```
-bytes (.json / .tgs / .lottie)
-   │  lottier-format: decompress (gzip, zip), parse, validate, report unsupported features
-   ▼
-Composition (immutable, Send + Sync, shared with Arc)
-   │  load-time compile: resolve precomps and parents, detect cycles, mark static/animated,
-   │  precompute layer visibility ranges, easing tables, gradient stop tables
-   ▼
-Player (one per playback; owns caches and scratch buffers; Send, not Sync)
-   │  evaluate(frame): interpolate properties, build paths, apply modifiers
-   │  (trim, round corners, offset, repeater, merge), resolve transforms and opacity
-   ▼
-Display list (backend-neutral): fill path / stroke path / push mask / push matte / push layer…
-   │
-   ├──► lottier-raster (our CPU rasterizer)  ← the main backend
-   ├──► tiny-skia backend (tests only, as a second opinion)
-   └──► GPU backends later (vello / wgpu), not in v1
-   ▼
-Surface (caller's pixel buffer: width, height, stride, format)
+```mermaid
+flowchart TD
+    bytes["bytes: .json / .tgs / .lottie"]
+    comp["<b>Composition</b><br/>immutable, Send + Sync, shared with Arc"]
+    player["<b>Player</b><br/>one per playback; owns caches and scratch buffers<br/>Send, not Sync"]
+    dl["<b>Display list</b> (backend-neutral)<br/>fill path / stroke path / push mask / push matte / push layer…"]
+    raster["lottier-raster<br/>our CPU rasterizer: the main backend"]
+    skia["tiny-skia backend<br/>tests only, a second opinion"]
+    gpu["GPU backends (vello / wgpu)<br/>later, not in v1"]
+    surface["<b>Surface</b><br/>caller's pixel buffer: width, height, stride, format"]
+
+    bytes -->|"lottier-format: decompress (gzip, zip), parse, validate,<br/>report unsupported features"| comp
+    comp -->|"load-time compile: resolve precomps and parents, mark static/animated,<br/>visibility ranges, easing tables, gradient stop tables"| player
+    player -->|"evaluate(frame): interpolate properties, build paths, apply modifiers<br/>(trim, round corners, offset, repeater, merge), transforms, opacity"| dl
+    dl --> raster
+    dl -.-> skia
+    dl -.-> gpu
+    raster --> surface
 ```
 
 ### 3.2 Crates (Cargo workspace)
@@ -149,6 +148,39 @@ Surface (caller's pixel buffer: width, height, stride, format)
 Start with `lottier-geom`, `lottier-format`, `lottier-raster` and `lottier`; split
 `lottier-scene` out of `lottier` once its boundary is clear. Bindings come later.
 
+How the crates depend on each other (solid: exists; dashed: planned):
+
+```mermaid
+flowchart BT
+    geom[lottier-geom]
+    format[lottier-format]
+    raster[lottier-raster]
+    scene[lottier-scene]:::planned
+    facade[lottier]
+    cli[lottier-cli]
+    capi[lottier-capi]:::planned
+    wasm[lottier-wasm]:::planned
+    xtask[xtask]
+
+    facade --> geom
+    facade --> format
+    facade --> raster
+    facade -.-> scene
+    scene -.-> geom
+    scene -.-> format
+    raster -.-> geom
+    cli --> format
+    cli -.-> facade
+    capi -.-> facade
+    wasm -.-> facade
+    xtask --> format
+
+    classDef planned stroke-dasharray: 5 5
+```
+
+Arrows point from a crate to what it depends on. `lottier-cli` and `xtask` use `lottier-format`
+directly until the facade has an API (M4).
+
 ### 3.3 Data model (`lottier-format`)
 Recorded in [ADR 0002](docs/adr/0002-immutable-index-based-model.md).
 
@@ -167,6 +199,57 @@ Recorded in [ADR 0002](docs/adr/0002-immutable-index-based-model.md).
   versus scalars). Reject or clamp anything that could explode memory or time (see 3.8).
 - **Unknown and unsupported fields are recorded**, not silently dropped, in a `FeatureReport`
   (for example: expressions present, 3D layer, unsupported effect type, text layer without fonts).
+
+How a `Composition` is laid out: every item lives in one arena and is reached by a typed index
+or a contiguous range, never a pointer.
+
+```mermaid
+flowchart LR
+    subgraph C["Composition"]
+        root["root: LayerRange"]
+        layers[("layers: Vec&lt;Layer&gt;<br/>parent, matte source: LayerId<br/>of another layer in the same list")]
+        shapes[("shapes: Vec&lt;Shape&gt;<br/>a group's children: ShapeRange")]
+        assets[("assets: Vec&lt;Asset&gt;")]
+        points[("points: Vec&lt;Vec2&gt;")]
+        grad[("gradient_data: Vec&lt;f32&gt;")]
+    end
+
+    root -->|LayerRange| layers
+    layers -->|"shape layer: ShapeRange"| shapes
+    layers -->|"precomp / image layer: AssetId"| assets
+    assets -->|"precomp asset: LayerRange"| layers
+    shapes -->|"path: start + len"| points
+    shapes -->|"gradient: DataRange"| grad
+```
+
+Every animatable value is a `Property<T>`:
+
+```mermaid
+flowchart LR
+    P["Property&lt;T&gt;"] --> S["Static(T)<br/>most properties: one branch, no lookup"]
+    P --> A["Animated(Box&lt;Track&lt;T&gt;&gt;)"]
+    A --> T["Track&lt;T&gt; (structure of arrays)<br/>times: Vec&lt;f32&gt;<br/>values: Vec&lt;T&gt;<br/>easing: Vec&lt;Easing&gt;<br/>axis_easing, spatial"]
+```
+
+Loading a file (M1). Limits are counted while reading; only the ones that need the whole file
+are checked after parsing.
+
+```mermaid
+flowchart TD
+    input["input bytes"] --> size{"larger than<br/>max_input_bytes?"}
+    size -->|yes| err["Error (offset + JSON path)"]
+    size -->|no| bom["skip UTF-8 BOM"]
+    bom --> json["serde_json tokenizer"]
+    json --> visitors["hand-written visitors with a parse context:<br/>arenas, limit counters, JSON path, FeatureReport"]
+    visitors -->|"wrong type, bad number,<br/>count over a limit"| err
+    visitors --> validate["validate"]
+    validate --> refs["resolve parents, refIds and track mattes per layer list"]
+    refs --> cycles["break parent and precomposition cycles"]
+    cycles --> whole["whole-file limits: precomposition depth and instances,<br/>compounded repeater copies"]
+    whole -->|over a limit| err
+    whole --> done["Composition + FeatureReport"]
+    refs -. "unusable reference:<br/>dropped with a warning" .-> done
+```
 
 ### 3.4 Evaluation (`lottier-scene`)
 - **Load-time compile step** turns the `Composition` into a flat "render program": layers in draw
