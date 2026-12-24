@@ -469,6 +469,10 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   Counts are checked while reading; precomposition depth and instances and compounded repeater
   copies (stacked and nested repeaters multiply) need the whole file and are checked right after
   parsing.
+- **D11. Corpus policy** (decided 2026-12-24). `corpus/manifest.toml` pins each source to a commit
+  and each file to a SHA-256. Only the Lottie spec's samples (MIT sample code) are committed; the
+  rest (lottie-web, Samsung rlottie examples whose individual origins are unclear, lottie-ios,
+  Skia) are downloaded into a gitignored cache.
 - **D12. Invalid UTF-8 is read as `?` with a warning, not rejected** (decided 2026-12-25). The
   whole input is checked for UTF-8 once (so serde_json's `&str` reader can skip checking every
   string; per-file median -5.6%). Each invalid byte is replaced by `?`, one byte for one, so
@@ -476,10 +480,6 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   such files with replacement characters and lottie-web plays them (and rlottie does not check),
   while before Lottier rejected them only when the bad bytes sat in a string it kept. Invalid
   bytes outside strings are still a syntax error at the same offset.
-- **D11. Corpus policy** (decided 2026-12-24). `corpus/manifest.toml` pins each source to a commit
-  and each file to a SHA-256. Only the Lottie spec's samples (MIT sample code) are committed; the
-  rest (lottie-web, Samsung rlottie examples whose individual origins are unclear, lottie-ios,
-  Skia) are downloaded into a gitignored cache.
 
 ## 8. Open decisions
 
