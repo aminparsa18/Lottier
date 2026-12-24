@@ -12,6 +12,10 @@ mod composition;
 mod layer;
 mod prim;
 mod property;
+#[cfg(feature = "bench-internals")]
+pub(crate) mod proto;
+#[cfg(feature = "bench-internals")]
+mod reader;
 mod shape;
 mod text;
 
