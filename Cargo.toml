@@ -5,8 +5,11 @@ members = [
     "crates/lottier-format",
     "crates/lottier-raster",
     "crates/lottier",
+    "crates/lottier-cli",
     "xtask",
 ]
+# Built on its own by cargo-fuzz (nightly).
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.0.0"

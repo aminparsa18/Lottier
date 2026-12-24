@@ -1,0 +1,22 @@
+{
+ "v": "5.7.4",
+ "fr": 30,
+ "ip": 0,
+ "op": 60,
+ "w": 100,
+ "h": 100,
+ "nm": "fixture",
+ "ddd": 0,
+ "assets": [],
+ "layers": [],
+ "meta": {
+  "g": "Fixture Writer 1.0",
+  "a": "Lottier",
+  "d": "metadata fixture",
+  "k": [
+   "one",
+   "two"
+  ],
+  "tc": "#ffffff"
+ }
+}

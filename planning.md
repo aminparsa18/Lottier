@@ -111,25 +111,24 @@ from it, credit it in the source file and in `THIRD_PARTY.md`.
 
 ### 3.1 Pipeline
 
-```
-bytes (.json / .tgs / .lottie)
-   │  lottier-format: decompress (gzip, zip), parse, validate, report unsupported features
-   ▼
-Composition (immutable, Send + Sync, shared with Arc)
-   │  load-time compile: resolve precomps and parents, detect cycles, mark static/animated,
-   │  precompute layer visibility ranges, easing tables, gradient stop tables
-   ▼
-Player (one per playback; owns caches and scratch buffers; Send, not Sync)
-   │  evaluate(frame): interpolate properties, build paths, apply modifiers
-   │  (trim, round corners, offset, repeater, merge), resolve transforms and opacity
-   ▼
-Display list (backend-neutral): fill path / stroke path / push mask / push matte / push layer…
-   │
-   ├──► lottier-raster (our CPU rasterizer)  ← the main backend
-   ├──► tiny-skia backend (tests only, as a second opinion)
-   └──► GPU backends later (vello / wgpu), not in v1
-   ▼
-Surface (caller's pixel buffer: width, height, stride, format)
+```mermaid
+flowchart TD
+    bytes["bytes: .json / .tgs / .lottie"]
+    comp["<b>Composition</b><br/>immutable, Send + Sync, shared with Arc"]
+    player["<b>Player</b><br/>one per playback; owns caches and scratch buffers<br/>Send, not Sync"]
+    dl["<b>Display list</b> (backend-neutral)<br/>fill path / stroke path / push mask / push matte / push layer…"]
+    raster["lottier-raster<br/>our CPU rasterizer: the main backend"]
+    skia["tiny-skia backend<br/>tests only, a second opinion"]
+    gpu["GPU backends (vello / wgpu)<br/>later, not in v1"]
+    surface["<b>Surface</b><br/>caller's pixel buffer: width, height, stride, format"]
+
+    bytes -->|"lottier-format: decompress (gzip, zip), parse, validate,<br/>report unsupported features"| comp
+    comp -->|"load-time compile: resolve precomps and parents, mark static/animated,<br/>visibility ranges, easing tables, gradient stop tables"| player
+    player -->|"evaluate(frame): interpolate properties, build paths, apply modifiers<br/>(trim, round corners, offset, repeater, merge), transforms, opacity"| dl
+    dl --> raster
+    dl -.-> skia
+    dl -.-> gpu
+    raster --> surface
 ```
 
 ### 3.2 Crates (Cargo workspace)
@@ -149,7 +148,42 @@ Surface (caller's pixel buffer: width, height, stride, format)
 Start with `lottier-geom`, `lottier-format`, `lottier-raster` and `lottier`; split
 `lottier-scene` out of `lottier` once its boundary is clear. Bindings come later.
 
+How the crates depend on each other (solid: exists; dashed: planned):
+
+```mermaid
+flowchart BT
+    geom[lottier-geom]
+    format[lottier-format]
+    raster[lottier-raster]
+    scene[lottier-scene]:::planned
+    facade[lottier]
+    cli[lottier-cli]
+    capi[lottier-capi]:::planned
+    wasm[lottier-wasm]:::planned
+    xtask[xtask]
+
+    facade --> geom
+    facade --> format
+    facade --> raster
+    facade -.-> scene
+    scene -.-> geom
+    scene -.-> format
+    raster -.-> geom
+    cli --> format
+    cli -.-> facade
+    capi -.-> facade
+    wasm -.-> facade
+    xtask --> format
+
+    classDef planned stroke-dasharray: 5 5
+```
+
+Arrows point from a crate to what it depends on. `lottier-cli` and `xtask` use `lottier-format`
+directly until the facade has an API (M4).
+
 ### 3.3 Data model (`lottier-format`)
+Recorded in [ADR 0002](docs/adr/0002-immutable-index-based-model.md).
+
 - **Arena and indices, not pointers.** Layers, shapes and assets live in `Vec`s inside the
   `Composition` and refer to each other by typed indices (`LayerId(u32)`, `AssetId(u32)`). No
   `Rc`/`Arc` inside the model, no cycles, cheap to share.
@@ -165,6 +199,57 @@ Start with `lottier-geom`, `lottier-format`, `lottier-raster` and `lottier`; spl
   versus scalars). Reject or clamp anything that could explode memory or time (see 3.8).
 - **Unknown and unsupported fields are recorded**, not silently dropped, in a `FeatureReport`
   (for example: expressions present, 3D layer, unsupported effect type, text layer without fonts).
+
+How a `Composition` is laid out: every item lives in one arena and is reached by a typed index
+or a contiguous range, never a pointer.
+
+```mermaid
+flowchart LR
+    subgraph C["Composition"]
+        root["root: LayerRange"]
+        layers[("layers: Vec&lt;Layer&gt;<br/>parent, matte source: LayerId<br/>of another layer in the same list")]
+        shapes[("shapes: Vec&lt;Shape&gt;<br/>a group's children: ShapeRange")]
+        assets[("assets: Vec&lt;Asset&gt;")]
+        points[("points: Vec&lt;Vec2&gt;")]
+        grad[("gradient_data: Vec&lt;f32&gt;")]
+    end
+
+    root -->|LayerRange| layers
+    layers -->|"shape layer: ShapeRange"| shapes
+    layers -->|"precomp / image layer: AssetId"| assets
+    assets -->|"precomp asset: LayerRange"| layers
+    shapes -->|"path: start + len"| points
+    shapes -->|"gradient: DataRange"| grad
+```
+
+Every animatable value is a `Property<T>`:
+
+```mermaid
+flowchart LR
+    P["Property&lt;T&gt;"] --> S["Static(T)<br/>most properties: one branch, no lookup"]
+    P --> A["Animated(Box&lt;Track&lt;T&gt;&gt;)"]
+    A --> T["Track&lt;T&gt; (structure of arrays)<br/>times: Vec&lt;f32&gt;<br/>values: Vec&lt;T&gt;<br/>easing: Vec&lt;Easing&gt;<br/>axis_easing, spatial"]
+```
+
+Loading a file (M1). Limits are counted while reading; only the ones that need the whole file
+are checked after parsing.
+
+```mermaid
+flowchart TD
+    input["input bytes"] --> size{"larger than<br/>max_input_bytes?"}
+    size -->|yes| err["Error (offset + JSON path)"]
+    size -->|no| bom["skip UTF-8 BOM"]
+    bom --> json["serde_json tokenizer"]
+    json --> visitors["hand-written visitors with a parse context:<br/>arenas, limit counters, JSON path, FeatureReport"]
+    visitors -->|"wrong type, bad number,<br/>count over a limit"| err
+    visitors --> validate["validate"]
+    validate --> refs["resolve parents, refIds and track mattes per layer list"]
+    refs --> cycles["break parent and precomposition cycles"]
+    cycles --> whole["whole-file limits: precomposition depth and instances,<br/>compounded repeater copies"]
+    whole -->|over a limit| err
+    whole --> done["Composition + FeatureReport"]
+    refs -. "unusable reference:<br/>dropped with a warning" .-> done
+```
 
 ### 3.4 Evaluation (`lottier-scene`)
 - **Load-time compile step** turns the `Composition` into a flat "render program": layers in draw
@@ -333,19 +418,56 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
 - **D1. Written from scratch, not ported.** rlottie is a reference for behaviour and edge cases,
   not a source to translate. This lets us choose an arena model, no global state, and a
   backend-neutral display list.
-- **D2. Own rasterizer as the main backend.** Speed is a main goal and the rasterizer is where
+- **D2. Own rasterizer as the main backend** ([ADR 0005](docs/adr/0005-own-rasterizer.md)). Speed is a main goal and the rasterizer is where
   most of the time goes; owning it lets us do span masks, cached static coverage and band-based
   parallelism. tiny-skia is used only in tests as a second opinion.
-- **D3. No global state, no threads by default.** Embedders (mobile apps, browsers, game engines)
+- **D3. No global state, no threads by default** ([ADR 0006](docs/adr/0006-no-global-state-no-threads.md)). Embedders (mobile apps, browsers, game engines)
   want control over threads and caches.
 - **D4. Lottier is built separately from tlottie, as the full-spec renderer** (decided 2026-12-24).
   Rejected: contributing to tlottie (its scope and direction are its author's, and it aims at
   2019-rlottie pixel parity rather than lottie-web behaviour), and starting from tlottie's code (it
   would bring that parity goal and its single-crate structure with it). tlottie stays a reference
   and the speed bar for the shape-only subset (§2, goal 2).
-- **D5. Licence: MIT** (decided 2026-12-24). Same licence as Samsung rlottie and tlottie, so ideas
+- **D5. Licence: MIT** (decided 2026-12-24; [ADR 0007](docs/adr/0007-mit-licence.md)). Same licence as Samsung rlottie and tlottie, so ideas
   adapted from them with credit stay compatible. Rules out copying LGPL code, which we don't do.
   Every crate sets `license = "MIT"`; `cargo deny` allows only licences compatible with MIT.
+
+- **D6. JSON parser: `serde_json` with hand-written visitors** (decided 2026-12-24, closes O2;
+  [ADR 0001](docs/adr/0001-json-parser.md)). One pass of `serde_json` (`alloc` only, so `no_std`)
+  driving our own `Visitor`/`DeserializeSeed` impls that build the model directly; never through
+  `serde_json::Value`. Reason: mature, fast, no_std-capable, and visitors give full control over
+  Lottie's irregular values and over limits while reading. `simd-json` and a hand-written tokenizer
+  are to be compared once parse time has been measured against rlottie and tlottie; switch only if
+  parsing is a measurable part of load time. Errors carry a byte offset (from serde_json's line and
+  column) and a JSON path tracked by the visitors.
+- **D7. Static vs animated is decided from the shape of `k`, not from `a`** (decided 2026-12-24),
+  as lottie-web does: a number, string, object or array of numbers is static; an array of objects
+  is a keyframe list. Colours: 0-255 for exporter versions before 4.1.9 (lottie-web's rule), and
+  otherwise divided by 255 when a channel is above 1 (a heuristic for hand-edited files);
+  `#rrggbb` strings are accepted.
+- **D8. Shape items are read into one superset record** (decided 2026-12-24). Some keys change
+  meaning with `ty` (`r`, `c`, `s`, `e`, `a`, `or`, `d`, `ml`) and `ty` may come last, so those keys
+  are read in a generic form and converted once `ty` is known. Every value is read once, with no
+  buffering or re-parsing, which keeps late-`ty` input linear (a tlottie DoS case).
+- **D9. Lenient on references, strict on structure** (decided 2026-12-24;
+  [ADR 0004](docs/adr/0004-lenient-references-strict-structure.md)). A reference that cannot
+  be used (missing or self parent, missing or wrong-kind asset, a matte with no matte layer, a link
+  closing a parent or precomposition cycle) is dropped with a warning, matching what lottie-web
+  ends up doing; values of the wrong JSON type are errors with a path, except in a few places real
+  files proved messy (effect and layer style types written as strings, strings in `sy`, objects
+  where a generic value was expected). Warnings are grouped by kind with a count, so a file cannot
+  flood the report.
+- **D10. Limits beyond planning.md §3.8** (decided 2026-12-24;
+  [ADR 0003](docs/adr/0003-limits-enforced-while-parsing.md)). Besides the listed limits,
+  `LoadOptions` bounds masks, effects, gradient stops per value, star points and **expanded
+  precomposition instances** (a precomposition used N times counts N times; stops fan-out files).
+  Counts are checked while reading; precomposition depth and instances and compounded repeater
+  copies (stacked and nested repeaters multiply) need the whole file and are checked right after
+  parsing.
+- **D11. Corpus policy** (decided 2026-12-24). `corpus/manifest.toml` pins each source to a commit
+  and each file to a SHA-256. Only the Lottie spec's samples (MIT sample code) are committed; the
+  rest (lottie-web, Samsung rlottie examples whose individual origins are unclear, lottie-ios,
+  Skia) are downloaded into a gitignored cache.
 
 ## 8. Open decisions
 
@@ -353,7 +475,6 @@ Each has a recommendation; confirm or change before the milestone that needs it.
 
 | # | Question | Recommendation | Needed by |
 |---|---|---|---|
-| O2 | JSON parser | `serde_json` with hand-written `Deserialize` impls for Lottie's irregular values. Benchmark against `simd-json` and a hand-written token parser once the model is complete; switch only if parsing is a measurable part of load time | M1 |
 | O3 | Geometry types | Own small `f32` types in `lottier-geom`. `kurbo` is excellent but `f64`-based and broader than we need; read its stroker and flattening as references | M2 |
 | O4 | Image decoding | `png` + `zune-jpeg` + `image-webp`, each behind its own feature | M7 |
 | O5 | Zip and gzip | `miniz_oxide` for gzip; `zip` (deflate only) for dotLottie | M7 |
@@ -381,6 +502,21 @@ finished; don't delete it.
 - `lottier-cli info file.json`: size, frames, layers, features used, unsupported features.
 - Exit: parses every corpus file or rejects it with a clear error; 1 hour of fuzzing without a
   crash; parse time measured against rlottie.
+
+Status (2026-12-24, branch `m1-model-parser`): in progress.
+- Done: model for the whole spec (`lottier-format::model`), parser with every known format
+  variant (D6-D8), validation (D9), `FeatureReport`, `LoadOptions` limits (D10), 75 fixtures in
+  `tests/fixtures/` with one test per variant, limit tests, regression tests from rlottie's crash
+  fixes and tlottie's DoS cases, cargo-fuzz targets `parse` and `parse_json` with seeds,
+  `cargo xtask corpus [--check]` over 531 files (D11), `lottier info [--json]`.
+- Corpus: 530 of 531 files load; the one rejected is rlottie's deliberately malformed
+  `repro_propertyhelper_type_confusion2.json` (a keyframe list mixed with numbers), with a clear
+  error.
+- Fuzzing: 1 hour per target on 2026-12-24 (macOS x86_64, nightly), no crash: `parse` 36.4
+  million runs (14 096 coverage edges), `parse_json` 20.9 million runs (11 108 edges); peak memory
+  about 1.1 GB per process with libFuzzer's corpus.
+- Left: parse-speed `divan` benchmark and the one-off comparison with rlottie and tlottie
+  (`docs/benchmarks.md`); a short fuzz job in CI.
 
 ### M2. Geometry
 - Paths, transforms, bezier maths, adaptive flattening, path measuring, trimming.

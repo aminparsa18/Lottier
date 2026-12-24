@@ -1,0 +1,19 @@
+[package]
+name = "lottier-cli"
+description = "Command line tool for Lottier: inspect Lottie files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "lottier"
+path = "src/main.rs"
+
+[dependencies]
+lottier-format = { workspace = true, features = ["std"] }
+serde_json = "1.0.157"
+
+[lints]
+workspace = true

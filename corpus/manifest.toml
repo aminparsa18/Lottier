@@ -1,0 +1,2701 @@
+# Public Lottie animations used to test the parser (and later the renderer).
+#
+# `cargo xtask corpus` downloads every file into corpus/cache/ (gitignored) and checks its
+# SHA-256. Files of sources marked `committed = true` are stored in corpus/files/ instead,
+# because their licence allows redistribution and they are small. Each file is fetched from
+# https://raw.githubusercontent.com/<repository>/<commit>/<path>.
+
+[[source]]
+name = "lottie-spec"
+repository = "lottie/lottie-spec"
+commit = "4b55957472f8718e34e9c1298f0e8f021b6c597f"
+license = "MIT"
+committed = true
+note = "Sample animations from the Lottie specification. The specification is under the Community Specification License 1.0; sample code in it is MIT (License.md)."
+
+[[source]]
+name = "lottie-web"
+repository = "airbnb/lottie-web"
+commit = "bede03d25d232826e0c9dca1733d542d8a7754fb"
+license = "MIT"
+committed = false
+note = "Test animations and demos from lottie-web (repository licence MIT)."
+
+[[source]]
+name = "rlottie"
+repository = "Samsung/rlottie"
+commit = "ea06d2f29ba01b8d06c00a838d107f5e484ae59b"
+license = "MIT"
+committed = false
+note = "Example resources from Samsung rlottie (repository licence MIT). Many are community animations whose individual licences are not stated, so they are downloaded, not committed."
+
+[[source]]
+name = "lottie-ios"
+repository = "airbnb/lottie-ios"
+commit = "dba2afb99ebb0ff78f1f1f512f423313a9644853"
+license = "Apache-2.0"
+committed = false
+note = "Test samples from lottie-ios (repository licence Apache-2.0)."
+
+[[source]]
+name = "skia"
+repository = "google/skia"
+commit = "a148d3bc2c3b4b204b7b68847ac6111ec51657ad"
+license = "BSD-3-Clause"
+committed = false
+note = "Skottie test resources from Skia (repository licence BSD-3-Clause)."
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/blend-mode.json"
+sha256 = "470a10c5575c7f6e9e1504fd7f048d428b6eade9348a1c2ae782ec87411b437c"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/ellipse.json"
+sha256 = "3ce7edf1f3e901ad60bdfe4687b043e9788fb8fa4662f0b3027e9c76dc2480f7"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/fill.json"
+sha256 = "131b277ce1c7c57fea3014203af4ba3baa6a9a222f43156401f2e95e6d6e0569"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/gradient-stroke.json"
+sha256 = "07200c64b4ddafd6ebd4011df260a4e4b1097f8b29de17907c6b185bcc7ac755"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/gradient.json"
+sha256 = "803f4ad7e2ae1a92a34805dce9d8ad43f3db4b3e1909159d4bdf14d7fdc5ab01"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/mask.json"
+sha256 = "8217feb25cce29a86241a4b6b38a81eca4e423e4d37a78682096682fbe018844"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/masks.json"
+sha256 = "d8e45178fbff9ac99508a499b4f4661fde09d9859ad187f5db50a5a644ed84e4"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/matte.json"
+sha256 = "bbcfe589aecb6f5089668593039cc54ae4b4a5da032793737ee8dc3c53f15874"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/metadata.json"
+sha256 = "8005d22de83f6215ed3110ef714b3e71ab8ba57d9d4c04c9cbddcaa9bf926e0f"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/path.json"
+sha256 = "a1d97ed39ad37fc30db11bc339bad0a344c98797c575dc4e5c5990f7eb63995b"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/pucker_bloat.json"
+sha256 = "c79275c42de4781ff2e34a4414f76e8975281212bfa875b97c55ff6f583118d6"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/rectangle.json"
+sha256 = "240fde10db2bde94424ed9811ce93cace4b6811d9f9588bfa2147c387319aef6"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/rounded_corners.json"
+sha256 = "295eef9067a86332452f93dc5a48c5aa6dd80f7227d07a0084b147300c251807"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/slots.json"
+sha256 = "e17eacb20ae9f28470f19a21fbd42eff66fefe75c0a8b11b06304cc60f04d396"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/star.json"
+sha256 = "13e716b658e18a2e7858cb3926a6512e651d64abebedc941228c1ab711c282b6"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/stroke.json"
+sha256 = "899c1aa10a8bc2021b4fd3ae32e9721460f682e7e055f285ac487cdcc125c863"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/time_remap.json"
+sha256 = "b9bd28043e787533a7f7c7bf86bb2e38de0c4e8ca409a1944ba38deced34597b"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/time_stretch.json"
+sha256 = "3dfbea7df5504061d0a512f27edb30a1fdf418fb0335d98c1083ed9dda59a4e8"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/transform.json"
+sha256 = "5841907a6fd2988665bd11f095dad1b350d75704fb8ddf8863a612a230d66660"
+
+[[file]]
+source = "lottie-spec"
+path = "docs/static/examples/trim_path.json"
+sha256 = "f1517ba10e9bdee0991f15f342f371f45448f64569544c1f0820c6103bef03ce"
+
+[[file]]
+source = "lottie-spec"
+path = "tests/animations/invalid/invalid-animated-val.json"
+sha256 = "5461ef77aa2757e354b45e0f8fdb93cf11d9c1840925b64a69ca62e639eb9071"
+
+[[file]]
+source = "lottie-spec"
+path = "tests/animations/invalid/invalid-metadata.json"
+sha256 = "f4864de8836344b62e5b3b1e95f43af55c1ebfffa62377d8e2e293fc6f34d446"
+
+[[file]]
+source = "lottie-spec"
+path = "tests/animations/invalid/malformed-embedded-image.json"
+sha256 = "a4f6293693afd523fe24161fc3b0fcc2fb486d5b6ccb5d79de3063eb444ebbf9"
+
+[[file]]
+source = "lottie-spec"
+path = "tests/animations/valid/ellipse-xy-pos.json"
+sha256 = "34ebcf1206f29eac4ff2a66cdc1cc26768f6b34359cc6fb43e2075c514b5ecc8"
+
+[[file]]
+source = "lottie-spec"
+path = "tests/animations/valid/ellipse.json"
+sha256 = "3ce7edf1f3e901ad60bdfe4687b043e9788fb8fa4662f0b3027e9c76dc2480f7"
+
+[[file]]
+source = "lottie-spec"
+path = "tests/animations/valid/embedded-image.json"
+sha256 = "33c1b59b7bad281dda51a50bf95f004f7d179a37797645575a20791e3772cdb7"
+
+[[file]]
+source = "lottie-spec"
+path = "tests/animations/valid/gradient-fill.json"
+sha256 = "6c5cd062b592605bc45c589bdc54dc03bf53b8bce51ac64c28acd50d7768fa02"
+
+[[file]]
+source = "lottie-spec"
+path = "tests/animations/valid/gradient-stroke.json"
+sha256 = "84a1d6483e51dbc41337bd0fd7247cc75c95157c687e62ccbb430755ad96c033"
+
+[[file]]
+source = "lottie-spec"
+path = "tests/animations/valid/local-image.json"
+sha256 = "060c122956e4993538245f8739bc739f1a076026e149fee21a3397e6ac73dac5"
+
+[[file]]
+source = "lottie-spec"
+path = "tests/animations/valid/metadata.json"
+sha256 = "abde522c8a9f04bc0ecb2e11628ef211a18f961278d32b1daa126f0a61736c42"
+
+[[file]]
+source = "lottie-spec"
+path = "tests/animations/valid/unknown-layer.json"
+sha256 = "d02dabbf7736aec3d270345534d1a247fedf80405465a782f6a783d217f8d32c"
+
+[[file]]
+source = "lottie-spec"
+path = "tests/animations/valid/unknown-shape.json"
+sha256 = "5d4cea36206cf52954dc8144b05fcddb9db6615ade9a28f1e9b8204c125acbfc"
+
+[[file]]
+source = "lottie-web"
+path = "demo/adrock/data.json"
+sha256 = "3128162d63a6ee62aa5b5f30d97b09a80c2af55789225cc5fa9cb81e3715e70d"
+
+[[file]]
+source = "lottie-web"
+path = "demo/bodymovin/data.json"
+sha256 = "c1bee3ea1ac093290891e8bede8ecc6335a3910df9eee684fe8fe5663db8745d"
+
+[[file]]
+source = "lottie-web"
+path = "demo/gatin/data.json"
+sha256 = "48724c6f89fc278bfc182e8b70b7f77fb78e0c19819d6ec6aa79cbde432d1f79"
+
+[[file]]
+source = "lottie-web"
+path = "demo/happy2016/data.json"
+sha256 = "db7dfb269a67e80f222caf180b7f1e35a3862c97e90fb13adb57e7c2cb9cc2ab"
+
+[[file]]
+source = "lottie-web"
+path = "demo/navidad/data.json"
+sha256 = "7dbe521457d89af5eff0c755471003018800b10b6bf6c9b0a0085ca86372bfff"
+
+[[file]]
+source = "lottie-web"
+path = "test/animations/adrock.json"
+sha256 = "d7aff23a26d05f1005afd636bb8fd55a10d2ed08458cc16adf1ab5e896331693"
+
+[[file]]
+source = "lottie-web"
+path = "test/animations/bacon.json"
+sha256 = "2a2b0c41a827b818fced97425a62f3f366ec0e387328200be6b61b8fcdd88dc2"
+
+[[file]]
+source = "lottie-web"
+path = "test/animations/banner.json"
+sha256 = "e18ddce5a70eadacedf3299ae8e9137546b1a1c3dad2fecd8d7c351f2ec9a39d"
+
+[[file]]
+source = "lottie-web"
+path = "test/animations/bm_ronda.json"
+sha256 = "f0e348e107d2ee6914ef7ee2f16dbc1a67475a5bc523ae43b700ed4f8f7a267b"
+
+[[file]]
+source = "lottie-web"
+path = "test/animations/bodymovin.json"
+sha256 = "cc18ed3dbe96c632d1ad13cb8828b28ad0fea7bb95d2e8b194e91654724c9ea5"
+
+[[file]]
+source = "lottie-web"
+path = "test/animations/dalek.json"
+sha256 = "be4236f433e1276d17dfd796381758fa988670c322f4271feb6a262e00187e0d"
+
+[[file]]
+source = "lottie-web"
+path = "test/animations/footage/data.json"
+sha256 = "25a650998212b0497495d3d4bee00e21ac69c67213e79630e33525a27d1b7421"
+
+[[file]]
+source = "lottie-web"
+path = "test/animations/lights.json"
+sha256 = "6a4ac49f8b0b9d2a93bc6ecede15cc5a43088a5e6c5179ff4e7a614ba868dd5d"
+
+[[file]]
+source = "lottie-web"
+path = "test/animations/monster.json"
+sha256 = "d04819241e9d6db3df8fd6977836e3c9a31af3ff6ef272595ee98ca4792f141c"
+
+[[file]]
+source = "lottie-web"
+path = "test/animations/navidad.json"
+sha256 = "a9de1ec3290fb6998347fd53f62e99f1badeab07e388b45d2115a8e6f3333182"
+
+[[file]]
+source = "lottie-web"
+path = "test/animations/ripple.json"
+sha256 = "9bae16bf6c26263b37d1330c2fbc49468a83753f6179818badcf4954ca8f11f0"
+
+[[file]]
+source = "lottie-web"
+path = "test/animations/starfish.json"
+sha256 = "8a87402d48c24b8f3045679505536c8ad4c5dfe26703adb92429a9a13765c3cd"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/1643-exploding-star.json"
+sha256 = "4a050a90994cab6e75ef3d00863eecc9969d9bf073511cba81308ba4211b7632"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/1667-firework.json"
+sha256 = "0986f3fdbebbb1f0d1501274b96134b4af7e585b4907a8a7b2ca676e3ed90c8e"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/27746-joypixels-partying-face-emoji-animation.json"
+sha256 = "2e3f99e330964e309ae9c9c528dfa0d700225a050dac6016b4e811259e9aefb2"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/29056-nepenthe-illustration.json"
+sha256 = "9efd828b55a3088513e0c3a1347bffbed06be54133aaec5c4b01bf341906b7c8"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/360\u00ba_degree.json"
+sha256 = "38d2f79aa288f4e6b01f24efff4309863440428a53237c432f5f714109b38ff6"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/3d.json"
+sha256 = "f3014974cd43e7bbbd5ebca3d4c50bac572413f2e08cbf9c1cc70d16a3427531"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/4479-fireworks.json"
+sha256 = "a7957dd0e530a8c1cd6c67168c9f47e13c6db554b1a1469a04d18cd8065e5aae"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/5317-fireworkds.json"
+sha256 = "fda965c402f74cb209d6aa5b0bf120d3c0ded42ffa0bb5bfbea317d126b694da"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/5344-honey-sack-hud.json"
+sha256 = "fec6b6039cbd23aa6833b75f41c38c0ef98607783b00b18d55551e681d583307"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/Indicators1.json"
+sha256 = "95f0645017d09cac7e12b385f2ead04164e964f17b9744fcac378129e219f6f7"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/ModernPictogramsForLottie_LoudMute.json"
+sha256 = "31db13d61778ddfa62435830875c0ab5955f2b23341a6d577d3e9fd0358548c5"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/StickAndBall.json"
+sha256 = "0c5e33e94cf6947f1e9ec11b0f18bf11df526cffcf5dce9f39370f4a5bebe458"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/UXSample_1920x1080/A Shapes_All_01_1920x1080.json"
+sha256 = "0ce14c0adb47c4e4919e2a029cf8dc006e22ff1e0496a10e0cbb8a0ca2602f7f"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/UXSample_1920x1080/B Fills_All_01_1920x1080.json"
+sha256 = "9cd65ccbeef50feb224747b878cdaf74303d831d695b0ab9dbbe8c6f086d96f2"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/UXSample_1920x1080/C Strokes_All_01_1920x1080.json"
+sha256 = "8cd1ae584bc1384306af4b7c06b98f7d45992b933e6c15e1f14c39bc38abd8a6"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/UXSample_1920x1080/D Transforms_All_01_1920x1080.json"
+sha256 = "b7c9d495d62682cdfe7e13efe35f3573e594cab15c24e6f82404dafbd5c976d6"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/UXSample_1920x1080/E Interpolation_All_01_1920x1080.json"
+sha256 = "c1b5a8bd6f88c1f4c356055cbd0773f89d37edd6ec307cdea6d89572780c4552"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/UXSample_1920x1080/F Masks_All_01_1920x1080.json"
+sha256 = "617071fa85139b55efbc39af067f7266cbf815d9d0790450bdb3d78825b84740"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/UXSample_1920x1080/F Masks_All_02_1920x1080.json"
+sha256 = "1057cfb4b90365f18956e7ce984c74f87815c2878b8ddbffbab904e6af588730"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/_alarm.json"
+sha256 = "00b09d2a67c858ad7f05bbd151598d5f21f8842eed4f413abebc6b3ca83aec5d"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/a_cup_of_coffee.json"
+sha256 = "28e5c854b039061f6659950fba782a83163333e5b67c92e41bb934870f10cd6e"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/a_mountain.json"
+sha256 = "6088038d63e0e47e5d057abd3bbad54884e90a46351efcc3fb2ea5cbc6f7cbe8"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/abstract_circle.json"
+sha256 = "1375674c3e26d2f77a3bef43e61aab2004b4615319731b72e4609e5c13e75c83"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/acrobatics.json"
+sha256 = "c1b70e998dcb90ef16015432a67779421c943cdeea25f93cc9037d3e9436db2d"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/anubis.json"
+sha256 = "ea21846e59830199041a03bc88515e9c480d7c4efe5d589c4656b7419c09dda9"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/ao.json"
+sha256 = "365f2a03ee75a1ae5a939b2f6de90de4d9b14f0ebaa68f389f2fcaa85095e078"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/balloons_with_string.json"
+sha256 = "df6653e1f7d261121866976526b8f19ada443c50860aa99d0615aff99b77daab"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/bell.json"
+sha256 = "ec227a9a1abd9329a06c791978f9cec9993fc5f3c47b858dabb093f67d670d81"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/birth_stone_logo.json"
+sha256 = "19f51cbb8690c24bf725b6c994eac1e943065158ecbe80507c514497a01b0e1c"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/bounching_ball.json"
+sha256 = "ba3afe3e0294939efbac1608b5532787ab3fafbf977777ba9bae03b9d325b19e"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/browser.json"
+sha256 = "c030b1461068871d41f701ec8f5d354ad01cf35c15b94c884fe5e78c50ef5d3a"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/confetti.json"
+sha256 = "fbeff13c12745149e2c95d50e0a2fe1dcd254569c959e937b5b440a2450f5acb"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/cooking.json"
+sha256 = "c2082f66f7b330a161ef5c6a9c8c0c0060934c9731ac8f82c4b481c10e1887c5"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/dna.json"
+sha256 = "eaeb5c3851214802bae1eb6ad1374d08c21c357f227d8ace8df65567dd9d56fd"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/done.json"
+sha256 = "269556776b4e66be8e389ae71ee4462f272034a496ecbbf703a6b017ab3956ba"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/dynamic_path_test.json"
+sha256 = "46b085a66e513bc97cd2dcdec34daabb12df93914ac9e53a58b05ab5df6161a6"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/dynamic_property.json"
+sha256 = "d36ecda34d6cb8a6019cb81e744b89e171d14fc40c6ea722a518f2e8f0f691dd"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/eid_mubarak.json"
+sha256 = "69b798ca07fbfae70362a2ed482cef86f7e0e463f4080d23fb16032d9d6214c2"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/emoji_shock.json"
+sha256 = "5f810908542c39294b527631efa8c758739f0df493e398af9aa605c590a22fe0"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/emoji_wink.json"
+sha256 = "d89fadeff11b220866016d25a1dea277f41bbf3591d70eb6aa1e843582d643d2"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/file_transfer.json"
+sha256 = "18b0f45646f43611afb175344f60510de336ed7a4c9e238119e7b037f707cc99"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/fingerprint_success.json"
+sha256 = "80fd2312614094449b8cc8f5b33af2ddc4f5feb02d87d606921e3bc6dd8120e7"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/funky_chicken.json"
+sha256 = "7fdf6e6797bfd17e833a6e9df841bc7db070e0ce0500b4a9784db1ee76768244"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/gears.json"
+sha256 = "39fdb4af48e18ecf9bbbdb52ec0d4b4c189de95f2ad3e9e69962760c54f52dd2"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/gears_or_settings.json"
+sha256 = "cc2cc0c8564e4e3a98213c7e635b189878813e1b319aa6b9c5af4c7c9d7047f7"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/glow_loading.json"
+sha256 = "ab4fe5c6315b6ada12a635ba1f5b00464346393e9807d84d6f752d0d68cf51b3"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/gradient_animated_background.json"
+sha256 = "45c82306570e1ab4670c5637e80fc0232d57c6cde8ba39fb16732188d5ab1056"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/gradient_sleepy_loader.json"
+sha256 = "0880b9892642df56ad04b62dd0b270a02511715a8f4bd8d39ad29b9476936c59"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/happy.json"
+sha256 = "f92d2ebb4427cb0eae65753e4711a2a5d735206472236777d3fb553eae468356"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/heart.json"
+sha256 = "c47dc43a945be8d6112ae41995673e393d811aef5ccca25032a0e47fb35efcb9"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/hourglass.json"
+sha256 = "8fc5e6226f0a7e8acc623d040f61465aa8d956b5c49e65fec7ba7130b74c7404"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/image_embedded.json"
+sha256 = "7e93672050bdce598aaf81eaf14c9a708aa6ab11a31bdbae98bac124130a263a"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/image_test.json"
+sha256 = "41aa78ace7f6051c27d1ae39ffcbe267fc06217c8e9d4378359da9736406c0e5"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/imprint.json"
+sha256 = "21a8171c0986f7c44dc080fbbf59fd2e2e2763f60074c1a4da1e6752540395e1"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/insta_camera.json"
+sha256 = "a4a89ad0c794e321b162708e5cb3d93a59f2b6cde0c5f89cf114d678aa1fde9c"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/intelia_logo_animation.json"
+sha256 = "2779c8bb70d6372995e63ebd43e3975a261c2c2e92655c274de4268a51593c4a"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/it's_lunch_time!.json"
+sha256 = "ac938a4e585ca8ea06107a081a99a0335c1488065a7ca99d057b1c42100c32fc"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/jolly_walker.json"
+sha256 = "ebd893ec7ceabcf6f973a3b36b165b515141491b716d49db21104d0d1bf73ed1"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/leap_frog_loader.json"
+sha256 = "85f6ad2701a2e529d5b30f9efb9f383f1972d365103cc63c55ee1c7da756db8a"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/like.json"
+sha256 = "8459774f968fc3af5f3a89c930ac49179db6ccd977663f21f3c9a58839e55125"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/loader.json"
+sha256 = "5f5b1a70e9b66bf60ffc0ac465308a0031d9606f25620e874dd0ddd295da73c4"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/loader_4.json"
+sha256 = "d07b2e2fa88c5cc18de42cd052beda28974c888eb1e2e9c457915e097cc17fa7"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/loader_animation.json"
+sha256 = "3de24750d46f6a5bb689547c6be07d256efd7eb8d057be0abdfb9a12f629e5c1"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/loading.json"
+sha256 = "13b5659722dcf9e0bcd6f33d4b0bcba47800109739511dccf78d4de3f1a99bae"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/loading_.json"
+sha256 = "6d203fe8f8e660f298e9e36583837ae6d220dc8535774d3fb4b477c2efafa569"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/loading_animation.json"
+sha256 = "d179e9d9bde011511d8330345090ed82c75c8c79432991a66e0b2af6e2be8cea"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/loading_rectangles.json"
+sha256 = "84891453aa5e3cb6c1bc00724f2e923612f81d10dce2a57097cca5650e5d8f36"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/looping_landscape_+_plane_+_clouds.json"
+sha256 = "1efeeac4d1b216f17ce03726c3b217cfb13f7797d3faf2b9bcc9ac8271279e24"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/maps.json"
+sha256 = "9c8dbf6f333309bce2560cd4085971cba577739d4032a830162fab7d7d37c5e7"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/marker.json"
+sha256 = "de06c444134a27ae4b576d9ede81d6ae1019451fde59b1fd95b65b8eee49bd73"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/mask.json"
+sha256 = "210957488f8d222e12697aaef203144e21ffa77965d77bcfad92790b849e74c9"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/material_wave_loading.json"
+sha256 = "170425c0bc1bf79769d63b6ef104cee796daeb405b572adca46d32583612e385"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/matte_two_item_with_lowerlayer.json"
+sha256 = "0d1f3858011899fce6008360d42fdc4bdc5732166794f2097568c4bc9b51aa7c"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/mnemonics.json"
+sha256 = "33d159c6b17e77792165a59f49b64424cf10e20ec6154010bdb6ad497ed4db94"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/movie_loading.json"
+sha256 = "d2b4c66c4fd958dc170e5434cd8e7bccef5214eeb043817eddd52806ed0bf8d6"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/mughead.json"
+sha256 = "2249e77c1f7d142d4260c8d84b611ffaf34d8b4db05b65a51461ddf5290bfcaf"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/night_own.json"
+sha256 = "b3df71b60e165bda2c353d12efe6a165f6f13d94993137de88da01e302919ff2"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/ondas.json"
+sha256 = "071b03d1c56a4a3260d39c4a57ddb17610bdf674af1d62f1f738e6a649a1a2e4"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/party_penguin.json"
+sha256 = "c879d691d06f98059d71b9bf176faf20f62cf53261075eb5392c619943236b59"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/peli-canon.json"
+sha256 = "592a50484ca337188fa432e0b2bf2f36e791e6e998193e7eb37dfea3d0d06bdc"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/personal_character.json"
+sha256 = "31a6c20b723129ab1cdbe8e54ca4e57a724d85002b817375e3479d34f9d752bb"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/polystar_anim.json"
+sha256 = "fd13538d837f9524252dbdb3384222b4c813183c37b41f5b2a6a332468075086"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/polystar_line_clockwise_trim.json"
+sha256 = "7db147f1166696dd108edcf0edfe9312e1f0dc6aa11df2869890cdd05e0b5ca6"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/pumped_up.json"
+sha256 = "5d8d4a3430a9dffe69872c2e60a78c8f8d782a77c19ba2e815e9ced8c1057fee"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/red_box.json"
+sha256 = "ec4d48bd09deced480c7257dc8f8de987d37a41890c3ef3b47d0a027e24e8512"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/ripple_loading_animation.json"
+sha256 = "84bc2129b7f48c8db92fdbe1402273145296842fc02999ebc1a31eca4ccf0fd2"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/settings.json"
+sha256 = "46e3ad080dae1737595688015bfd5eca331046a8ccb8572c1f02ea06c1e97195"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/spin,_lil_loader_v2.json"
+sha256 = "799af08cb240efe2c2fee09e5d4da108d84698283f453f73a92a26367261073d"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/square_wheel.json"
+sha256 = "a97a73d850dc804e26f9681086abe4f7bd1e5973acf7cc5114a9d23f8f768fa6"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/starts_transparent.json"
+sha256 = "d1d079a5d34fd5a862934b8f5435e99aace7d11c2258a957b6299da71723e8a1"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/static_dynamic_dash.json"
+sha256 = "e2a8e453100abfc9eba7f3d852927170923ae1b06124adfee3dc2ba1eed84159"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/telegram.json"
+sha256 = "ab1686b6c06e0e879b1c0d9ee0f5625c928c556094e951c8d3f8448dd8d62570"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/test/repro_infinite_loop.json"
+sha256 = "2d16fa19180033d05df2b70658b53a69991798a83b217de64438d547d7d23dd3"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/test/repro_propertyhelper_type_confusion1.json"
+sha256 = "d438b221d1ce3e1620bdc4044be181d17b80a591aff216e1dbaa2e7548221b58"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/test/repro_propertyhelper_type_confusion2.json"
+sha256 = "7ba11d0a2533a78d87b1e7bb3ad7e33dbfae4fea6c9563c3362985a26a42e969"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/test/repro_sbof.json"
+sha256 = "230decc0b314e6cee0e62252006a63ab881de900c56e037954ca93b6ac44ccec"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/test/repro_shapeproperty_type_confusion1.json"
+sha256 = "4a27e55d1650ce9ff95960c23c529a24fb3b2391f2ee5e85d30573d33621fe46"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/tile_grid_loading_animation.json"
+sha256 = "0653108a4e71466c370d022e37851608914a23e2b1bdb90c1fdf4d18806f53db"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/tractor.json"
+sha256 = "b93599ecb50331980cdaf8a198764cf2544d579ded1025f71de3ff0db8f8c7c0"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/triib_manage.json"
+sha256 = "d2686b0a1c58ec9207c11b050ba355f0842cad072d9fd398c7a4844785eb30f3"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/waves_.json"
+sha256 = "d80c10d57eced8205b057580ce1aac0fe8e6d54035708ea21b05f1bd481dd105"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/windmill.json"
+sha256 = "1a6bda8943141b77edc2732ad1f64888b2ff27a3f9d3d70dab8a6f1f5a8734f7"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/world_locations.json"
+sha256 = "527dd4fde400c7fa0b0f3ac1a16309054f70eef3e8467fbbedd00dc3140b555c"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/worm.json"
+sha256 = "60a5fa04378ab2b6c43c8779da6bca444840ae9915a0942995c6cc07bb78531b"
+
+[[file]]
+source = "rlottie"
+path = "example/resource/you're_in!.json"
+sha256 = "9566d1a8d79c071b1396ba91eeb0af4b096e5c63512c10959621b812213ad3e6"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/9squares_AlBoardman.json"
+sha256 = "d6d665a7d67d81e6df60cd467d5fa3244f58f47a0444700658ef4e81a1d09bc9"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Boat_Loader.json"
+sha256 = "c3b6fe29654c4a01529e289a0500400d3a0103ae95769319b2dd0eab06d56d4d"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/HamburgerArrow.json"
+sha256 = "49322690f37d82767c123b48b8a10e99ac32f6b2ae81d91abf380157444c4bb6"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/IconTransitions.json"
+sha256 = "8dae6b5868fa3df391bf59835bc6b28a6d911f886dbf1bcb324705898ad653d8"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1125.json"
+sha256 = "29f6c6079f92ce7f9cddd36bc773c6d414b212b047f9d6e9ace3889cbe618930"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1169_four_shadows.json"
+sha256 = "83faa09efc0d888ca09409aca96eec484c07b5edceeffc1d83b60c884c855a41"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1169_shadow_effect.json"
+sha256 = "9a345b219343103610b55dd48569f5d7e8c5be0d2931e34027bf9a76ab671da9"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1169_shadow_effect_animated.json"
+sha256 = "9775cec23c5a959d8fe96e431994be41037d06fac9c630d88ad2051a82fae7b9"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1169_shadow_style.json"
+sha256 = "147e820ab0ee1a0fe9d34fc93bacfcdf8b7ab4e080c2c2acfe1631ce63b288d8"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1169_shadow_style_animated.json"
+sha256 = "0edb321dcbe71c2b2c7418a6b8d00dcae3a09d20d420b293f12623047447b69e"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1223.json"
+sha256 = "ce78ffca1f9efcecc11718a5256233aab07482578d9de9cab116b53dec33d644"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1260.json"
+sha256 = "3d42b17eb26a6f830749dc65cfc3a633c111f473cd476b20215ffbe3110b4b77"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1403.json"
+sha256 = "389995db9560c96fee3f7065a2508417e79d7d230f369d10e966707a6921bf19"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1407.json"
+sha256 = "5a39ffc3e8d91cf969f91232e09b2953f10afffc1087128a3984d1d6d99b1501"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1460.json"
+sha256 = "7738195f52935d5beb5f4865a604fd47619ceb353b398dba03c888e78930edec"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1488.json"
+sha256 = "f6d219f416b4ccad609ff05f5a6d1d63f10ea6b04fa8f815edb78db15f9b9609"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1505.json"
+sha256 = "a39e7465f1d462b2b5d1898515269afb667ccbce2812169e111d1bfce50cb22c"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1523.json"
+sha256 = "878a73e802dae975148ba94b398464d395081677bdfa21c39103bd97c5c98b83"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1541.json"
+sha256 = "95b9719c2be621db90edba4d82f21245c29cad306651c9086df166d19a1d5132"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1557.json"
+sha256 = "428aa250dde0cebdec1441a856df43136b7668537c66762c881d6aa2f713a6f0"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1603.json"
+sha256 = "43a66ff065292025389c35585a134b5fbf061331a9b58e3a71dab4d87e2833c3"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1628.json"
+sha256 = "32f2bf642f72e917d0efcadedd0b81ea60bb4a4835159152267ac1d09ed0c185"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1636.json"
+sha256 = "ea2985856bf25fb326b914aecb2b35765bfe098485abb7f024fc57027cae9821"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1643.json"
+sha256 = "62c7c15d201152ba48a8d22e06353c6fa52e1ae9059aac0f5bac06ef240d6417"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1655.json"
+sha256 = "89dab2556f9ef03a29e3fb61c17cc13264ef0ed7c5975243b2e4e06985df3006"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1664.json"
+sha256 = "30b046d5c564e1ad08e0f2b8772513fb14e780338b7f4f76d71c1f8e40b142c2"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1683.json"
+sha256 = "0ae3b1bc904becc76c1e6d62f8d46ec977ef652d79e6b368f23688512614d270"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1687.json"
+sha256 = "da1d4979367c8ab3d1781b817ad31299308f51b5e9160043c42d73807b0713ab"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1711.json"
+sha256 = "84d5a035e1fbd7061551a1c51052fe0c30deadbe7047a0922e9a3f2a2424e53d"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1717.json"
+sha256 = "da59e13f735c2c6224099b093bf840e06fb63dac47e9aad6bbb03942a3568b0d"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1722.json"
+sha256 = "b04ef4eb87c4493c13267ee5733a87c22f405392f4b05adba1b44e545e433034"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1725.json"
+sha256 = "2e92550a5ad1b1a003b67dbfa2391bf122c05dd721e061a42cbc71f33f50d70a"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1732.json"
+sha256 = "d858509a543f14fa6bd2df6428c0945c64969d9f315e996ca541ac3f321ae348"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1735.json"
+sha256 = "221805dafbccdc5f39b81cadedb3a6a166ef5d605ed892a7760cda3ee4b2cf00"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1744.json"
+sha256 = "8ca42872225b25f8050d66435ce59b6bd710bc091ce1ce5b65076edd464db5cc"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1762.json"
+sha256 = "a91d311010eb4b1554ebbb208b46165e1bbb496bf70510d05d4bcbc71f5437c4"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1800.json"
+sha256 = "2de407d4336ceb14f121faba8b9e620cc5666ab22b36e17dd688345a0d313d8f"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1837_opacity.json"
+sha256 = "d6d665a7d67d81e6df60cd467d5fa3244f58f47a0444700658ef4e81a1d09bc9"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1837_scale_rotation.json"
+sha256 = "d4c529dcd7d948c30da383e9e9de843d187b576f88fee2fdf0b7c5d1be19e9ee"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1841.json"
+sha256 = "777c1fbbb578e6235c24c44ce1d58f39f7826d0193f95b90289e6f356068b643"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1847.json"
+sha256 = "0f7f57f97633b4a7ca9734e11f9ac9ba81867997af3e60242c296a349248a9d3"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1853.json"
+sha256 = "47b3218c1f12762c4d12009db0f52df8155628eb2808b7cccba119165505f079"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1854.json"
+sha256 = "f0652c6ece6d791946c956e4dddb77c78c71a48a91a2a9bed370ac6557a7c6e7"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1855.json"
+sha256 = "7e59f14ad3d79215e922535e3067acd2563ca82db33d6a2e2b1498cd25c975c9"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1877.json"
+sha256 = "2d1cf465afe03379210d610e16c78b0d3cb41f07cd41e5257e02a26055d80eb0"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1882.json"
+sha256 = "c230483e82c3f81e2480c4071d731cf95ac28e4868c1f1a2768f9c47e95c3554"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1887.json"
+sha256 = "1207acbf4dea4509d88552398b1552d1c03be151dc078025e13bd8e20035ae88"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1895.json"
+sha256 = "c2204738e8078aa9817ac434e144a57896039a7db668e123a44677e74bb3e085"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1902.json"
+sha256 = "921baf72e3f4d259bbd2fa80f27e95fdc2edf64c35b8133bd9231a0b1fae4a9d"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1915.json"
+sha256 = "57ad1c62271bd7ed67a6bad7dc1f348b93200f23e53f7e339131f83ae30cd2d4"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1932.json"
+sha256 = "6becf7c0dee7bfedf2b3455c7fba572bb4925cc2434b426ef999f16f862eb6f0"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1939.json"
+sha256 = "acb5a0ebfa2724d0faae6b055d7a7a6949dac712747131c4a0c0883e7813e147"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1949_full_paths.json"
+sha256 = "1fb9ef05f67b50a56131c401ca1171794de707504d71e21b7121e45f80016e72"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1949_short_paths.json"
+sha256 = "1fb9ef05f67b50a56131c401ca1171794de707504d71e21b7121e45f80016e72"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1972.json"
+sha256 = "2539e907dffc9ee3c4868bbd7100ed1eab6e5de65d12336f90a60ce7431f6b73"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_1979.json"
+sha256 = "d733f9559e4b2d6edb3c6c35f6c255f6d1eede0f3839e53cdefb12fa584c0735"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2030.json"
+sha256 = "7a85829d8fec0224747a81b528e7e942a5590d3d4a7a36247c5d74236936fde6"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2042.json"
+sha256 = "67e8abf1a812770c0e898d91dfb179b50f50745e35ce5fc42e17746949a6b169"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2055.json"
+sha256 = "83ad5cceb6d63654a25350c8fa20587b0e21cc010651143efea6472e8d1145e5"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2066.json"
+sha256 = "b69ca499ab46bd885aa49b65df034e08086ad57fc2cce1ecfb3c53ff48ba892a"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2094.json"
+sha256 = "bbcc7397fd6a7ba720f44e7e51e3e44baf4808f083c3e57790711a0a909e6f66"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2130.json"
+sha256 = "c61cd3e9bb8d15c3b65dd0e20f78a166255112af74b7a4c922d0c6c803f80ade"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2150.json"
+sha256 = "b7edbb8aed3f2ef8fabb4a035494fab2c4b40b8d97857e89ab97a370afb04092"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2205.json"
+sha256 = "1a8ae5c624ac250807b061b0ff7cd1ae0be839364b70da04159625486fb7120e"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2206.json"
+sha256 = "c208af50db4cf226d540466aff81455f074eb6cf33308a950ae8350a73420cd4"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2209.json"
+sha256 = "102dcb64e622d25c09eb8c0772d835e95a80de423e1585baee7cbacdf7c4dbfc"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2220.json"
+sha256 = "3411a75929de824b6fc74a3055dd5c667f96e153af7a6fef1c6e3e1f53ecc94e"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2226.json"
+sha256 = "589f34081905909dd85c0afc76d232d412770c67a5f45f783b369cb72f2c1a4c"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2262.json"
+sha256 = "00bb5a7aa0cb58d204273a6f85e7aeaff78f9f9382d92c8495423ec202a233d0"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2270.json"
+sha256 = "28f10e720c909782dcd2268996d8f3696259e3d8169420aa385780b26a52ad15"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2310.json"
+sha256 = "d905a26ec81c61edd173d6984128c09f6fa62f44d853e468ab4e7ccb514a2f6a"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2330.json"
+sha256 = "8f8e990839aa4cec007019f2b8e50c1683a21ba34b95726f60ac765678349c7d"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2342.json"
+sha256 = "db4f09bab014a6164614e6308377123f5bb2eb69f0d177c1b98a605df8c57966"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2545.json"
+sha256 = "c1278212a131807848a36bd6854ca44ae57ba70f13fcca9fb5fa639940f471b2"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2638.json"
+sha256 = "9ec418c83ebfc19b044d002b45d4f9edb5c37ac0a2e0d1578748fbb5b295699b"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2677.json"
+sha256 = "0d1f40e32b295f94f4bcca24cf7877128f7131445f2d352c6bf191c341c23a67"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2679.json"
+sha256 = "974815af5860ff9b39b9b5d7b2535d57efbff6b3480800e07f695f7bf3f89fa6"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_2702.json"
+sha256 = "4a8616554f747bc6515e479dcb41b8ea4280a8ef1b5a828e55363d142f001098"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_769.json"
+sha256 = "6410546fd70c42218de1711572348065088983b95bc7334b1bf1cd642b47fee3"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/issue_965.json"
+sha256 = "43d4720b5e97778a029f6a88f9c6eeed77357e9c3cbcf1206e5e42382b8ccfa9"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1536.json"
+sha256 = "067615978300ea337190395e0c15e856608c124b0b89b4d86fcfb4af38a7e5cf"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1563.json"
+sha256 = "cde122bece0165f72d25e87c4ea57eebe9d2d6a31252fbd9c72fa6d8115df881"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1592.json"
+sha256 = "51ee8d5026aa90243ebc5ce334f6442d32e81677e70621aff46dfa43a9460fc7"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1599.json"
+sha256 = "565eeb2b55f99da4215fa3f438ad65447d8b0f2dc9a8f34da7c54fde299c18b3"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1604_1.json"
+sha256 = "892df3208a71348dc771f347ea3fff61d110f97855e106194d025b4787a953b9"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1604_2.json"
+sha256 = "f2082ad977b39169e426def50dcf67ebf50865be57dfb77705741232c56c87a7"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1632_1.json"
+sha256 = "721a8e5115801bade212dab5334f8e01b17191a1c5bffc346afe72166106fd6e"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1632_2.json"
+sha256 = "5a6db47773dd85888726386280e6ab2fbe9573a520c0ad10b37db3efbcd3f3dc"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1686.json"
+sha256 = "fa1920c3c16ba4a605d7172bbd35792480f1a08d7e043e27c15f46e283531744"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1698.json"
+sha256 = "5f437ba758e8613a7261dfee01e4e3e7dfea33f250834dc23d3cff9b8244d2b4"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1699.json"
+sha256 = "a899e319b45bba6a3d5f17dd72a7117cbfc9586080cff7532bcb983224c83435"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1728.json"
+sha256 = "989a590428761649f4d72132884702cefc4e9fd39d2653f98d547e0fb4e27e2c"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1734.json"
+sha256 = "61805f0125e00070244ad9caec2c3fcd925f7bff2b3c256759a1c6defc65ac16"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1763.json"
+sha256 = "ced49af0b426260946acb2058d131f4c0c1f8b36b4dda185d16e697ea16f6267"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1818.json"
+sha256 = "4c71a070252d3bd37c702f44ce0ada38f0f239f2b005858bcd9b67bb65c2b104"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1930_all_axis.json"
+sha256 = "81ef241f13b3b572d2699ee72649f2ecdeebdfcd9a1d93dd3dc910ea21fb1db9"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1930_r.json"
+sha256 = "3157777aa46777f3e0a84ca6222753024cfc685d4a7ff534afb88966d73dca27"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1930_rx.json"
+sha256 = "d63fdcaf1273d9e35cece182dca983be81b6adcd514ba86ace94581198e34160"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1930_ry.json"
+sha256 = "cca00c83722257279cba32df7260b851e4c3c6a3c74649af54698d1273f17f73"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1930_rz.json"
+sha256 = "09d82db1aaf4fbae265f17138ec24c4208660f2b29c4759af9441140728d3649"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_1964.json"
+sha256 = "592b776fd1ebb1d9c296a03484a4ed454bc074fded4f563e1bd84e08b738d997"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_2286.json"
+sha256 = "21d578c1f08e134560ba1e9d2ab28b6f9b7b757dd2b0c857db873ad2682fd09f"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_2305.json"
+sha256 = "d4d72493487ca093f1673d40fdddcd2b49f4a78aa408bd36f1fc25b141cc1284"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_2436_text_animator_index_alpha_0.json"
+sha256 = "5e70a8d5ea28f453a36d8d1b5fb6b0472e3fb8db621612c12b834ae2876ebf47"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_2436_text_animator_overlaid.json"
+sha256 = "9f4c7e6d4c50f5514547bc9579abc54f1bb1d37680c54a404abcc7074eb6047d"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_2436_text_animator_percentage_alpha_50.json"
+sha256 = "a52d52631a26f6902cb1992af0d32a1e468b7176e49e56f43b4ad9ec3373613e"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_2478.json"
+sha256 = "db6f8983da69ab15688a1a4efc29025f99d2d97ca271e16a8b01ac9d7c330d05"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/pr_2559.json"
+sha256 = "ff94fbea15f2902d876794ad0f993bcb3e7dad6bca4241d39f05bd443f471588"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Issues/repeater_opacity.json"
+sha256 = "86b5e8bfb537c2b3c045a031a7cc12e12a32733fa6a6eaf852b594499a818f51"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/bounce_strokes.json"
+sha256 = "0071f7975b5c1fcfb6a04990ffd7d17449a716324052e6ac7c16c8ed9b26957b"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/cactus.json"
+sha256 = "ebcf52c4ce325e606e0c8c85a9e2c0174615c6432da61e6a672bdd31ddaa4e33"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/dog_car_ride.json"
+sha256 = "7edc1f8e1e651d4bfd06cf863fbe7730518086c670294a7f048bd3ea1bb3e0c1"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/draft_icon.json"
+sha256 = "c9388ccb2c654bf003b582315840edf6e3a59c308af97cf88a25a665cd455cd5"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/fireworks.json"
+sha256 = "fda965c402f74cb209d6aa5b0bf120d3c0ded42ffa0bb5bfbea317d126b694da"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/gradient_1.json"
+sha256 = "0e2cd285c943594e70b46c3aa2cdaa192e7bdca79423a949b28f8589306c1ebf"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/gradient_2.json"
+sha256 = "45c82306570e1ab4670c5637e80fc0232d57c6cde8ba39fb16732188d5ab1056"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/gradient_pill.json"
+sha256 = "608733e2f335b561476d75d120e34595025eea13fac17be977f7a59cfcfbbccd"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/gradient_shapes.json"
+sha256 = "6e9621ce72cfaa93da4e823f9cfa1e09990d8fe5361e8a685cec882bbe44361a"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/gradient_square.json"
+sha256 = "149d83e262ca289c6604c8c1f5aaa31ef70d4635b563e650b14d90e31100c536"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/growth.json"
+sha256 = "3f94224ba4f8b0ec2d8065c04ec0264bd51cf8975522f30dee497502e47b7f29"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/infinity_loader.json"
+sha256 = "c1d87f28017a30df0748e481161081a5b06d7694bb6dfcdf65297ab6a2aab642"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/loading_dots_1.json"
+sha256 = "4829c3f86ac4daecaf749d88086e8c103cfd0ed06fc959600f6c22605b02bd68"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/loading_dots_2.json"
+sha256 = "3a19f9910e77d06f471c3300041323786f0777906fccf35f130a29b1c39f1606"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/loading_dots_3.json"
+sha256 = "00aed74cb0a551d7e240c256e6608d29180651535fa438bf2121d3896828a2be"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/loading_gradient_strokes.json"
+sha256 = "9d4db8fecfc8eff46a6509c81a07c48d954335c7f1ca8ab1a6be11eecbd1f085"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/settings_slider.json"
+sha256 = "ac45a96a3314b0fe8fefed9afd05c52270147b2021df90294d560053afd2be3e"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/shop.json"
+sha256 = "d70ec3cfea07800875e7e964c0795d85df63330f1391b31c2087486aba408eb7"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieFiles/step_loader.json"
+sha256 = "b4fadbe5eb6b338cf795180b34b2ff79b7db0ef726b3d91db845c528c20a42da"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieLogo1.json"
+sha256 = "67e8abf1a812770c0e898d91dfb179b50f50745e35ce5fc42e17746949a6b169"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieLogo1_masked.json"
+sha256 = "ccd99745e0a0fd6ad16c03205b0ef3dea67d2f1828334e4ae9075b89033e8a91"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/LottieLogo2.json"
+sha256 = "7cbef59c7ee0a308e799a4b1ae6d31eede267ae583a750c555accc3171c7a254"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/MotionCorpse_Jrcanest.json"
+sha256 = "6fa91bd070d18f636d39c673bd1c00888f2fce0ee6cd4a45e0dfba145908c76d"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/BasicLayers.json"
+sha256 = "756ce95981cd938d5311283733f55a5e530a2b6516d5985a3bcfafca404afb54"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/DisableNodesTest.json"
+sha256 = "fd1fc13d3958f961c763b9b2d253ae22856ca32007c9d26d700785f65c7dca0b"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/FirstText.json"
+sha256 = "38c457f1a543d08371bccba69b308f0aee3a03216a1779a00d15bcd99cecd1fe"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/GeometryTransformTest.json"
+sha256 = "d05a41c97447679535bea6686fb009bd9902a7a382bb8dcc9d8a572bea68269a"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/Text_AnimatedProperties.json"
+sha256 = "efe8348972b4d74c8afd3189596ec16bb065cf475ab8a6e146e92258ac0faf3c"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/Text_Color.json"
+sha256 = "dedf805737603484ee9d9c9507087e6856635a8ae8de8a5d2ca77b253a5c7c90"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/Text_Glyph.json"
+sha256 = "83c95cdac677ae6c335ddc58fb2325f9ed5728c30bf06166a45e87cbf862d6de"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/Text_NoAnimation.json"
+sha256 = "dedf805737603484ee9d9c9507087e6856635a8ae8de8a5d2ca77b253a5c7c90"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/Text_NoAscentOrLineHeight.json"
+sha256 = "72a106f34e7cd4c4362fe143c0a8c8e67d9895066be2005b7fa7e5b6f561adf5"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/Text_NoGlyph.json"
+sha256 = "8e1623272d1d680a2ffc7d64e11bd2fa6b349403eec23ce31435cf8f597c71be"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/Zoom.json"
+sha256 = "4d7fd082580d05233e5fa377272e24bb481c56a8741308b8d1645ba4fca1ef09"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/base64Test.json"
+sha256 = "d2e8bf8bf6ee18db85905ad7173a6ebb2019fcfadb346cad9c7e89589b71193d"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/blend_mode_test.json"
+sha256 = "51f7512297d821bbc5eea454c37a085871eafde389a319cd1f22a18f32ddc54a"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/dog.json"
+sha256 = "c51cadabf1d0f0403ca4c3db23a4e8df07227672c000989a653471ff39cf293c"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/dog_landscape.json"
+sha256 = "709803ac6995231edd8f559e420f2a2296e0b001759c9179e69e3c02cf9e7f47"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/keypathTest.json"
+sha256 = "125aacf313f8c9840d264799ac38238a4926115bb4c5d9ade80c5385d05f611e"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Nonanimating/verifyLineHeight.json"
+sha256 = "0dd816f77080deb3f22871da92d3c8846f07f8ea25720fbcfdca9684fbc447c7"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/PinJump.json"
+sha256 = "05dcbb0e237d05cc20714820a98ea282f47dca817e8dce226cf253b24fa10a1b"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Switch.json"
+sha256 = "c2a357f689aec7fc5c5f3aed16d5f295bb83d40fe08085f5f6cf3ad60e2dc5ec"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Switch_States.json"
+sha256 = "35100b603d0270327ef07d4211b33f52dfd09b0fdacb3ed6f362ab19c84290c1"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TwitterHeart.json"
+sha256 = "d4c529dcd7d948c30da383e9e9de843d187b576f88fee2fdf0b7c5d1be19e9ee"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TwitterHeartButton.json"
+sha256 = "8c4f0dadf91a77b2eb13cba9d4be72b3b53dbc382c316b88f7047bf825a25b7e"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/A.json"
+sha256 = "5ec03eb01732ae6ebc89555da06384ef5840ad3a7c2919124126fc005fa22505"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/Apostrophe.json"
+sha256 = "364cdb0c41b473ddb7f26990ba7f3b92efabfe04e598e1829cc136f3093a92b7"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/B.json"
+sha256 = "73c3002cb74adff2a9744571f03ab8338a07f41500b5271d46a8f6168798588d"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/BlinkingCursor.json"
+sha256 = "b98429b41824db1b53e0a2764d6265f70b6bc358eb06fba19290ff03d18561d2"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/C.json"
+sha256 = "d9bf93c7f62fca5ebc9256b2c072bdc9fea6ced782db5b82d30fed6465a70090"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/Colon.json"
+sha256 = "2230d9970abe149155bdee7ed9c0db7003521d4f9a7e38d1a829a48cad45b947"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/Comma.json"
+sha256 = "0b5eb5651a8f5624e02a3a0dcc505600605d786b63751234e83a96ad3655a171"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/D.json"
+sha256 = "9f6cacab4e6c160cb867b148766d2e3a5d774ee50b65a1cc858534e473171bb0"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/E.json"
+sha256 = "3f8481289dc4d5192f15a759011ef6d4622449e42bd0223e259dfb1744c03692"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/F.json"
+sha256 = "983c94aadbc79db0b77d5f26b12f8ec3936112c47e3e66bb27675543534db9f6"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/G.json"
+sha256 = "00b9dff681663bce58cf083c405eaad12dab4ec794d010090ec00c80cb94363d"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/H.json"
+sha256 = "021053437a583a87ab636dbc05a019d90f1a0a07d733ec71ce31bb2c55aa6f87"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/I.json"
+sha256 = "c7063078f80d24fc5d8b27743b9bda037aa8052d89803bbb3b429d247c928263"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/J.json"
+sha256 = "80ad00f3aa133ce31d7e839def7e40284a1b8492e875ea452cd1cd5666797503"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/K.json"
+sha256 = "57d85f8aa90028e3cb14ddfa374f25041616c8c27958554e0b01fa39851622d1"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/L.json"
+sha256 = "f697a2096a21eb36f882e0888f6af1efd1e4b13f5ab3afc6fd2982af941ec79c"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/M.json"
+sha256 = "27e5b2c4b7dd232981f948901015ceb35c8e805d7e2a1c57384aea4bf0570548"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/N.json"
+sha256 = "c4b2738c13de46fa89bb7fe590420ecd0886ea3eade6d07ad7223dce43cb40d9"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/O.json"
+sha256 = "fe46821d620c9dc93e9bc8d767c5a6100c2160d02c2a022f65dd17232e2360c9"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/P.json"
+sha256 = "1dd734ff69d59e6f70564b2345d8c9fbcb826da4d7d7264e232564120a0ec5fd"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/Q.json"
+sha256 = "6c3e101d48cd65cbb9af6101ea1c8d61535a0685e0f8e146f5ea84cec8097419"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/R.json"
+sha256 = "2312c88a63a3dcd942020522273f35b1fb08c9b2d11f42d88f622dd3ce7c1b9f"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/S.json"
+sha256 = "8d058a40c2c1cae23390be2336d94012ca04a6e576db4f271b6bfd24b2a511b8"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/T.json"
+sha256 = "5c3670d2265ac2171726a173ed3bdec5b23bf08779f7aeb486bff6bbe289cc98"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/U.json"
+sha256 = "737a82721e9a7279eb330893c909b86a8073696431634f1289b70aafa5bc6dcd"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/V.json"
+sha256 = "d204ece6ea38887ca822525ce29874f6e1be816634e51b48369a92f650ae0af9"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/W.json"
+sha256 = "c2aa6d445023f85be7e696e8dbe374f138e23bc4b23f1745bc9591f517944bbc"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/X.json"
+sha256 = "47fdab3a3171ed42ab72baae6073a57a6f2a8aa89da5811677058d540d2bacca"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/Y.json"
+sha256 = "b16b63ef4382a72eb5c3eff8a6bb47308fc327016f0068f4e1b286a79f0a558f"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/TypeFace/Z.json"
+sha256 = "ec211ae41128d32085d55d91955ed7ef9fcbad8037aed0c84d8c4637615ccf52"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/Watermelon.json"
+sha256 = "9510b4f97c597d6904ef5492f1aa4cc7c035330cb634b1f5a836edf63be468f7"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/setValueTest.json"
+sha256 = "410861fce36f207a8ab7398ac210bc025f0b473dc9edc8ec74e2b56cdea26301"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/success.json"
+sha256 = "6830cfcc4188edceefae881bb51cf9e67cae6031a173111b33a89d6fe80f07e3"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/timeremap.json"
+sha256 = "01a05a5d54436313640831985dbf5e2537f267e9f5a471b0038a9372ffe5acf4"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/vcTransition1.json"
+sha256 = "bda12416ea5962da328e7c1d847b8728ead47d28038dd9279df785fe11104c20"
+
+[[file]]
+source = "lottie-ios"
+path = "Tests/Samples/vcTransition2.json"
+sha256 = "64944dd414ae7d2ad5184d29cc802d0ce1862ceda5f9bac55eb900e61e0ef454"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-3d-2planes.json"
+sha256 = "06956a33217bda8800061770c2f4933ab5aea6dddfceb643606169c64684d86a"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-3d-3planes.json"
+sha256 = "4b5409457a399079f20948cfb2608556ae98775e1b738d7a47db2469c9dd2747"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-3d-parenting-camera.json"
+sha256 = "e295314493df7f5adec790fdb49971081232220945e5f9b14f66a8117e080b4f"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-3d-parenting-nocamera.json"
+sha256 = "d03e2e53795b330a4a063c266e4d9e3745e13e48896bc209732b0f0912b61a96"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-3d-rotation-order.json"
+sha256 = "245fcdf5b8d9b26cd91d21dd9b4660e3b42ad5c86939c4f1553d56659f387974"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-auto-orient-2.json"
+sha256 = "a325beb2d64fc4add9f3f685958ff846d759ea21e590d999eca8a96c0b518355"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-auto-orient.json"
+sha256 = "a179e68de193b129c99d9fd757973b07296057bacec12e6f789d75003a8afee6"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-bezier-extranormal.json"
+sha256 = "da167715a41fb6e9363ba7817e8f347535e4deb569c3b2bf64480fa34eea8937"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-blackandwhite-effect.json"
+sha256 = "2728fcdb410dac426b161751548b33dfbf3760eca2ebff81e2f28bbf8ffbdde3"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-blendmode-hardmix.json"
+sha256 = "a5975bc38342b18cea13c8eb4ce870ae9c962f49fe4a0e821e7130c854a33869"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-brightnesscontrast-legacy.json"
+sha256 = "161798288a36766f73a5fa72ffa03667b6442a069fe3c42d2e16f147c5e3bdcb"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-brightnesscontrast.json"
+sha256 = "6e8fe04d4e193255732dd58baa881aa32b7ed52658a50ea3718348d331fd1c74"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-bulge.json"
+sha256 = "0f7e266e82bbf8e164f2acbeff508f90e307465ffd7961895d046bcb44d641b2"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-camera-one-node.json"
+sha256 = "b43df24d4c4764a592baac66d69652509ff6e3809f40eb34248741efef8817e0"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-camera-parent-1.json"
+sha256 = "7f7b43bde5f9b40c7ebe3506c65e6f8a226dafde574bf72c9fb1cb9102aa3a37"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-camera-parent-2.json"
+sha256 = "fb46628939c491f59bd4ead0cdf6b825a4ee4f0402318d255622fce260fd0ea3"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-camera-parent-3.json"
+sha256 = "d946859711c4d2ae2c08aa23c133380218221d7bdc79825f00f045e8028ebfb2"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-camera-precomp.json"
+sha256 = "1fe90455ff1f5a1840dd8cca99012f279c40d553501f373a1c189eee47c9ead8"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-camera-rotation.json"
+sha256 = "da7e3cb3b006421e6ecb40ca1ec5ff5909779a19ad43a6e67ef599a250a647af"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-cctoner.json"
+sha256 = "b5da2e567d251aa9d6e86bf33d643f8f64811411e578e75500fae86878768639"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-chained-mattes.json"
+sha256 = "4b05f89cc8f721b7f7b5cdfdeb67047ca2c985722bd7e314fee520613c5771d3"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-coloroverlay-style.json"
+sha256 = "2479597ca056f57171d77e7e95680b367c2248ae0bdb5673bedabdd747a5d2bd"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-corner-pin-effect.json"
+sha256 = "8601abd812992ab96fbc97c320e15e65af153bdb9165458da3edf10d965ccb7e"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-directional-blur.json"
+sha256 = "b0339a7d4150d51649cec8524f19f963fcb36198a11df5762fe34a47bd4046e8"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-displacement-expand.json"
+sha256 = "9406975d8382a3270f882a7e465b3d3358d8be1bcb59fb9ad70628357e259c84"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-displacement-hsla.json"
+sha256 = "14e4ba696db2ae3aaae437cb39bbe3642c7359fdd6b050944eb7128bf47b7586"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-displacement-lfho.json"
+sha256 = "6f518c54e920dde0fcc935ebf07e8073274d2455026a6b7d56c25ed92ac4b99a"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-displacement-rgba.json"
+sha256 = "2a252e1afe6f0606057e4b5eaf2f80b81994b7dc927c8ba1696072c64a88a275"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-displacement-tiling.json"
+sha256 = "d319d58cc7d4084914bb4c2ddcc2029dd56f364b09e72cc75cd7900f3dc3fafa"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-dropshadow-ramp.json"
+sha256 = "7b0bed06b39e38421d21d41be03ecbdcbadd6f339f2eefec82aff4b1946f1a3d"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-dropshadow-style.json"
+sha256 = "e94b5e88d26507977a8fc6c41c41d289e4ec6054b2a5d3c022f41fa46123598a"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-effects-transform.json"
+sha256 = "f0d0c9ef17f590ee51bedc2e3e983251a8774ebf120f55fab04b395bd9f6bd6a"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-fill-effect.json"
+sha256 = "9a57a53cd0f88f1e63047104bc3b2d576274068dd2567e4173b0a0e3037ac999"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-fractalnoise-basic.json"
+sha256 = "e1605efc8ad32aa22f22b756e5d5aded9830961020b8466f2e89e2b94436ea20"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-fractalnoise-block.json"
+sha256 = "62b4d8014613222592251453eedd641355bf54b3dc19fb1e2079ff4b9665bf12"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-fractalnoise-cycle.json"
+sha256 = "6701512882ec862d999716b615fc797baad9c698cb6574696214ce84691e4663"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-fractalnoise-linear.json"
+sha256 = "60277add29b9b0bd47a42bf0a7ddedd41e4d7e90a9f92999f845d84f366a7825"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-fractalnoise-scalerotate.json"
+sha256 = "540c3a6e475ec84d38376a8d9839d08516b947a99324be61c3ef97ee98fa1ef3"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-fractalnoise-softlinear.json"
+sha256 = "c767522d81127ecdd73daff92314e1046a06030543a1d1e175deadc82c7b306a"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-fractalnoise-sphere.json"
+sha256 = "6b1bd921af03f75ae273821249bd9c88a2c1748897d601a03db9bfcebf895abf"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-fractalnoise-suboptions.json"
+sha256 = "9e0c7c701550af7c73394599bd35c1314f5d5c79a996807e2bb336b0fee71edd"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-fractalnoise-turbulentbasic.json"
+sha256 = "c7c909bad2ca21c813b9a29ba8c82d88bfc76679d180f6a1acdfb52170b67a08"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-fractalnoise-turbulentsharp.json"
+sha256 = "7445b407a3d750e3424ec5d6e41546fb5282b6e54b794e1d3195fbf7c68852a2"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-fractalnoise-turbulentsmooth.json"
+sha256 = "110eda870ad51a4da34bc121289a7425d3cfe49611ddc3e159f1f3b75dcb75a9"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-gaussian-blur.json"
+sha256 = "e92b52760c9d2b8f8acec19e06b1c0490a3431bc371133c701dc8c7244262d8a"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-glow-spread.json"
+sha256 = "9363069a369d54c552c5fe43c8f227aed0d34f684eebfb9ac5f93e1117b479db"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-gradient-opacity.json"
+sha256 = "e60a7f31fa4dcc59b24cf61bc19f8c14b6112dc195ed565609a4a8b7e869afb4"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-gradient-radial-highlight.json"
+sha256 = "bf9b277c5d4b8fcf899bcc8c40fb237a05ae8693cb6b43f6a505f5e06d514896"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-gradient-ramp.json"
+sha256 = "149bc2c21c7edca9899f07396bd7e6dbd5f407eaf253d672ab645560d0f07a22"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-hidden-shapes-layers.json"
+sha256 = "0a8be8aabd77ec1cedddae1886ec6c59782ba2611bb3d30593ab4049dff62d69"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-huesaturation-animated.json"
+sha256 = "515fb973ec6490feae7a01952ce11f401f59a5184d5006e3c742e9569eebf8d6"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-huesaturation-effect.json"
+sha256 = "5b9b1113a4e89c5ea4a1898a0a96184a7e0c6641c09b4b32d264bf68931e9ec3"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-inline-fonts.json"
+sha256 = "0655ae9ab0a9f9c99ff7002dde531fc6155741f129cdad09d092a91ffe444eab"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-innerglow-style.json"
+sha256 = "6798d4f88d8d8371ae2f9bd45fdd78788f3f496e607ae0ebd111d651bfd73d1d"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-innershadow-style.json"
+sha256 = "4e80173afab91dc72c61d10baace1fb26a845c82d5bf09829e1c9bd770a581da"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-invert-effect-yiq.json"
+sha256 = "e280b75f29af29eea4b466f6a7a861a55a45a6e60958fd1c1810be7158b93572"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-invert-effect.json"
+sha256 = "231407598838e4ccf12fb97edaf89483af7aed8e3742a313d3840d00ad2651f9"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-levels-effect.json"
+sha256 = "339094c831692b1a83fbf297424ff7a124e11c9991cf0a2e43efeb0fc46c862e"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-line-height.json"
+sha256 = "a6607d37d8eb34e71e5932b44402d220a5142aa3e76ebcdcc29b9480dc328bbe"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-linear-wipe-effect.json"
+sha256 = "228b4ed1d35df11e81d4a2544c116f09cd49e87634ddaeebc7a6b40cc2607bbf"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-luma-matte.json"
+sha256 = "28bce647ea51959f26dde73a060630082f30da5cadcd76fafdea0d09bf000dd5"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-mask-feather.json"
+sha256 = "34a717dab9beaa120421c34d318a9839bcb912f38f2c7f9d5ff6ed9af7f7029b"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-masking-opaque.json"
+sha256 = "488834a8f9526a05694a625b30884f67000ece981f537db7282ada3572ab1dde"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-masking-translucent.json"
+sha256 = "e160cd56df5f98898d9b02827c3f0a17e8d30557f609cc465cc18df61e67015d"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-matte-blendmode.json"
+sha256 = "c87386c116cbe7592818fd0bd76eb7038cf72c4b1fe074ac2b604c5106384065"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-matte-nonsequential.json"
+sha256 = "3ef643776cf8f2645d421101c23d14b0989fe31ddfada50bc5f0fa68567cdb86"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-matte-visible.json"
+sha256 = "3b5638acf41b7712365333e5cbe6e6dcd22fd8a45b842d89548b1cb1bcf1ade1"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-mergepaths-effect.json"
+sha256 = "11003a9338fd8aa7d75e4272480e5b95ff373b0be389381a1f06d15871b43977"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-motion-blur-mask.json"
+sha256 = "9333940c64928499e1d546ff721699626a31f9c114200f0d55e65a3378f51042"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-motion-blur-ph-360.json"
+sha256 = "c5b45ffda7879566b62ff970c0009812184daeda99bddb030e8dbc16949a8dd1"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-motion-blur-ph0.json"
+sha256 = "3f844c553470a894b3ef7a0c4d7c9531bcf531492906d06fcccf03c4175778ae"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-motion-blur-ph360.json"
+sha256 = "65daff3d286215fef5cc20c14903e781cc7f2f61b4e8292bd354e9b71f63eadb"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-motiontile-effect-phase.json"
+sha256 = "a82e397ff1b3f1ca0bf9bfc9608b365a706987449b9bca722144437294031334"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-motiontile-effect.json"
+sha256 = "1051d462cf9c81de65a6fa5b5b7fffaa5b38130f8b85f97fa09e44b3c3c671dc"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-multi-range-selectors.json"
+sha256 = "a4d5b85f9ee58d13e29e8dca4ae8aae51b7e62ae7ed97b4b26016de80a7fca3a"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-nested-animation.json"
+sha256 = "4f15510262d838b31a212e58bf925e524dbbf066813571e9df3ec0c6a7882349"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-offsetpaths-effect.json"
+sha256 = "07d0eabb145a1e8fda8fa81f08563a3dd242a3a9f7bf96c14de1a3367293e72c"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-outerglow-style.json"
+sha256 = "a7bf51fc6134317d5fddd5f749bf5d05a3092666a6b166c6ac3e7321f8635abf"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-connecting.json"
+sha256 = "22d62b6c5034d4369705eeb00bfc56ce35f6fa0b93ef81a4a398c50f567876fa"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-connecting_min.json"
+sha256 = "5bd08431cf3ada1b75cd18e60a7e1bbc702b89a85a8bf9e71be98ec89feb83c5"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-generic-error.json"
+sha256 = "defd76fce020460fd1f5be651c061f7ae39ee8dcf6d778d48752061d13e4be03"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-generic-error_min.json"
+sha256 = "083d0f2d11d896a3049e4578035330752c180915ed41675fb74a8594549b1061"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-onboard.json"
+sha256 = "051fd93502a0312f49c9cec7d5d5565f6e379fdcdc461af7b1f6d383c5316ae7"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-onboard_min.json"
+sha256 = "0a30522b758389eac537ac5957834769cf66d16e79701aa627b11ff5ad7bbc1c"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-connecting.json"
+sha256 = "1b66c0631f740a290756e8e78523336b53eec5d5a37eb12da3c658fd3eea9c4d"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-connecting_min.json"
+sha256 = "1f40ff716e5b0002b62a97368d4eda2a6ebddba8e4910504cd03d658486ce2ed"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-generic-error.json"
+sha256 = "f934273edbdf771b2baf983ce2ffc64648dfdf83c9794c0da0765b0d6f00a389"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-generic-error_min.json"
+sha256 = "9937f9a6b320d8ccf4051e19567d5c8ed95834fd75c7d0ec36d0041a250e2c26"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-no-frills-connecting.json"
+sha256 = "6af3665fc4dd4418a28b6f6ec7eaef41877fca24fb19318c904c9bb3f6c4d700"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-no-frills-connecting_min.json"
+sha256 = "31e8c0dbddf3649b1c73320f1417a535271094e22dd38d493ee423027948afde"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-no-frills-generic-error.json"
+sha256 = "28b965364ec4115c3d4a3de89ce2932970f2db91cc3855bb41095040e8051439"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-no-frills-generic-error_min.json"
+sha256 = "20bdf7271dc84e1ffc4d0a3a55a801ee5bef75015600571fa81ea97f8e32b778"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-no-frills-onboard.json"
+sha256 = "dbe2a6b081a44c6f5bfe98dfda27a6639428d542652d09dcd1da50bd03ea8871"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-no-frills-onboard_min.json"
+sha256 = "b195c9c2ada891c6220500f4bbf77f5149c39528eb78da8c1b235237d3e76841"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-no-masks-connecting.json"
+sha256 = "c6b2372c7554a41e24049660c2834436d9f8424e7168ee1fea810fb356a49a30"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-no-masks-connecting_min.json"
+sha256 = "d40d4707498ac7a93dfc5498b16e5827ea17f63b54c26a81e8238c052c377610"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-no-masks-onboard.json"
+sha256 = "d74e79e31af9608c8c0a23acf1ed62c6fb86b554a8c4d4c394a6551c3fe843aa"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-no-masks-onboard_min.json"
+sha256 = "de60914decc4b0f85d815d8bebe8489da10c83d4edb8ef135ce06d095f9a2396"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-onboard.json"
+sha256 = "62d84a62495fe7b25c5c8f0c69886e0802918f51074c88cd1eded7de1787b725"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-phonehub-svgo-onboard_min.json"
+sha256 = "e692d6d1d35a5e3aa8f280ff18da3ab0da2bbcff773898bd37aeede2f2c5aad7"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-prolevels-effect.json"
+sha256 = "92d59bb1c06ee9299ea76c21739d52f699e46bccd9d07ad9758763108d1a9a71"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-puckerbloat-effect.json"
+sha256 = "d2619d41752552eb172cb2ae2ee6692f167e8d4d791c4cbbcbbb3a3985039281"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-radial-wipe-effect.json"
+sha256 = "d09ff708156578127803143fd77f6e651a03528286a5ed61bfef3fc0430ed7e7"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-repeater.json"
+sha256 = "fb2e8bd708ed7fed18f2ce6050480ef85288f02603b8f1cbb4849101773fbd68"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-sharpen.json"
+sha256 = "3e3943abf04a5243b50cf2e07eb4d987c863a1e084e6909e68a0701108ac3620"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-shift-channels-effect.json"
+sha256 = "9faf3f8146a7c525a56f1554c746193f12112539514c2d916f7f194f17f2b964"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-shift-channels-fullon-alpha.json"
+sha256 = "5ec0d8c430a184a79fddba185dbf772fd2f24c4ad0ba38afc0967a110574e0d2"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-sksl-color-filter.json"
+sha256 = "f7586f770efc5212cfa3af04bf2395a4bc0340bd448c1888c57e04f91970918b"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-sksl-effect-2.json"
+sha256 = "611570e72d76527c81a38c487f781bcb350fa81f57aeb5a30390fd9baaeaa05a"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-sksl-effect.json"
+sha256 = "ca00065ff6d9f6b9948e1c0c1fa5170d385c8d2ce643252bfb008aaef946a2ec"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-slots.json"
+sha256 = "2407e489013bd68efca0dbbb4ce720b0d22988536cbce95cef1d6292fe02d6e2"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-spatial-supernormal.json"
+sha256 = "2866dfb1dbd02d839f5d7c58d5970c6b3e2681313e9bdf76c22381b3f4783fad"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-sphere-controls.json"
+sha256 = "f9fa825e2b2300b52da3881feedb8c767b9744dbeb26448324f614bf7df6a6e4"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-sphere-effect.json"
+sha256 = "dab704ed71b413f2c46c4724480a81fdd20949d5fcf1755f06da8b0596e6513a"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-sphere-lighting-types.json"
+sha256 = "52d09690b3a84022aff5e5a501281bd942d414099b28b0ea177f9bfd0912a1b0"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-sphere-lighting.json"
+sha256 = "c6e6c964c50b3c6d7373a21c7365617549719d9752d47fcef2a89c9cee09cdeb"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-sphere-transparecy.json"
+sha256 = "e0f0193b4dfa05054a4708f69dc2ddc4ee71e9a9750a5a0eb8b427ad8e0dc301"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-allcaps.json"
+sha256 = "e4dd8609d3fb688f979cac157391965242153c512f63539d74bd9715cbd71576"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animatedglyphs-01.json"
+sha256 = "2052888f189222d64e005a16fd76c06aac5c67cf4a1dbaa64f9127d2f046dd83"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animatedglyphs-02.json"
+sha256 = "ce30b4fa882e2547f0c106d450fb9d9518bf0faf08cfa5d5de53cedbadc15642"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animatedglyphs-03.json"
+sha256 = "cd6540d94817cbeb4bb565bacd86e0d4be6495382925369ad2704a4396bbdd4e"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animatedglyphs-04.json"
+sha256 = "618633cb8629f9aac993902636862c2ab0d7a8bd009e6262007c4d79b96722f6"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animator-1.json"
+sha256 = "15f7481c1f9093852c8d7535c2645b5be6a8c382360601ff72d6d3551ef01e26"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animator-2.json"
+sha256 = "a01eb814c3a97a9acbbe274c75c18ace042b7bfb097971e2744edb012f7f3d06"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animator-3.json"
+sha256 = "ed3d721cc6ef9dcef00c4176f035144eb78b91b30cdc47fe729a73993ce6da13"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animator-4.json"
+sha256 = "91e1d59ac580855d582ba690c834774174a4b726b6afb0ce9c5e04407df2244a"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animator-5.json"
+sha256 = "5dc66372e0653ce2bc6832e3f4f129deecf7ea418d10a1d8e0d82fdc727d0f77"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animator-6.json"
+sha256 = "306cc9478b2385010c5e06bd1a9b4a7ba98e60c8cc9c4309ab27a55c91c6a78c"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animator-7.json"
+sha256 = "4da3c375861eca9f15402b4517ddaf4d89a62fb9b1ead5c141109f09fa208dee"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animator-8.json"
+sha256 = "fb7e0b68ae2cb3e66ff16f6bf7a43e5665d42ea529c6dfa11cc0b65b634b375e"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animator-fillstrokeopacity.json"
+sha256 = "70a20622fd397607fb9aa63e1957b107156f0b9103072b3e5306ad5a914facbe"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animator-linespacing.json"
+sha256 = "b37864ce5c800d4d882fd2fa6c2af8c2f006115c2cc5c4605f36ca45e39721f5"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animator-opacity.json"
+sha256 = "63d3d83d89e1843c8c658c449b75286c97ae51f6212892816c158896bcb341f2"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animator-randomize-1.json"
+sha256 = "d3c7a6a499865fe13cf1af87e31aed20084f7836a46cb6a2b09bd95d1f407f6a"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animator-randomize-2.json"
+sha256 = "71b08657303646319748734015d967f8d11c407f1dbe0ee34ae1342bd48d796f"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-animator-strokewidth.json"
+sha256 = "2664952feaa75a0fb6ff47af983554e0ce9ad3a791706505dab2a0aa2a8eff4c"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-baseline-shift.json"
+sha256 = "f3dfae7eaaac3abc3f36fa1e140c2b03540489eb54b2348baaa43a3c5265f116"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-blur.json"
+sha256 = "6c5f419cf0f56bb451a081969bd541498c6542c65612835050f1e00d32267fbd"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-emptylines.json"
+sha256 = "980bc57ccb818416990857100372c68d0b50ae43886fa99b6948d56d789f2d86"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-fill-over-stroke.json"
+sha256 = "d5e3732854a3044334425a1879048117d4d569af38de11bd39fa62136ee90add"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-grouping-alignment-2.json"
+sha256 = "1a438bd4cb8d68c2107432f407f598e6e5aab7ee471527ba6dfd1ec3ab865cad"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-grouping-alignment.json"
+sha256 = "366d2012e10800920407b596957967c30dd65a03ee30e9871fb721dd1ef09bca"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-perchar-3d.json"
+sha256 = "e205cf79803ee5d87a6579bf75abd83e3ea152d2cf908a019ff5274a5f7393aa"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-pointmode-downscaletofit.json"
+sha256 = "55027de052d10486a660d595ce3985a5b47fc341dd5d147e0b2e3ac56a08137c"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-pointmode-scaletofit.json"
+sha256 = "57c30517cb506ecd8a326b7ba0566e4875ceeac8c3036baaf0a2e4ad2803fc1e"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-resize-to-fit.json"
+sha256 = "e58f6358691a6d39f1388504ee4273dd6ac6f9c8d35b9fd26f5a02751151d822"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-rtl.json"
+sha256 = "4dcabb6e61e4db8381354580f0a19ec29c9152538b0d56258d9daa79ac2c5062"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-scale-to-fit-maxlines.json"
+sha256 = "abf51a43af965372f72b83be7cceb64f7b8ff843fba63ea2d369ddd28f2b0cdc"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-scale-to-fit-minmax.json"
+sha256 = "f2f5d1cc0109568a726569af3698fc649e0d12b6254c49bc66e8973e4c508edf"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-scale-to-fit.json"
+sha256 = "db02b67c21e9797bd4f7303bbabf692834a3ecfc4976e9a7e498ada0df2319c0"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-strokejoin.json"
+sha256 = "28d59b8bd69d9a548dc2d1ac4d21a7def41cb8c86de6b3081f73d43cfafe7cd4"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-strokescale.json"
+sha256 = "19d00eadc8407f35ec80e2e4072fa74e24cb267f176c519d6256c7eab43847cc"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-tracking.json"
+sha256 = "8ca8690deb805422b1ccbd2ef3bf0e992943c69c19893800faf28ef0e063be3b"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-valign-2.json"
+sha256 = "8f41d4978e57430441e5e659dd10c5103b3839c161f4236bf5d6bcbce3356f4f"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-valign-bottom.json"
+sha256 = "7fd6536fdaf91a08f69b022f17710fd7bb19c42c9ae6d4609cf28c1e03c9bf45"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-valign-scaletofit.json"
+sha256 = "1635414e999882d1b04b98b17f94976ca500cde87e88efcd4fda1a06a8ec9fee"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-valign-visual-2.json"
+sha256 = "f0e522d1000efa71f9d174c1e17540f31480de78dc6a4937eef78318a06e771c"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-valign-visual-scaletofit.json"
+sha256 = "c7863915ebfca07f24e018645aa3656835f840fa7a7d0f434b156aed13415ce8"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-valign.json"
+sha256 = "3fbbe4222ced18c80c543a618f89036fd97e8a2a2e811f72272b80e426cb8345"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-variations.json"
+sha256 = "76bfcdd62ad15572dca871099e028e80ccc6e085517dc18a1557fbea5305f432"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-vertical-clip.json"
+sha256 = "edfe24823850d67004addfa6ab9f8c5b81e19cd69fad54c939019a839253420a"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-whitespace-align.json"
+sha256 = "e7d18544a99b59444099ba606b285632eff81720e9e56745de32f940f1a8f72f"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-text-words-linebreak.json"
+sha256 = "e25e55fee86b20ebaeb3175dbbed56ae7a36444d936263272e2acf2e76a2d22e"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-textpath-01.json"
+sha256 = "cf9ae7caa436232c8e0ae648b3a3d18a498820145700cef95125082c99cbdd03"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-textpath-02.json"
+sha256 = "7c0003acbdac15474776b66da9284cdf32f5fa706c0bd73e8a0367cbf865bec4"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-textpath-03.json"
+sha256 = "cef31b7dce69146ab048ef1d7851f6ad6fcaa89eae3afb6e3bf587e8a9730de5"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-textpath-04.json"
+sha256 = "5efe7c7d8a1503bee69b633a05daa851b26f54dba2506dfd09ab125fb5b1e065"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-textpath-05.json"
+sha256 = "3a62f6e220d2650596fcc979ea801a6ab8429446bb6e1248bf99eb7d0d58d310"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-textpath-paragraph-01.json"
+sha256 = "16c0840a09ff15b54b1f49cec6905a6f87a778a1ea9896bd832f46c96cab1534"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-textpath-paragraph-02.json"
+sha256 = "c2187abfe4271392c42af1ff37e642dd42887b060fe08b1edc3278ee44b67555"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-textpath-paragraph-03.json"
+sha256 = "aa91eb33dde00df259657a1ca9fc4e987a9634616113744e10405d4619dea520"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-textpath-tracking.json"
+sha256 = "08fcc3ab9be1a97d0db64b4d85ba68250e14ebdb948db84b009e77a751b938b1"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-threshold-compositing.json"
+sha256 = "d0dbaa1543412ce26d08e16edb84871e46c787fd9f554bc626ff9ad6a5bb5890"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-threshold-effect.json"
+sha256 = "6942daee62f50e8135c5ebea173feddfaf2f79d3e39b01aeec24d36dab5f2c69"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-time-reverse.json"
+sha256 = "a26fbec98b32448ac66475374c7ccc8dd2b99dcff94718a3e779fc2355a6d426"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-transform-effect.json"
+sha256 = "e6f63c2ed11848309142595325fad241f2d5a9db4eb38efb9d5a8cd3cb75480e"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-transform-skew.json"
+sha256 = "deddc705acae29cc5b72aeffefd1f5e73f744bb92d6817cf6622214432246209"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-trimpath-fill.json"
+sha256 = "61cec8ca78f2674a218d9529b09c150fad0c752f060db214e439f026fbeda5b3"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-trimpath-modes.json"
+sha256 = "1e83725f44fa022c66f4da04fc19548cd5f9e522aee0e58c1e0378fe833f1246"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-tritone-effect.json"
+sha256 = "0db1e46e4186e34387f9f562ddb3e8f60155fd96006857d3ec6ab51ddc9aa977"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie-venetianblinds-effect.json"
+sha256 = "2b942401f484276447cecc6e606cf66ebdf513d40268e7014579f91746c71dca"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie_fill_rule.json"
+sha256 = "afa8e6341f88f89acdad45955dcef6e3df6426569a4be0007016dc9d76f03348"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie_sample_1.json"
+sha256 = "4be626cdd6c9570ee4b37bff7821c03d19ea9639daf76a3973b9b878510df6eb"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie_sample_2.json"
+sha256 = "ec544c771f040ea6b2760fdd05732e581efb66945f8996983ae75c7825e52e91"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie_sample_multiframe.json"
+sha256 = "c98e867305a75528d8f163ce472fd11af0cda12a4464ee85b13ec25afac9ce7f"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie_sample_search.json"
+sha256 = "383126fef6cf995ffa3f99484680470f6f51b3d2c74cf3540b0bf8707905585f"
+
+[[file]]
+source = "skia"
+path = "resources/skottie/skottie_sample_webfont.json"
+sha256 = "6a91ac6ca704e7ecbc58b4042a7e2b3071f398bb03a9dec22718f19e4ff9627e"
