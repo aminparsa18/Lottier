@@ -2,7 +2,8 @@
 
 Lottier is a Lottie animation renderer written from scratch in Rust. It is not a port of
 [rlottie](https://github.com/Samsung/rlottie). We read rlottie, the
-[Lottie specification](https://lottie.github.io/lottie-spec/), lottie-web and Skottie to understand
+[Lottie specification](https://lottie.github.io/lottie-spec/), lottie-web, Skottie and
+[tlottie](https://github.com/dkaraush/tlottie) (an existing Rust renderer, see §2) to understand
 the format and its edge cases, then design our own architecture with the goal of being faster,
 safer on untrusted input, and easier to embed.
 
@@ -17,9 +18,10 @@ the record), and when a decision is made, move it from "Open decisions" into "De
 ### Goals
 1. **Correct rendering** of the Lottie features that real-world animations use (stickers, UI
    animations, illustrations), measured against a reference corpus.
-2. **Faster than rlottie** on the same corpus, same output size, single-threaded, on both
-   aarch64 (Apple Silicon) and x86_64. Target: at least 1.5x faster per frame on median, no file
-   slower than rlottie.
+2. **Faster than rlottie, and on par with tlottie**, on the same corpus, same output size,
+   single-threaded, on both aarch64 (Apple Silicon) and x86_64. Targets: at least 1.5x faster than
+   rlottie per frame on median with no file slower, and no more than 10% slower than
+   [tlottie](https://github.com/dkaraush/tlottie) on the shape-only files both support.
 3. **Lower memory**: one parsed animation shared by any number of players and threads; no per-frame
    heap allocation once a player has warmed up.
 4. **Safe on untrusted input**: no panics, no unbounded memory or time, no `unsafe` outside a small
@@ -67,6 +69,36 @@ Where we expect to do better:
 | Pixel formats | ARGB32 premultiplied only | Premultiplied RGBA8 and BGRA8, with an optional unpremultiplied conversion |
 | Backends | CPU only, drawing code tied to the render tree | Display list in between, so the CPU rasterizer is one backend among possible others |
 | Feature reporting | Unsupported features are silently ignored | The parser reports which unsupported features a file uses, so callers can warn or fall back |
+
+### Existing Rust work: tlottie
+
+[tlottie](https://github.com/dkaraush/tlottie) (MIT, about 28k lines, v1.0.7 in December 2026,
+mostly one author, not on crates.io) is a Rust replacement for rlottie aimed at Telegram stickers.
+It is much further along than Lottier and already does much of what §3 plans:
+- one crate, no dependencies, its own JSON parser, `no_std` support, C API and WebAssembly;
+- SIMD for NEON, SSE2, AVX2, AVX-512 and wasm, with tests comparing SIMD and scalar output;
+- untrusted-input hardening: configurable `Limits`, a per-frame work budget, about 3,000 lines of
+  denial-of-service tests;
+- reuse of static subtrees, an internal renderer-neutral list of frame commands, and an
+  alpha-only output mode;
+- benchmarked on 17,000+ Telegram stickers against Telegram's 2019 rlottie and ThorVG: 23–70% less
+  frame time depending on device and size.
+
+Its scope is deliberately narrow: shape, null, precomp and solid layers; masks and mattes; trim,
+round corners and repeater. It has no image or text layers, merge paths, offset/zig-zag/pucker,
+blend modes, effects, dotLottie or dynamic properties by key path. It aims to match **Telegram's
+2019 rlottie** pixel for pixel, not lottie-web.
+
+What this means for Lottier:
+- **tlottie, not rlottie, is the speed bar.** Benchmarks compare against both (§5).
+- **Lottier's reason to exist is breadth and structure**: the full spec rendered like lottie-web,
+  dotLottie, images and text, dynamic properties, several crates with a public display list for
+  other backends. A tlottie clone with a different name would have no reason to exist. See O9.
+- tlottie is MIT, so reading it is fine and adapting an idea with credit (in the source file and
+  `THIRD_PARTY.md`) is allowed. Its DoS tests and Telegram-specific compatibility fixes are a good
+  list of cases to cover.
+
+### rlottie forks
 
 Telegram's copy of rlottie is LGPL-2.1 and its code must not be copied. Its list of crash fixes is
 still useful as a list of malformed-input cases to add to our tests and fuzz seeds. Samsung's
@@ -271,8 +303,9 @@ primary reference; lottie-web behaviour decides the cases the spec leaves open.
   equals the input, stroking never produces NaN.
 - **Miri** on the non-SIMD parts of `lottier-geom` and `lottier-raster`.
 - **Benchmarks** with `divan`: parse time, first frame, steady-state frame, memory, for the corpus
-  at 256, 512 and 1024 px. `cargo xtask bench-vs-rlottie` runs the same files through both
-  libraries and writes a comparison table.
+  at 64, 256, 512 and 1024 px. `cargo xtask bench-compare` runs the same files through Lottier,
+  rlottie (Samsung's current version and Telegram's 2019 version) and tlottie, and writes a
+  comparison table.
 - **CI** (GitHub Actions): fmt, clippy (`-D warnings`), tests on macOS aarch64, Linux x86_64 and
   Windows; `wasm32` build; `cargo deny` (licences and advisories); MSRV check; short fuzz run.
 
@@ -319,6 +352,7 @@ Each has a recommendation; confirm or change before the milestone that needs it.
 | O5 | Zip and gzip | `miniz_oxide` for gzip; `zip` (deflate only) for dotLottie | M7 |
 | O6 | Text shaping | `skrifa` for glyph outlines, simple left-to-right layout first; `rustybuzz` only if complex scripts are needed | M9 |
 | O7 | Expressions engine | Skip for v1. Later candidates: `rquickjs` (fast, C dependency) or `boa` (pure Rust, slower) | M9 |
+| O9 | How Lottier relates to tlottie (§2) | Decide before M0. (a) Build Lottier separately as the full-spec, multi-crate renderer, using tlottie as speed bar and reference; (b) contribute the missing features to tlottie instead; (c) start Lottier from tlottie's MIT code and restructure it | M0 |
 | O8 | Default pixel format | Premultiplied RGBA8, plus BGRA8 for platforms that expect it (Windows, Android bitmaps, rlottie users) | M3 |
 
 ---
@@ -372,8 +406,8 @@ Each milestone ends with its exit criteria met and passing CI. Delete items when
 - Final `Composition` / `Player` / `Surface` API, dynamic properties, dirty rectangles.
 - Cached coverage for static subtrees, zero-allocation steady state (enforced by test).
 - Optional `parallel` feature.
-- `xtask bench-vs-rlottie` with results published in `docs/benchmarks.md`.
-- Exit: goal 2 met (at least 1.5x rlottie on median frame time, none slower) on aarch64 and x86_64.
+- `xtask bench-compare` with results published in `docs/benchmarks.md`.
+- Exit: goal 2 met against rlottie and tlottie on aarch64 and x86_64.
 
 ### M7. Containers, images, CLI
 - `.tgs` and dotLottie support, image layers, the `images` feature.
@@ -399,6 +433,7 @@ Each milestone ends with its exit criteria met and passing CI. Delete items when
 |---|---|
 | Lottie files depend on undocumented lottie-web behaviour | lottie-web is the reference renderer for golden images; record each such case as a fixture with a comment |
 | Beating rlottie's tuned SIMD code takes longer than expected | Gains come mostly from doing less work (static caching, sparse spans, O(1) keyframes), not only from SIMD; measure from M3 on so it shows early |
+| tlottie already covers the Telegram-sticker case and is faster than rlottie | Settle O9 first; compete on breadth, lottie-web accuracy and modular design, and measure against tlottie from M3 on |
 | Corpus licences unclear | Write our own fixtures; only commit corpus files with a known permissive licence, download the rest |
 | Scope creep (text, effects, expressions) | Kept out of v1 and listed in M9; the `FeatureReport` lets callers see what a file needs |
 | Differences in anti-aliasing make golden tests noisy | Perceptual metric with per-file thresholds; review the HTML diff report rather than raising thresholds blindly |
@@ -409,6 +444,8 @@ Each milestone ends with its exit criteria met and passing CI. Delete items when
 - Lottie specification and schema: https://lottie.github.io/lottie-spec/
 - Samsung rlottie (MIT, behaviour and speed baseline): https://github.com/Samsung/rlottie
 - Telegram rlottie (LGPL-2.1, read only for its crash-case list): https://github.com/TelegramMessenger/rlottie
+- tlottie (MIT, Rust, current speed bar for the shape subset): https://github.com/dkaraush/tlottie
+- ThorVG (another fast C++ vector and Lottie renderer): https://github.com/thorvg/thorvg
 - lottie-web (reference behaviour): https://github.com/airbnb/lottie-web
 - Skottie (Skia's Lottie player): https://skia.org/docs/user/modules/skottie/
 - dotLottie format: https://dotlottie.io/

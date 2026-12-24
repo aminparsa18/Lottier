@@ -23,6 +23,9 @@ rlottie is a reference for behaviour, edge cases and speed, not code to translat
   from it, credit it in the source file and in `THIRD_PARTY.md`.
 - Telegram's rlottie (https://github.com/TelegramMessenger/rlottie) is **LGPL-2.1: never copy its
   code**. Only use its commit history as a list of malformed inputs to test against.
+- tlottie (https://github.com/dkaraush/tlottie) is MIT, an existing Rust renderer for the
+  shape-only subset, and the speed bar (planning.md §2). Same rule as Samsung rlottie: read it,
+  and credit any idea adapted closely from it.
 - For reading, clone references into `reference/` (gitignored):
   `git clone https://github.com/Samsung/rlottie reference/rlottie`.
 - When behaviour is unclear, the order of authority is: the Lottie spec
@@ -37,7 +40,7 @@ crates/lottier-scene    load-time compile + per-frame evaluation -> backend-neut
 crates/lottier-raster   coverage rasterizer, span masks, compositing, gradients, SIMD (only place with unsafe)
 crates/lottier          public facade: Composition, Player, Surface, Error
 crates/lottier-capi     C API (cbindgen)            crates/lottier-cli   `lottier` command line tool
-crates/lottier-wasm     wasm-bindgen bindings       xtask/               corpus, golden images, benches vs rlottie
+crates/lottier-wasm     wasm-bindgen bindings       xtask/               corpus, golden images, benchmarks
 tests/fixtures/         small hand-written one-feature Lottie files (our own; no licence questions)
 corpus/manifest.toml    public animations with source URL + licence; downloaded, committed only if licence allows
 fuzz/                   cargo-fuzz targets
@@ -55,7 +58,7 @@ cargo fmt --all
 cargo +nightly fuzz run parse              # fuzz targets live in fuzz/
 cargo xtask corpus                         # download the test corpus
 cargo xtask golden [--update]              # compare against reference renders; HTML report in out/
-cargo xtask bench-vs-rlottie               # speed comparison table
+cargo xtask bench-compare                  # speed table vs rlottie and tlottie
 cargo run -p lottier-cli -- render anim.json --frame 30 -o out.png
 ```
 
