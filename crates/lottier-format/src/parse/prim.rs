@@ -281,3 +281,49 @@ pub(crate) fn color_from(cx: &mut Ctx, n: &[f32]) -> Color {
     }
     Color::new(r, g, b, a)
 }
+
+/// An integer where files sometimes write something else: a numeric string is read, any other
+/// value gives `None`.
+pub(crate) struct LooseInt(pub Option<i64>);
+
+impl Parse for LooseInt {
+    fn parse<'de, D: Deserializer<'de>>(_cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = LooseInt;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an integer")
+            }
+            fn visit_f64<E: de::Error>(self, v: f64) -> Result<LooseInt, E> {
+                Ok(LooseInt(v.is_finite().then_some(v as i64)))
+            }
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<LooseInt, E> {
+                Ok(LooseInt(Some(v)))
+            }
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<LooseInt, E> {
+                Ok(LooseInt(i64::try_from(v).ok()))
+            }
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<LooseInt, E> {
+                Ok(LooseInt(Some(i64::from(v))))
+            }
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<LooseInt, E> {
+                Ok(LooseInt(v.trim().parse().ok()))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<LooseInt, E> {
+                Ok(LooseInt(None))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<LooseInt, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(LooseInt(None))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> Result<LooseInt, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(LooseInt(None))
+            }
+        }
+        d.deserialize_any(V)
+    }
+}

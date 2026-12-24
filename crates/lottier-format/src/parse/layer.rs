@@ -6,10 +6,10 @@ use core::fmt;
 
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 
-use super::prim::hex_color;
+use super::prim::{LooseInt, hex_color};
 use super::shape::{ShapeList, blend_mode};
 use super::text::RawText;
-use super::{Ctx, FromMap, LayerLinks, Parse, elements, fields, skip, value};
+use super::{Ctx, FromMap, LayerLinks, ObjectOrSkip, Parse, elements, fields, skip, value};
 use crate::model::{
     Bezier, Color, Effect, EffectValue, Layer, LayerKind, LayerRange, LayerStyle, Mask, MaskMode,
     Position, Property, ShapeRange, Transform, Vec2, Vector,
@@ -156,7 +156,7 @@ impl FromMap for EffectValue {
         };
         fields(cx, &mut map, |cx, map, key| {
             match key {
-                "ty" => v.ty = value(cx, map)?,
+                "ty" => v.ty = value::<LooseInt, _>(cx, map)?.0.unwrap_or(-1),
                 "nm" => v.name = value(cx, map)?,
                 "mn" => v.match_name = value(cx, map)?,
                 "v" => v.value = value(cx, map)?,
@@ -187,7 +187,7 @@ impl FromMap for Effect {
         };
         fields(cx, &mut map, |cx, map, key| {
             match key {
-                "ty" => e.ty = value(cx, map)?,
+                "ty" => e.ty = value::<LooseInt, _>(cx, map)?.0.unwrap_or(-1),
                 "nm" => e.name = value(cx, map)?,
                 "mn" => e.match_name = value(cx, map)?,
                 "en" => e.enabled = value(cx, map)?,
@@ -207,7 +207,7 @@ impl FromMap for LayerStyle {
         let mut s = LayerStyle { ty: -1, name: None };
         fields(cx, &mut map, |cx, map, key| {
             match key {
-                "ty" => s.ty = value(cx, map)?,
+                "ty" => s.ty = value::<LooseInt, _>(cx, map)?.0.unwrap_or(-1),
                 "nm" => s.name = value(cx, map)?,
                 _ => skip(map)?,
             }
@@ -316,7 +316,11 @@ impl FromMap for LayerWithLinks {
                 "bm" => r.bm = value(cx, map)?,
                 "masksProperties" => r.masks = value(cx, map)?,
                 "ef" => r.effects = value(cx, map)?,
-                "sy" => r.styles = value(cx, map)?,
+                "sy" => {
+                    // Some exporters put match-name strings in this array; they are skipped.
+                    let styles: Vec<ObjectOrSkip<LayerStyle>> = value(cx, map)?;
+                    r.styles = styles.into_iter().filter_map(|s| s.0).collect();
+                }
                 "ct" => r.ct = value(cx, map)?,
                 "mb" => r.mb = value(cx, map)?,
                 "cl" => r.cl = value(cx, map)?,

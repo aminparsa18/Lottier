@@ -89,8 +89,9 @@ pub struct TextPathOptions {
 pub struct TextAnimator {
     /// `nm`.
     pub name: Option<String>,
-    /// `s`: which characters are affected.
-    pub selector: Option<TextSelector>,
+    /// `s`: which characters are affected. Usually one selector; some files (and Skottie)
+    /// use several, whose effects combine.
+    pub selectors: Vec<TextSelector>,
     /// `a`: what changes.
     pub style: TextStyle,
 }

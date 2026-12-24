@@ -21,7 +21,6 @@ impl FromMap for RawAsset {
         let mut frame_rate = None;
         let (mut w, mut h) = (None, None);
         let (mut dir, mut file) = (None::<String>, None::<String>);
-        let mut embedded = false;
         let mut ty = None::<String>;
         fields(cx, &mut map, |cx, map, key| {
             match key {
@@ -33,7 +32,7 @@ impl FromMap for RawAsset {
                 "h" => h = value(cx, map)?,
                 "u" => dir = value(cx, map)?,
                 "p" => file = value(cx, map)?,
-                "e" => embedded = value(cx, map)?,
+                // `e` (embedded) is not trusted: only a `data:` URL counts as embedded.
                 "t" => ty = value(cx, map)?,
                 _ => skip(map)?,
             }
@@ -44,7 +43,8 @@ impl FromMap for RawAsset {
         } else {
             let file = file.unwrap_or_default();
             let is_data_url = file.starts_with("data:");
-            let source = if embedded || is_data_url {
+            // Some files set `e: 1` on a plain file name, so `e` is ignored.
+            let source = if is_data_url {
                 data_url(cx, &file)
             } else if file.is_empty() {
                 cx.warn(WarningKind::BadDataUrl);

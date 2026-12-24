@@ -14,7 +14,8 @@ fn sextet(c: u8) -> Option<u32> {
     }))
 }
 
-/// Decodes base64 text; `None` if it contains other characters or has a dangling sextet.
+/// Decodes base64 text; `None` if it contains other characters. A trailing partial group that
+/// cannot form a whole byte is dropped, as most decoders do.
 pub(crate) fn decode(text: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3);
     let mut acc = 0u32;
@@ -34,8 +35,7 @@ pub(crate) fn decode(text: &[u8]) -> Option<Vec<u8>> {
             acc &= (1 << bits) - 1;
         }
     }
-    // 6 leftover bits cannot come from whole bytes.
-    if bits >= 6 { None } else { Some(out) }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -51,8 +51,8 @@ mod tests {
     }
 
     #[test]
-    fn rejects_garbage() {
+    fn rejects_garbage_and_drops_partial_groups() {
         assert_eq!(decode(b"a*b"), None);
-        assert_eq!(decode(b"a"), None);
+        assert_eq!(decode(b"a").as_deref(), Some(&b""[..]));
     }
 }

@@ -506,3 +506,71 @@ impl<T: Parse> Parse for Option<T> {
         d.deserialize_option(V(cx, PhantomData))
     }
 }
+
+/// An object read as `T`; any other value is skipped (`None`).
+pub(crate) struct ObjectOrSkip<T>(pub Option<T>);
+
+impl<T: Parse> Parse for ObjectOrSkip<T> {
+    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
+        struct V<'a, T>(&'a mut Ctx, PhantomData<fn() -> T>);
+        impl<'de, T: Parse> Visitor<'de> for V<'_, T> {
+            type Value = ObjectOrSkip<T>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("any value")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                T::parse(self.0, de::value::MapAccessDeserializer::new(map))
+                    .map(|t| ObjectOrSkip(Some(t)))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(ObjectOrSkip(None))
+            }
+            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
+                Ok(ObjectOrSkip(None))
+            }
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                Ok(ObjectOrSkip(None))
+            }
+            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                Ok(ObjectOrSkip(None))
+            }
+            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                Ok(ObjectOrSkip(None))
+            }
+            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                Ok(ObjectOrSkip(None))
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(ObjectOrSkip(None))
+            }
+        }
+        d.deserialize_any(V(cx, PhantomData))
+    }
+}
+
+/// One object or an array of them.
+pub(crate) struct OneOrMany<T>(pub Vec<T>);
+
+impl<T: Parse> Parse for OneOrMany<T> {
+    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
+        struct V<'a, T>(&'a mut Ctx, PhantomData<fn() -> T>);
+        impl<'de, T: Parse> Visitor<'de> for V<'_, T> {
+            type Value = OneOrMany<T>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("an object or an array of objects")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                T::parse(self.0, de::value::MapAccessDeserializer::new(map))
+                    .map(|t| OneOrMany(alloc::vec![t]))
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
+                Vec::<T>::parse(self.0, de::value::SeqAccessDeserializer::new(seq)).map(OneOrMany)
+            }
+            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+                Ok(OneOrMany(Vec::new()))
+            }
+        }
+        d.deserialize_any(V(cx, PhantomData))
+    }
+}

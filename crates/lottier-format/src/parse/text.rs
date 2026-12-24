@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use serde::de::MapAccess;
 
 use super::shape::ShapeList;
-use super::{Ctx, FromMap, fields, skip, value};
+use super::{Ctx, FromMap, OneOrMany, fields, skip, value};
 use crate::model::{
     Color, Font, Glyph, Property, TextAnimator, TextData, TextDocument, TextKeyframe,
     TextPathOptions, TextSelector, TextStyle, Vec2,
@@ -208,7 +208,7 @@ impl FromMap for TextAnimator {
         fields(cx, &mut map, |cx, map, key| {
             match key {
                 "nm" => a.name = value(cx, map)?,
-                "s" => a.selector = value(cx, map)?,
+                "s" => a.selectors = value::<OneOrMany<TextSelector>, _>(cx, map)?.0,
                 "a" => a.style = value::<Option<TextStyle>, _>(cx, map)?.unwrap_or_default(),
                 _ => skip(map)?,
             }

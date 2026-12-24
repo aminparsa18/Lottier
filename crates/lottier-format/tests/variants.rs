@@ -679,7 +679,7 @@ fn text_layer() {
     );
     assert_eq!(d.fill_color, Some(Color::new(1.0, 0.0, 0.0, 1.0)));
     assert_eq!(t.animators.len(), 1);
-    let sel = t.animators[0].selector.as_ref().unwrap();
+    let sel = &t.animators[0].selectors[0];
     assert_eq!(sel.end, Some(Property::Static(50.0)));
     assert_eq!(t.animators[0].style.opacity, Some(Property::Static(0.0)));
     assert_eq!(c.fonts[0].family, "Roboto");
