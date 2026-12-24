@@ -8,3 +8,9 @@ publish = false
 
 [lints]
 workspace = true
+
+[dependencies]
+lottier-format = { workspace = true, features = ["std"] }
+serde = { version = "1.0.230", features = ["derive"] }
+sha2 = "0.11"
+toml = "1"
