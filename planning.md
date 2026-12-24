@@ -512,9 +512,11 @@ Status (2026-12-24, branch `m1-model-parser`): in progress.
 - Corpus: 530 of 531 files load; the one rejected is rlottie's deliberately malformed
   `repro_propertyhelper_type_confusion2.json` (a keyframe list mixed with numbers), with a clear
   error.
+- Fuzzing: 1 hour per target on 2026-12-24 (macOS x86_64, nightly), no crash: `parse` 36.4
+  million runs (14 096 coverage edges), `parse_json` 20.9 million runs (11 108 edges); peak memory
+  about 1.1 GB per process with libFuzzer's corpus.
 - Left: parse-speed `divan` benchmark and the one-off comparison with rlottie and tlottie
-  (`docs/benchmarks.md`); a short fuzz job in CI; the result of the first 1-hour fuzz run of each
-  target.
+  (`docs/benchmarks.md`); a short fuzz job in CI.
 
 ### M2. Geometry
 - Paths, transforms, bezier maths, adaptive flattening, path measuring, trimming.
