@@ -17,3 +17,4 @@ Rules:
 
 | Project | Licence | What was adapted | Where in Lottier |
 |---|---|---|---|
+| [tlottie](https://github.com/dkaraush/tlottie) | MIT | Denial-of-service test cases for parsing (JSON generators and scenarios from `src/tests/dos.rs`), ported with adjusted sizes | `crates/lottier-format/tests/dos.rs` |

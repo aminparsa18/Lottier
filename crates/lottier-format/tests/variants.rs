@@ -1,11 +1,23 @@
 //! One test per format variant: each loads a hand-written fixture from `tests/fixtures/` and
 //! checks the model built from it.
 
+// Test helpers may panic and index: a panic is how a test fails. clippy.toml only exempts
+// #[test] functions themselves.
+#![allow(
+    clippy::panic,
+    clippy::indexing_slicing,
+    clippy::unwrap_used,
+    clippy::expect_used
+)]
+
 use lottier_format::model::*;
 use lottier_format::{Composition, Feature, LoadOptions, WarningKind};
 
 fn load(name: &str) -> Composition {
-    let path = format!("{}/../../tests/fixtures/{name}.json", env!("CARGO_MANIFEST_DIR"));
+    let path = format!(
+        "{}/../../tests/fixtures/{name}.json",
+        env!("CARGO_MANIFEST_DIR")
+    );
     let bytes = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
     lottier_format::parse_json(&bytes, &LoadOptions::default())
         .unwrap_or_else(|e| panic!("{name}: {e}"))
@@ -17,8 +29,12 @@ fn root(c: &Composition) -> &[Layer] {
 
 /// The items of the first group of the first shape layer.
 fn group_items(c: &Composition) -> &[Shape] {
-    let LayerKind::Shape { shapes } = root(c)[0].kind else { panic!("not a shape layer") };
-    let ShapeKind::Group { items } = c.shape_slice(shapes)[0].kind else { panic!("not a group") };
+    let LayerKind::Shape { shapes } = root(c)[0].kind else {
+        panic!("not a shape layer")
+    };
+    let ShapeKind::Group { items } = c.shape_slice(shapes)[0].kind else {
+        panic!("not a group")
+    };
     c.shape_slice(items)
 }
 
@@ -57,7 +73,11 @@ fn every_fixture_loads_without_unexpected_warnings() {
             "precomp-cycle",
         ];
         if !expects_warnings.contains(&name) {
-            assert!(comp.report.warnings.is_empty(), "{name}: {:?}", comp.report.warnings);
+            assert!(
+                comp.report.warnings.is_empty(),
+                "{name}: {:?}",
+                comp.report.warnings
+            );
         }
         n += 1;
     }
@@ -82,9 +102,18 @@ fn utf8_byte_order_mark_is_skipped() {
 
 #[test]
 fn static_number_one_element_array_and_bare_value() {
-    assert_eq!(fill(&load("property-static-number")).opacity, Property::Static(50.0));
-    assert_eq!(fill(&load("property-one-element-array")).opacity, Property::Static(50.0));
-    assert_eq!(fill(&load("property-bare-value")).opacity, Property::Static(75.0));
+    assert_eq!(
+        fill(&load("property-static-number")).opacity,
+        Property::Static(50.0)
+    );
+    assert_eq!(
+        fill(&load("property-one-element-array")).opacity,
+        Property::Static(50.0)
+    );
+    assert_eq!(
+        fill(&load("property-bare-value")).opacity,
+        Property::Static(75.0)
+    );
 }
 
 #[test]
@@ -99,7 +128,9 @@ fn new_keyframe_format() {
     let t = track(&root(&c)[0].transform.opacity);
     assert_eq!(t.times, vec![0.0, 30.0, 60.0]);
     assert_eq!(t.values, vec![0.0, 100.0, 0.0]);
-    let Easing::Bezier(e) = t.easing[0] else { panic!("{:?}", t.easing[0]) };
+    let Easing::Bezier(e) = t.easing[0] else {
+        panic!("{:?}", t.easing[0])
+    };
     assert_close(e.out_tangent.x, 0.333);
     assert_close(e.in_tangent.x, 0.667);
     assert_close(e.in_tangent.y, 1.0);
@@ -124,14 +155,21 @@ fn missing_start_value_inherits_previous_end() {
 #[test]
 fn hold_keyframe() {
     let c = load("keyframes-hold");
-    assert_eq!(track(&root(&c)[0].transform.opacity).easing[0], Easing::Hold);
+    assert_eq!(
+        track(&root(&c)[0].transform.opacity).easing[0],
+        Easing::Hold
+    );
 }
 
 #[test]
 fn scalar_easing_handles() {
     let c = load("keyframes-scalar-easing");
-    let Position::Combined(p) = &root(&c)[0].transform.position else { panic!() };
-    let Easing::Bezier(e) = track(p).easing[0] else { panic!() };
+    let Position::Combined(p) = &root(&c)[0].transform.position else {
+        panic!()
+    };
+    let Easing::Bezier(e) = track(p).easing[0] else {
+        panic!()
+    };
     assert_close(e.out_tangent.x, 0.8);
     assert_close(e.in_tangent.x, 0.2);
 }
@@ -140,7 +178,9 @@ fn scalar_easing_handles() {
 fn per_axis_easing_handles() {
     let c = load("keyframes-per-axis-easing");
     let t = track(&root(&c)[0].transform.scale);
-    let Easing::PerAxis { start, len } = t.easing[0] else { panic!("{:?}", t.easing[0]) };
+    let Easing::PerAxis { start, len } = t.easing[0] else {
+        panic!("{:?}", t.easing[0])
+    };
     assert_eq!(len, 3);
     let axes = &t.axis_easing[start as usize..(start + len) as usize];
     assert_close(axes[1].in_tangent.x, 0.2);
@@ -152,7 +192,9 @@ fn per_axis_easing_handles() {
 #[test]
 fn spatial_tangents() {
     let c = load("keyframes-spatial-tangents");
-    let Position::Combined(p) = &root(&c)[0].transform.position else { panic!() };
+    let Position::Combined(p) = &root(&c)[0].transform.position else {
+        panic!()
+    };
     let t = track(p);
     assert_eq!(t.spatial.len(), 2);
     assert_eq!(t.spatial[0].out_tangent, Vec2::new(10.0, 0.0));
@@ -172,7 +214,9 @@ fn unsorted_keyframes_are_sorted_with_a_warning() {
 #[test]
 fn split_position() {
     let c = load("position-split");
-    let Position::Split { x, y } = &root(&c)[0].transform.position else { panic!() };
+    let Position::Split { x, y } = &root(&c)[0].transform.position else {
+        panic!()
+    };
     assert_eq!(track(x).values, vec![0.0, 100.0]);
     assert_eq!(*y, Property::Static(40.0));
     assert!(c.report.uses(Feature::SplitPosition));
@@ -180,15 +224,24 @@ fn split_position() {
 
 #[test]
 fn colours_in_every_encoding() {
-    assert_eq!(fill(&load("color-unit")).color, Property::Static(Color::new(0.5, 0.25, 1.0, 1.0)));
-    let Property::Static(c) = fill(&load("color-255")).color else { panic!() };
+    assert_eq!(
+        fill(&load("color-unit")).color,
+        Property::Static(Color::new(0.5, 0.25, 1.0, 1.0))
+    );
+    let Property::Static(c) = fill(&load("color-255")).color else {
+        panic!()
+    };
     assert_close(c.r, 1.0);
     assert_close(c.g, 128.0 / 255.0);
     assert_close(c.a, 1.0);
     // Exporters before 4.1.9 always use 0–255, alpha included.
-    let Property::Static(c) = fill(&load("color-legacy-version")).color else { panic!() };
+    let Property::Static(c) = fill(&load("color-legacy-version")).color else {
+        panic!()
+    };
     assert_eq!((c.r, c.g, c.a), (1.0, 0.0, 1.0));
-    let Property::Static(c) = fill(&load("color-hex")).color else { panic!() };
+    let Property::Static(c) = fill(&load("color-hex")).color else {
+        panic!()
+    };
     assert_eq!((c.r, c.g), (0.0, 1.0));
     assert_close(c.b, 128.0 / 255.0);
 }
@@ -206,10 +259,19 @@ fn path(c: &Composition) -> &Property<Bezier> {
 #[test]
 fn static_bezier_path() {
     let c = load("path-static");
-    let Property::Static(b) = path(&c) else { panic!() };
+    let Property::Static(b) = path(&c) else {
+        panic!()
+    };
     let pts = c.bezier(b);
     assert!(pts.closed);
-    assert_eq!(pts.vertices, &[Vec2::new(0.0, 0.0), Vec2::new(10.0, 0.0), Vec2::new(10.0, 10.0)]);
+    assert_eq!(
+        pts.vertices,
+        &[
+            Vec2::new(0.0, 0.0),
+            Vec2::new(10.0, 0.0),
+            Vec2::new(10.0, 10.0)
+        ]
+    );
     assert_eq!(pts.out_tangents[1], Vec2::new(0.0, 1.0));
     assert_eq!(pts.in_tangents.len(), 3);
 }
@@ -220,7 +282,11 @@ fn animated_bezier_paths_share_the_point_buffer() {
         let c = load(name);
         let t = track(path(&c));
         assert_eq!(t.values.len(), 2, "{name}");
-        assert_eq!(c.bezier(&t.values[1]).vertices[1], Vec2::new(20.0, 0.0), "{name}");
+        assert_eq!(
+            c.bezier(&t.values[1]).vertices[1],
+            Vec2::new(20.0, 0.0),
+            "{name}"
+        );
         assert_eq!(c.points.len(), 2 * 3 * 3, "{name}");
     }
 }
@@ -228,7 +294,9 @@ fn animated_bezier_paths_share_the_point_buffer() {
 #[test]
 fn static_bezier_wrapped_in_an_array() {
     let c = load("path-static-in-array");
-    let Property::Static(b) = path(&c) else { panic!("{:?}", path(&c)) };
+    let Property::Static(b) = path(&c) else {
+        panic!("{:?}", path(&c))
+    };
     assert_eq!(b.len, 3);
 }
 
@@ -241,7 +309,9 @@ fn legacy_closed_flag_on_the_shape() {
 #[test]
 fn short_tangent_arrays_are_padded() {
     let c = load("path-short-tangents");
-    let Property::Static(b) = path(&c) else { panic!() };
+    let Property::Static(b) = path(&c) else {
+        panic!()
+    };
     let pts = c.bezier(b);
     assert_eq!(pts.in_tangents, &[Vec2::default(), Vec2::default()]);
     assert_eq!(pts.out_tangents, &[Vec2::new(1.0, 1.0), Vec2::default()]);
@@ -251,10 +321,14 @@ fn short_tangent_arrays_are_padded() {
 #[test]
 fn linear_gradient_fill_with_opacity_stops() {
     let c = load("gradient-fill-linear");
-    let ShapeKind::GradientFill(g) = &group_items(&c)[1].kind else { panic!() };
+    let ShapeKind::GradientFill(g) = &group_items(&c)[1].kind else {
+        panic!()
+    };
     assert_eq!(g.gradient.kind, GradientKind::Linear);
     assert_eq!(g.gradient.color_stop_count, 2);
-    let Property::Static(stops) = &g.gradient.stops else { panic!() };
+    let Property::Static(stops) = &g.gradient.stops else {
+        panic!()
+    };
     let (colors, opacities) = c.gradient_stops(stops);
     assert_eq!(colors, &[0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0]);
     assert_eq!(opacities, &[0.0, 1.0, 1.0, 0.5]);
@@ -263,7 +337,9 @@ fn linear_gradient_fill_with_opacity_stops() {
 #[test]
 fn animated_radial_gradient_stroke() {
     let c = load("gradient-stroke-radial");
-    let ShapeKind::GradientStroke(g) = &group_items(&c)[1].kind else { panic!() };
+    let ShapeKind::GradientStroke(g) = &group_items(&c)[1].kind else {
+        panic!()
+    };
     assert_eq!(g.gradient.kind, GradientKind::Radial);
     assert_eq!(g.gradient.highlight_angle, Property::Static(45.0));
     assert_eq!(g.line.width, Property::Static(4.0));
@@ -277,7 +353,9 @@ fn animated_radial_gradient_stroke() {
 #[test]
 fn legacy_gradient_without_colour_count() {
     let c = load("gradient-legacy-count");
-    let ShapeKind::GradientFill(g) = &group_items(&c)[1].kind else { panic!() };
+    let ShapeKind::GradientFill(g) = &group_items(&c)[1].kind else {
+        panic!()
+    };
     let (colors, opacities) = c.gradient_stops(g.gradient.stops.static_value().unwrap());
     assert_eq!(colors.len(), 8);
     assert!(opacities.is_empty());
@@ -286,24 +364,38 @@ fn legacy_gradient_without_colour_count() {
 #[test]
 fn rectangle_ellipse_polystar() {
     let c = load("property-static-number");
-    let ShapeKind::Rect { size, roundness, .. } = &group_items(&c)[0].kind else { panic!() };
+    let ShapeKind::Rect {
+        size, roundness, ..
+    } = &group_items(&c)[0].kind
+    else {
+        panic!()
+    };
     assert_eq!(*size, Property::Static(Vec2::new(40.0, 20.0)));
     assert_eq!(*roundness, Property::Static(4.0));
 
     let c = load("shape-ellipse");
-    let ShapeKind::Ellipse { direction, size, .. } = &group_items(&c)[0].kind else { panic!() };
+    let ShapeKind::Ellipse {
+        direction, size, ..
+    } = &group_items(&c)[0].kind
+    else {
+        panic!()
+    };
     assert_eq!(*direction, Direction::Reversed);
     assert_eq!(*size, Property::Static(Vec2::new(30.0, 30.0)));
 
     let c = load("shape-polystar");
-    let ShapeKind::Polystar(p) = &group_items(&c)[0].kind else { panic!() };
+    let ShapeKind::Polystar(p) = &group_items(&c)[0].kind else {
+        panic!()
+    };
     assert_eq!(p.star_type, StarType::Star);
     assert_eq!(p.outer_radius, Property::Static(40.0));
     assert_eq!(p.inner_radius, Property::Static(20.0));
     assert_eq!(p.rotation, Property::Static(10.0));
 
     let c = load("shape-polygon");
-    let ShapeKind::Polystar(p) = &group_items(&c)[0].kind else { panic!() };
+    let ShapeKind::Polystar(p) = &group_items(&c)[0].kind else {
+        panic!()
+    };
     assert_eq!(p.star_type, StarType::Polygon);
     assert_eq!(p.points, Property::Static(6.0));
 }
@@ -311,7 +403,9 @@ fn rectangle_ellipse_polystar() {
 #[test]
 fn strokes_with_dashes_and_animated_miter() {
     let c = load("shape-stroke-dashes");
-    let ShapeKind::Stroke(s) = &group_items(&c)[1].kind else { panic!() };
+    let ShapeKind::Stroke(s) = &group_items(&c)[1].kind else {
+        panic!()
+    };
     assert_eq!((s.line.cap, s.line.join), (LineCap::Butt, LineJoin::Miter));
     assert_eq!(s.line.miter_limit, Property::Static(10.0));
     let kinds: Vec<_> = s.line.dashes.iter().map(|d| d.kind).collect();
@@ -319,8 +413,13 @@ fn strokes_with_dashes_and_animated_miter() {
     assert!(c.report.uses(Feature::DashedStroke));
 
     let c = load("shape-stroke-ml2");
-    let ShapeKind::Stroke(s) = &group_items(&c)[1].kind else { panic!() };
-    assert_eq!((s.line.cap, s.line.join), (LineCap::Square, LineJoin::Bevel));
+    let ShapeKind::Stroke(s) = &group_items(&c)[1].kind else {
+        panic!()
+    };
+    assert_eq!(
+        (s.line.cap, s.line.join),
+        (LineCap::Square, LineJoin::Bevel)
+    );
     assert_eq!(track(&s.line.miter_limit).values, vec![1.0, 8.0]);
 }
 
@@ -333,34 +432,58 @@ fn fill_rule() {
 #[test]
 fn modifiers() {
     let c = load("shape-trim");
-    let ShapeKind::Trim(t) = &group_items(&c)[2].kind else { panic!() };
-    assert_eq!((t.start.clone(), t.end.clone()), (Property::Static(10.0), Property::Static(90.0)));
+    let ShapeKind::Trim(t) = &group_items(&c)[2].kind else {
+        panic!()
+    };
+    assert_eq!(
+        (t.start.clone(), t.end.clone()),
+        (Property::Static(10.0), Property::Static(90.0))
+    );
     assert_eq!(t.mode, TrimMode::Individually);
 
     let c = load("shape-round-corners");
-    let ShapeKind::RoundCorners { radius } = &group_items(&c)[2].kind else { panic!() };
+    let ShapeKind::RoundCorners { radius } = &group_items(&c)[2].kind else {
+        panic!()
+    };
     assert_eq!(*radius, Property::Static(8.0));
 
     let c = load("shape-repeater");
-    let ShapeKind::Repeater(r) = &group_items(&c)[2].kind else { panic!() };
+    let ShapeKind::Repeater(r) = &group_items(&c)[2].kind else {
+        panic!()
+    };
     assert_eq!(r.copies, Property::Static(3.0));
     assert_eq!(r.composite, RepeaterComposite::Below);
     assert_eq!(r.end_opacity, Property::Static(30.0));
     assert_eq!(r.transform.rotation, Property::Static(15.0));
 
     let c = load("shape-merge-paths");
-    let ShapeKind::MergePaths { mode } = group_items(&c)[2].kind else { panic!() };
+    let ShapeKind::MergePaths { mode } = group_items(&c)[2].kind else {
+        panic!()
+    };
     assert_eq!(mode, MergeMode::Intersect);
 
     let c = load("shape-offset-path");
-    let ShapeKind::OffsetPath { amount, join, miter_limit } = &group_items(&c)[1].kind else {
+    let ShapeKind::OffsetPath {
+        amount,
+        join,
+        miter_limit,
+    } = &group_items(&c)[1].kind
+    else {
         panic!()
     };
-    assert_eq!((amount.clone(), *join), (Property::Static(5.0), LineJoin::Round));
+    assert_eq!(
+        (amount.clone(), *join),
+        (Property::Static(5.0), LineJoin::Round)
+    );
     assert_eq!(*miter_limit, Property::Static(4.0));
 
     let c = load("shape-zig-zag");
-    let ShapeKind::ZigZag { frequency, amplitude, point_type } = &group_items(&c)[1].kind else {
+    let ShapeKind::ZigZag {
+        frequency,
+        amplitude,
+        point_type,
+    } = &group_items(&c)[1].kind
+    else {
         panic!()
     };
     assert_eq!(*frequency, Property::Static(5.0));
@@ -368,11 +491,15 @@ fn modifiers() {
     assert_eq!(*point_type, Property::Static(2.0));
 
     let c = load("shape-pucker-bloat");
-    let ShapeKind::PuckerBloat { amount } = &group_items(&c)[1].kind else { panic!() };
+    let ShapeKind::PuckerBloat { amount } = &group_items(&c)[1].kind else {
+        panic!()
+    };
     assert_eq!(*amount, Property::Static(-30.0));
 
     let c = load("shape-twist");
-    let ShapeKind::Twist { angle, center } = &group_items(&c)[1].kind else { panic!() };
+    let ShapeKind::Twist { angle, center } = &group_items(&c)[1].kind else {
+        panic!()
+    };
     assert_eq!(*angle, Property::Static(90.0));
     assert_eq!(*center, Property::Static(Vec2::new(50.0, 50.0)));
 
@@ -398,10 +525,17 @@ fn unknown_shape_is_kept() {
 fn type_after_other_keys() {
     let c = load("shape-ty-last");
     let items = group_items(&c);
-    let ShapeKind::Rect { roundness, size, .. } = &items[0].kind else { panic!() };
+    let ShapeKind::Rect {
+        roundness, size, ..
+    } = &items[0].kind
+    else {
+        panic!()
+    };
     assert_eq!(*roundness, Property::Static(4.0));
     assert_eq!(*size, Property::Static(Vec2::new(40.0, 20.0)));
-    let ShapeKind::Fill(f) = &items[1].kind else { panic!() };
+    let ShapeKind::Fill(f) = &items[1].kind else {
+        panic!()
+    };
     assert_eq!(f.rule, FillRule::EvenOdd);
     assert_eq!(f.color, Property::Static(Color::new(0.0, 1.0, 0.0, 1.0)));
     assert!(matches!(items[2].kind, ShapeKind::Transform(_)));
@@ -412,7 +546,9 @@ fn nested_groups_are_contiguous() {
     let c = load("shape-nested-groups");
     let mut items = group_items(&c);
     for _ in 0..2 {
-        let ShapeKind::Group { items: inner } = items[0].kind else { panic!() };
+        let ShapeKind::Group { items: inner } = items[0].kind else {
+            panic!()
+        };
         items = c.shape_slice(inner);
     }
     assert!(matches!(items[0].kind, ShapeKind::Rect { .. }));
@@ -422,13 +558,29 @@ fn nested_groups_are_contiguous() {
 #[test]
 fn layer_types() {
     let c = load("layer-precomp");
-    let LayerKind::Precomp { asset: Some(a), width, .. } = root(&c)[0].kind else { panic!() };
+    let LayerKind::Precomp {
+        asset: Some(a),
+        width,
+        ..
+    } = root(&c)[0].kind
+    else {
+        panic!()
+    };
     assert_eq!(width, 100.0);
-    let AssetKind::Precomp { layers, .. } = c.asset(a).unwrap().kind else { panic!() };
+    let AssetKind::Precomp { layers, .. } = c.asset(a).unwrap().kind else {
+        panic!()
+    };
     assert_eq!(layers.len, 1);
 
     let c = load("layer-solid");
-    let LayerKind::Solid { color, width, height } = root(&c)[0].kind else { panic!() };
+    let LayerKind::Solid {
+        color,
+        width,
+        height,
+    } = root(&c)[0].kind
+    else {
+        panic!()
+    };
     assert_eq!((width, height), (100.0, 50.0));
     assert_close(color.b, 1.0);
     assert_close(color.r, 0.2);
@@ -438,13 +590,21 @@ fn layer_types() {
     assert_eq!(root(&c)[1].parent, Some(LayerId(0)));
 
     let c = load("layer-camera");
-    assert!(matches!(&root(&c)[0].kind, LayerKind::Camera { perspective: Some(_) }));
+    assert!(matches!(
+        &root(&c)[0].kind,
+        LayerKind::Camera {
+            perspective: Some(_)
+        }
+    ));
     assert!(root(&c)[0].transform.rotation_y.is_some());
     assert!(c.report.unsupported().any(|f| f == Feature::ThreeD));
 
     let c = load("layer-unknown");
     assert!(matches!(root(&c)[0].kind, LayerKind::Unknown { ty: 99 }));
-    assert_eq!(root(&c)[0].transform.position, Position::Combined(Property::Static(Vec2::new(50.0, 50.0))));
+    assert_eq!(
+        root(&c)[0].transform.position,
+        Position::Combined(Property::Static(Vec2::new(50.0, 50.0)))
+    );
 
     let c = load("layer-3d");
     assert!(root(&c)[0].three_d);
@@ -453,8 +613,13 @@ fn layer_types() {
 #[test]
 fn image_assets() {
     let c = load("layer-image-embedded");
-    let LayerKind::Image { asset: Some(a) } = root(&c)[0].kind else { panic!() };
-    let AssetKind::Image { source: AssetSource::Embedded { mime, data }, .. } = &c.asset(a).unwrap().kind
+    let LayerKind::Image { asset: Some(a) } = root(&c)[0].kind else {
+        panic!()
+    };
+    let AssetKind::Image {
+        source: AssetSource::Embedded { mime, data },
+        ..
+    } = &c.asset(a).unwrap().kind
     else {
         panic!()
     };
@@ -463,35 +628,55 @@ fn image_assets() {
     assert!(c.report.uses(Feature::EmbeddedImage));
 
     let c = load("layer-image-external");
-    let LayerKind::Image { asset: Some(a) } = root(&c)[0].kind else { panic!() };
-    let AssetKind::Image { source: AssetSource::External { dir, file }, width, .. } =
-        &c.asset(a).unwrap().kind
+    let LayerKind::Image { asset: Some(a) } = root(&c)[0].kind else {
+        panic!()
+    };
+    let AssetKind::Image {
+        source: AssetSource::External { dir, file },
+        width,
+        ..
+    } = &c.asset(a).unwrap().kind
     else {
         panic!()
     };
-    assert_eq!((dir.as_str(), file.as_str(), *width), ("images/", "img_0.png", 64.0));
+    assert_eq!(
+        (dir.as_str(), file.as_str(), *width),
+        ("images/", "img_0.png", 64.0)
+    );
     assert!(c.report.unsupported().any(|f| f == Feature::ExternalImage));
 }
 
 #[test]
 fn audio_and_data_assets() {
     let c = load("layer-audio");
-    let LayerKind::Audio { asset: Some(a) } = root(&c)[0].kind else { panic!() };
+    let LayerKind::Audio { asset: Some(a) } = root(&c)[0].kind else {
+        panic!()
+    };
     assert!(matches!(c.asset(a).unwrap().kind, AssetKind::Sound { .. }));
 
     let c = load("layer-data");
-    let LayerKind::Data { asset: Some(a) } = root(&c)[0].kind else { panic!() };
-    assert!(matches!(c.asset(a).unwrap().kind, AssetKind::DataSource { .. }));
+    let LayerKind::Data { asset: Some(a) } = root(&c)[0].kind else {
+        panic!()
+    };
+    assert!(matches!(
+        c.asset(a).unwrap().kind,
+        AssetKind::DataSource { .. }
+    ));
 }
 
 #[test]
 fn text_layer() {
     let c = load("layer-text");
-    let LayerKind::Text(t) = &root(&c)[0].kind else { panic!() };
+    let LayerKind::Text(t) = &root(&c)[0].kind else {
+        panic!()
+    };
     assert_eq!(t.documents.len(), 2);
     assert_eq!(t.documents[1].time, 30.0);
     let d = &t.documents[0].document;
-    assert_eq!((d.text.as_str(), d.font.as_str(), d.size, d.justify), ("Hello", "Roboto-Regular", 24.0, 2));
+    assert_eq!(
+        (d.text.as_str(), d.font.as_str(), d.size, d.justify),
+        ("Hello", "Roboto-Regular", 24.0, 2)
+    );
     assert_eq!(d.fill_color, Some(Color::new(1.0, 0.0, 0.0, 1.0)));
     assert_eq!(t.animators.len(), 1);
     let sel = t.animators[0].selector.as_ref().unwrap();
@@ -501,7 +686,9 @@ fn text_layer() {
     assert!(c.report.unsupported().any(|f| f == Feature::TextLayer));
 
     let c = load("layer-text-legacy-document");
-    let LayerKind::Text(t) = &root(&c)[0].kind else { panic!() };
+    let LayerKind::Text(t) = &root(&c)[0].kind else {
+        panic!()
+    };
     assert_eq!(t.documents.len(), 1);
     assert_eq!(t.documents[0].document.text, "old");
 }
@@ -518,7 +705,10 @@ fn masks() {
     let c = load("layer-masks");
     let modes: Vec<_> = root(&c)[0].masks.iter().map(|m| m.mode).collect();
     use MaskMode::*;
-    assert_eq!(modes, vec![None, Add, Subtract, Intersect, Lighten, Darken, Difference]);
+    assert_eq!(
+        modes,
+        vec![None, Add, Subtract, Intersect, Lighten, Darken, Difference]
+    );
     assert!(c.report.uses(Feature::MaskExpansion));
     assert!(!c.report.uses(Feature::MaskFeather));
 
@@ -532,8 +722,20 @@ fn track_matte_old_style() {
     let c = load("matte-tt-td");
     let l = root(&c);
     assert!(l[0].is_matte_source);
-    assert_eq!(l[1].matte, Some(TrackMatte { mode: MatteMode::Alpha, source: LayerId(0) }));
-    assert_eq!(l[3].matte, Some(TrackMatte { mode: MatteMode::Luma, source: LayerId(2) }));
+    assert_eq!(
+        l[1].matte,
+        Some(TrackMatte {
+            mode: MatteMode::Alpha,
+            source: LayerId(0)
+        })
+    );
+    assert_eq!(
+        l[3].matte,
+        Some(TrackMatte {
+            mode: MatteMode::Luma,
+            source: LayerId(2)
+        })
+    );
     assert!(c.report.uses(Feature::AlphaMatte) && c.report.uses(Feature::LumaMatte));
 }
 
@@ -541,16 +743,28 @@ fn track_matte_old_style() {
 fn track_matte_with_tp() {
     let c = load("matte-tp");
     let l = root(&c);
-    assert_eq!(l[2].matte, Some(TrackMatte { mode: MatteMode::AlphaInverted, source: LayerId(0) }));
+    assert_eq!(
+        l[2].matte,
+        Some(TrackMatte {
+            mode: MatteMode::AlphaInverted,
+            source: LayerId(0)
+        })
+    );
     assert_eq!(l[1].matte, None);
 }
 
 #[test]
 fn timing() {
     let c = load("layer-time-remap");
-    assert_eq!(track(root(&c)[0].time_remap.as_ref().unwrap()).values, vec![0.0, 1.0]);
+    assert_eq!(
+        track(root(&c)[0].time_remap.as_ref().unwrap()).values,
+        vec![0.0, 1.0]
+    );
     let c = load("layer-time-stretch");
-    assert_eq!((root(&c)[0].time_stretch, root(&c)[0].start_time), (2.0, 10.0));
+    assert_eq!(
+        (root(&c)[0].time_stretch, root(&c)[0].start_time),
+        (2.0, 10.0)
+    );
     assert!(c.report.uses(Feature::TimeStretch));
     assert!(root(&load("layer-auto-orient"))[0].auto_orient);
 }
@@ -616,7 +830,11 @@ fn parent_cycles_and_missing_parents_are_dropped() {
     assert_eq!(l[1].parent, None);
     assert_eq!(l[2].parent, None);
     assert_eq!(l[3].parent, None);
-    for k in [WarningKind::ParentCycle, WarningKind::SelfParent, WarningKind::MissingParent] {
+    for k in [
+        WarningKind::ParentCycle,
+        WarningKind::SelfParent,
+        WarningKind::MissingParent,
+    ] {
         assert!(c.report.warning(k).is_some(), "{k:?}");
     }
 }
@@ -626,6 +844,10 @@ fn precomp_cycles_are_broken() {
     let c = load("precomp-cycle");
     assert!(c.report.warning(WarningKind::PrecompCycle).is_some());
     assert!(c.report.warning(WarningKind::MissingAsset).is_some());
-    let refs = c.layers.iter().filter(|l| matches!(l.kind, LayerKind::Precomp { asset: Some(_), .. })).count();
+    let refs = c
+        .layers
+        .iter()
+        .filter(|l| matches!(l.kind, LayerKind::Precomp { asset: Some(_), .. }))
+        .count();
     assert_eq!(refs, 2);
 }
