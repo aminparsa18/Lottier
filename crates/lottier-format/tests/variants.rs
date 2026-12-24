@@ -96,6 +96,17 @@ fn minimal_composition() {
 }
 
 #[test]
+fn escaped_and_long_keys() {
+    // Keys with escapes are not lent by serde_json and take the copied-key path; a key longer
+    // than the inline key buffer is ignored like any unknown key.
+    let json = br#"{"\u0076":"5.7.4","f\u0072":30,"ip":0,"op":60,"w":100,"h":100,
+        "a_key_much_longer_than_twenty_three_bytes":1,"layers":[]}"#;
+    let c = lottier_format::parse_json(json, &LoadOptions::default()).unwrap();
+    assert_eq!(c.version.as_deref(), Some("5.7.4"));
+    assert_eq!(c.frame_rate, 30.0);
+}
+
+#[test]
 fn utf8_byte_order_mark_is_skipped() {
     assert_eq!(load("utf8-bom").frame_count(), 60.0);
 }

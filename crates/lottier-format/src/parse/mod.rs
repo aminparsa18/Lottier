@@ -332,22 +332,29 @@ impl fmt::Display for Key {
     }
 }
 
+/// Reads an object key: a copy for the JSON path, and the key itself when the input lends it
+/// (serde_json does for keys without escapes), which saves checking the copy is UTF-8 again.
 struct KeySeed;
 
 impl<'de> DeserializeSeed<'de> for KeySeed {
-    type Value = Key;
-    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Key, D::Error> {
+    type Value = (Key, Option<&'de str>);
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
         d.deserialize_str(self)
     }
 }
 
-impl Visitor<'_> for KeySeed {
-    type Value = Key;
+impl<'de> Visitor<'de> for KeySeed {
+    type Value = (Key, Option<&'de str>);
     fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("an object key")
     }
-    fn visit_str<E: de::Error>(self, v: &str) -> Result<Key, E> {
-        Ok(Key::new(v))
+    fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
+        // A key longer than `Key::CAP` matches no known key, as `Key::as_str` would say.
+        let s = if v.len() > Key::CAP { "\u{1}" } else { v };
+        Ok((Key::new(v), Some(s)))
+    }
+    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
+        Ok((Key::new(v), None))
     }
 }
 
@@ -417,9 +424,9 @@ pub(crate) fn fields<'de, A: MapAccess<'de>>(
     map: &mut A,
     mut f: impl FnMut(&mut Ctx, &mut A, &str) -> Result<(), A::Error>,
 ) -> Result<(), A::Error> {
-    while let Some(k) = map.next_key_seed(KeySeed)? {
+    while let Some((k, borrowed)) = map.next_key_seed(KeySeed)? {
         cx.path.push(Seg::Key(k));
-        f(cx, map, k.as_str())?;
+        f(cx, map, borrowed.unwrap_or_else(|| k.as_str()))?;
         cx.path.pop();
     }
     Ok(())
