@@ -1,24 +1,23 @@
 //! The Lottie data model and parser for Lottier.
 //!
-//! This crate will hold the immutable, index-based model of a Lottie animation (layers, shapes,
-//! assets, `Property<T>` and keyframe tracks), the JSON parser with the known format variants,
-//! the `FeatureReport` of unsupported features a file uses, the `LoadOptions` limits for
-//! untrusted input, and the `.tgs` (gzip) and dotLottie (zip) containers behind features.
-//!
-//! Nothing is implemented yet (milestone M1 in `planning.md`).
+//! This crate holds the immutable, index-based model of a Lottie animation. The parser comes
+//! in the next commit.
 
 #![no_std]
 #![forbid(unsafe_code)]
+#![allow(dead_code)]
 
 extern crate alloc;
 
 #[cfg(feature = "std")]
 extern crate std;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_builds() {
-        assert_eq!(alloc::string::String::from("{}").len(), 2);
-    }
-}
+mod error;
+pub mod model;
+mod options;
+pub mod report;
+
+pub use error::Error;
+pub use model::Composition;
+pub use options::{Limit, LoadOptions};
+pub use report::{Feature, FeatureReport, Warning, WarningKind};
