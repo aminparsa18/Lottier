@@ -343,6 +343,9 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   2019-rlottie pixel parity rather than lottie-web behaviour), and starting from tlottie's code (it
   would bring that parity goal and its single-crate structure with it). tlottie stays a reference
   and the speed bar for the shape-only subset (§2, goal 2).
+- **D5. Licence: MIT** (decided 2026-12-24). Same licence as Samsung rlottie and tlottie, so ideas
+  adapted from them with credit stay compatible. Rules out copying LGPL code, which we don't do.
+  Every crate sets `license = "MIT"`; `cargo deny` allows only licences compatible with MIT.
 
 ## 8. Open decisions
 
@@ -350,7 +353,6 @@ Each has a recommendation; confirm or change before the milestone that needs it.
 
 | # | Question | Recommendation | Needed by |
 |---|---|---|---|
-| O1 | Licence | MIT OR Apache-2.0 (the Rust norm; lets us adapt Samsung's MIT code with credit; incompatible with copying LGPL code, which we don't do) | M0 |
 | O2 | JSON parser | `serde_json` with hand-written `Deserialize` impls for Lottie's irregular values. Benchmark against `simd-json` and a hand-written token parser once the model is complete; switch only if parsing is a measurable part of load time | M1 |
 | O3 | Geometry types | Own small `f32` types in `lottier-geom`. `kurbo` is excellent but `f64`-based and broader than we need; read its stroker and flattening as references | M2 |
 | O4 | Image decoding | `png` + `zune-jpeg` + `image-webp`, each behind its own feature | M7 |
@@ -367,7 +369,7 @@ Each milestone ends with its exit criteria met and passing CI. Delete items when
 
 ### M0. Project setup
 - Cargo workspace with `lottier-geom`, `lottier-format`, `lottier-raster`, `lottier`, `xtask`.
-- Licence files (O1), `README.md`, `CHANGELOG.md`, `THIRD_PARTY.md`, `deny.toml`, `rustfmt.toml`,
+- `LICENSE` (MIT, D5), `README.md`, `CHANGELOG.md`, `THIRD_PARTY.md`, `deny.toml`, `rustfmt.toml`,
   clippy configuration, GitHub Actions CI.
 - Exit: `cargo test --workspace` and CI pass on an empty skeleton.
 
