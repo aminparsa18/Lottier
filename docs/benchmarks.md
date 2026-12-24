@@ -1,0 +1,138 @@
+# Benchmarks
+
+## Parse time against rlottie and tlottie (M1, 2026-12-24)
+
+A one-off comparison for milestone M1's exit criterion "parse time measured against rlottie". It
+will be replaced by `cargo xtask bench-compare` (M6), which will also cover rendering.
+
+### Summary
+
+- **Lottier parses more slowly than both on most files.** Per file, the median Lottier time is
+  **1.22-1.24x rlottie's** and **1.37-1.40x tlottie's** (two runs). Lottier is slower than rlottie
+  on 438-446 of the 500 files all three load, and slower than tlottie on 405-434.
+- On the whole corpus, Lottier's total time is lower than rlottie's (184-193 ms against 236 ms)
+  only because rlottie also decodes the embedded images. **Without the 21 files that embed
+  images, Lottier takes 175 ms and rlottie 148 ms**: Lottier is 18% slower in total.
+- **Files with embedded images are Lottier's worst case against tlottie** (up to 15x): Lottier
+  decodes every base64 `data:` URL at load with a byte-at-a-time decoder (about 130 MB/s), while
+  tlottie ignores image assets. On the largest file (8.9 MB, 145 embedded JPEGs) Lottier takes
+  65-69 ms, of which tokenizing is 1.7 ms: nearly all the rest is base64 decoding.
+- The gap is narrowest on files of 100 KB to 1 MB (1.10-1.14x rlottie per file). On files under
+  10 KB it is 1.30x rlottie and 1.50x tlottie, so Lottier's fixed cost per file is high.
+- **Tokenizing is about a quarter of Lottier's parse time.** serde_json reading the same files into
+  `IgnoredAny` takes 49 ms of Lottier's 184-193 ms (26-27%; per-file median 24-25%). Even a
+  tokenizer twice as fast (the usual claim for simd-json) would save at most about 13%. Most
+  of the time is in Lottier's own visitors, model building and validation. A sampling profile
+  shows serde_json's number and string readers, our property and keyframe visitors, and about
+  8-10% in `malloc`/`free`.
+
+### What each one does in the measured call
+
+| | Call | Work beyond reading JSON |
+|---|---|---|
+| Lottier | `lottier_format::parse_json(bytes, &LoadOptions::default())` | Builds the whole-spec model (text, effects, masks, every property), enforces `LoadOptions` limits while reading, validates references and cycles after parsing (D9, D10), fills the `FeatureReport`, decodes base64 `data:` URLs into bytes (does not decode the image). |
+| rlottie | `rlottie::Animation::loadFromData(data, key, "", false)` (model cache off) | Copies the input string (taken by value; RapidJSON parses it in place), builds its model, resolves layers and assets, decodes embedded images (base64, then the PNG/JPEG with stb_image), then builds the renderer tree (`renderer::Composition`). |
+| tlottie | `tlottie::Composition::parse(bytes, &Limits::default())` | Its own JSON reader and a model of the shape-only subset; enforces `Limits`; image assets are ignored. |
+
+So the comparison is not like for like. rlottie does more work (image decoding, renderer tree),
+and tlottie does less (a smaller model, no images). Lottier sits in between and is still the
+slowest per file.
+
+### Results
+
+Corpus: the 531 files in `corpus/manifest.toml` (about 31 MB). Loaded: Lottier 530, tlottie 521,
+rlottie 505. Rejected by Lottier: `repro_propertyhelper_type_confusion2.json` (intended). The
+totals and ratios below cover the 500 files all three load (30.9 MB). Run 2 is shown, with run 1
+in brackets where it differs by more than 2%.
+
+| | Total (500 files) | Throughput | Total without the 21 image files (484 files, 28.7 MB) |
+|---|---:|---:|---:|
+| Lottier | 193.0 ms (184.2) | 160 MB/s (168) | 174.8 ms |
+| rlottie | 235.8 ms | 131 MB/s | 148.1 ms |
+| tlottie | 175.0 ms (183.1) | 177 MB/s (169) | 172.1 ms |
+| serde_json into `IgnoredAny` (tokenizing only) | 49.3 ms | 627 MB/s | |
+
+Per-file ratio, Lottier time / other time (below 1 means Lottier is faster):
+
+| | Median | 10th pct | 90th pct | Min | Max | Lottier slower on |
+|---|---:|---:|---:|---:|---:|---:|
+| Lottier / rlottie | 1.24 (1.22) | 0.99 (0.97) | 1.61 (1.57) | 0.05 | 1.96 | 446 of 500 (438) |
+| Lottier / tlottie | 1.40 (1.37) | 0.97 (0.91) | 3.05 (2.85) | 0.59 | 14.9 | 434 of 500 (405) |
+
+Median ratio by file size (run 2):
+
+| Size | Files | Lottier / rlottie | Lottier / tlottie |
+|---|---:|---:|---:|
+| under 10 KB | 181 | 1.30 | 1.50 |
+| 10-100 KB | 248 | 1.24 | 1.40 |
+| 100 KB-1 MB | 66 | 1.14 | 1.22 |
+| 1 MB and over | 5 | 1.23 | 0.79 |
+
+Representative files (the same ones as the `sample` benchmarks; fastest time, µs, run 2):
+
+| Role | File | KB | Lottier | rlottie | tlottie |
+|---|---|---:|---:|---:|---:|
+| smallest | `lottie-spec/tests/animations/valid/unknown-layer.json` | 0.4 | 3.0 | 1.6 | 0.9 |
+| median | `skia/resources/skottie/skottie-invert-effect.json` | 17.2 | 75.3 | 62.4 | 41.0 |
+| largest | `lottie-ios/Tests/Samples/Issues/issue_1403.json` (145 embedded JPEGs) | 8,873.7 | 69,496 | rejected | 5,605 |
+| largest without images | `lottie-web/test/animations/monster.json` | 4,713.1 | 27,560 | 27,182 | rejected |
+| text-heavy | `lottie-web/test/animations/banner.json` (11 text layers, 52 glyphs) | 195.8 | 1,437 | 1,265 | 1,059 |
+| shape-heavy | `rlottie/example/resource/loading.json` (2,323 shape items) | 526.2 | 4,105 | 2,976 | 2,834 |
+
+rlottie rejects 26 files (3D layers and cameras from Skia and lottie-ios, the spec's `metadata`
+samples, three of its own type-confusion repros, a few lottie-ios issue files); tlottie rejects 10
+(`monster.json`, the same three repros, two lottie-ios files, four Skia files).
+
+### Method
+
+- **Same method for all three.** Each program reads every corpus file into memory first. Then,
+  for each file, it repeats the call until at least 30 ms have passed and it has run at least 5
+  times, and keeps the fastest run. The result is passed through `black_box` (Rust) and dropped,
+  or destroyed (C++), outside the timed region. Files run one after another, one program at a
+  time, on an otherwise idle machine.
+- The timing programs are small and live outside the repository (`reference/parse-compare/`,
+  gitignored), as do the rlottie and tlottie builds. Neither reference is ever a dependency of the
+  workspace.
+- Machine: Intel Core i5-1038NG7 @ 2.0 GHz (4 cores, 8 threads, Ice Lake), 16 GB, macOS 26.5.2
+  (x86_64), on mains power. Laptop timings drift by about 5% between runs; the medians are
+  steadier than the totals.
+- Lottier: commit `facb5df` (main after M1's PR #2), rustc 1.100.1 stable, `--release` with
+  `lto = "fat"`, `codegen-units = 1` (the workspace profile), no `target-cpu`.
+- tlottie: v1.0.7-4-gb648861, same rustc and profile (`opt-level = 3`, fat LTO, one codegen unit),
+  `default-features = false, features = ["std"]` (parser only, no renderer).
+- rlottie: Samsung v0.2-92-gea06d2f, Apple clang 21.0.0, CMake 4.5.1 with Ninja 1.13.2:
+  `cmake -S reference/rlottie -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+  -DBUILD_SHARED_LIBS=OFF -DCMAKE_POLICY_VERSION_MINIMUM=3.5` (rlottie's
+  `cmake_minimum_required` is older than CMake 4 accepts; the flag is enough, no patch needed).
+  That is `-O3 -DNDEBUG` plus rlottie's own `-std=c++14 -fno-exceptions -fno-rtti`, static library,
+  thread support on (default). The timing program: `c++ -std=c++17 -O3 -DNDEBUG`, linked against
+  `librlottie.a`.
+- Tokenizing share: the Lottier program also times `serde_json::from_slice::<IgnoredAny>` on each
+  file with the same method.
+
+## divan benchmarks
+
+`cargo bench -p lottier-format --bench parse` runs:
+
+- `corpus/all`: every manifest file in one iteration (needs `cargo xtask corpus`; left out with a
+  message otherwise);
+- `committed`: the 32 committed Lottie spec samples (always present);
+- `sample/<role>`: the six representative files above (each left out if its file is missing).
+
+These are for tracking Lottier against itself over time. Their times are higher than the
+comparison's (for example `corpus/all` 305 ms fastest, 316 ms median, against the 184-193 ms sum
+of per-file best times above), because each iteration walks 31 MB with cold caches and divan
+reports the distribution, not the best run per file.
+
+Results on the machine above (commit with the benchmark, 2026-12-24):
+
+| Benchmark | Fastest | Median | Median throughput |
+|---|---:|---:|---:|
+| `corpus/all` | 304.7 ms | 316.4 ms | 143 MB/s |
+| `committed` | 980 µs | 1.011 ms | 365 MB/s |
+| `sample/smallest` | 2.90 µs | 2.98 µs | 136 MB/s |
+| `sample/median` | 80.2 µs | 81.5 µs | 211 MB/s |
+| `sample/largest` | 60.7 ms | 66.9 ms | 133 MB/s |
+| `sample/largest_no_images` | 23.0 ms | 26.3 ms | 179 MB/s |
+| `sample/text_heavy` | 1.39 ms | 1.61 ms | 122 MB/s |
+| `sample/shape_heavy` | 3.59 ms | 4.03 ms | 131 MB/s |
