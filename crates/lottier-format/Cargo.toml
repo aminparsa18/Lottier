@@ -1,0 +1,14 @@
+[package]
+name = "lottier-format"
+description = "Lottie data model and parser for Lottier, with .tgs and dotLottie containers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["std"]
+std = []
+
+[lints]
+workspace = true

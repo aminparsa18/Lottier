@@ -8,8 +8,8 @@ the format and its edge cases, then design our own architecture with the goal of
 safer on untrusted input, and easier to embed.
 
 This file is the single source of truth for scope, architecture, decisions and milestones. Keep it
-current: when a milestone item is done, delete it from the "Milestones" section (git history keeps
-the record), and when a decision is made, move it from "Open decisions" into "Decisions".
+current: when a milestone is done, mark its heading "✅ Done" in the "Milestones" section (keep its
+items as the record), and when a decision is made, move it from "Open decisions" into "Decisions".
 
 ---
 
@@ -365,9 +365,10 @@ Each has a recommendation; confirm or change before the milestone that needs it.
 
 ## 9. Milestones
 
-Each milestone ends with its exit criteria met and passing CI. Delete items when done.
+Each milestone ends with its exit criteria met and passing CI. Mark its heading "✅ Done" when
+finished; don't delete it.
 
-### M0. Project setup
+### M0. Project setup ✅ Done
 - Cargo workspace with `lottier-geom`, `lottier-format`, `lottier-raster`, `lottier`, `xtask`.
 - `LICENSE` (MIT, D5), `README.md`, `CHANGELOG.md`, `THIRD_PARTY.md`, `deny.toml`, `rustfmt.toml`,
   clippy configuration, GitHub Actions CI.
