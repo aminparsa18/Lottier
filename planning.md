@@ -150,6 +150,8 @@ Start with `lottier-geom`, `lottier-format`, `lottier-raster` and `lottier`; spl
 `lottier-scene` out of `lottier` once its boundary is clear. Bindings come later.
 
 ### 3.3 Data model (`lottier-format`)
+Recorded in [ADR 0002](docs/adr/0002-immutable-index-based-model.md).
+
 - **Arena and indices, not pointers.** Layers, shapes and assets live in `Vec`s inside the
   `Composition` and refer to each other by typed indices (`LayerId(u32)`, `AssetId(u32)`). No
   `Rc`/`Arc` inside the model, no cycles, cheap to share.
@@ -333,17 +335,17 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
 - **D1. Written from scratch, not ported.** rlottie is a reference for behaviour and edge cases,
   not a source to translate. This lets us choose an arena model, no global state, and a
   backend-neutral display list.
-- **D2. Own rasterizer as the main backend.** Speed is a main goal and the rasterizer is where
+- **D2. Own rasterizer as the main backend** ([ADR 0005](docs/adr/0005-own-rasterizer.md)). Speed is a main goal and the rasterizer is where
   most of the time goes; owning it lets us do span masks, cached static coverage and band-based
   parallelism. tiny-skia is used only in tests as a second opinion.
-- **D3. No global state, no threads by default.** Embedders (mobile apps, browsers, game engines)
+- **D3. No global state, no threads by default** ([ADR 0006](docs/adr/0006-no-global-state-no-threads.md)). Embedders (mobile apps, browsers, game engines)
   want control over threads and caches.
 - **D4. Lottier is built separately from tlottie, as the full-spec renderer** (decided 2026-12-24).
   Rejected: contributing to tlottie (its scope and direction are its author's, and it aims at
   2019-rlottie pixel parity rather than lottie-web behaviour), and starting from tlottie's code (it
   would bring that parity goal and its single-crate structure with it). tlottie stays a reference
   and the speed bar for the shape-only subset (§2, goal 2).
-- **D5. Licence: MIT** (decided 2026-12-24). Same licence as Samsung rlottie and tlottie, so ideas
+- **D5. Licence: MIT** (decided 2026-12-24; [ADR 0007](docs/adr/0007-mit-licence.md)). Same licence as Samsung rlottie and tlottie, so ideas
   adapted from them with credit stay compatible. Rules out copying LGPL code, which we don't do.
   Every crate sets `license = "MIT"`; `cargo deny` allows only licences compatible with MIT.
 
@@ -364,14 +366,16 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   meaning with `ty` (`r`, `c`, `s`, `e`, `a`, `or`, `d`, `ml`) and `ty` may come last, so those keys
   are read in a generic form and converted once `ty` is known. Every value is read once, with no
   buffering or re-parsing, which keeps late-`ty` input linear (a tlottie DoS case).
-- **D9. Lenient on references, strict on structure** (decided 2026-12-24). A reference that cannot
+- **D9. Lenient on references, strict on structure** (decided 2026-12-24;
+  [ADR 0004](docs/adr/0004-lenient-references-strict-structure.md)). A reference that cannot
   be used (missing or self parent, missing or wrong-kind asset, a matte with no matte layer, a link
   closing a parent or precomposition cycle) is dropped with a warning, matching what lottie-web
   ends up doing; values of the wrong JSON type are errors with a path, except in a few places real
   files proved messy (effect and layer style types written as strings, strings in `sy`, objects
   where a generic value was expected). Warnings are grouped by kind with a count, so a file cannot
   flood the report.
-- **D10. Limits beyond planning.md §3.8** (decided 2026-12-24). Besides the listed limits,
+- **D10. Limits beyond planning.md §3.8** (decided 2026-12-24;
+  [ADR 0003](docs/adr/0003-limits-enforced-while-parsing.md)). Besides the listed limits,
   `LoadOptions` bounds masks, effects, gradient stops per value, star points and **expanded
   precomposition instances** (a precomposition used N times counts N times; stops fan-out files).
   Counts are checked while reading; precomposition depth and instances and compounded repeater
