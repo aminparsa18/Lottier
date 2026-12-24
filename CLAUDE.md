@@ -9,7 +9,8 @@ Lottier is a Lottie animation renderer written from scratch in Rust: parse `.jso
 rlottie, safe on untrusted input, and free of global state.
 
 **[planning.md](planning.md) is the source of truth** for goals, architecture, feature scope,
-decisions and milestones. Read the relevant section before starting work, and keep it current in
+decisions and milestones. Parser speed work has its own plan, exit criteria and results log in
+**[planning-parser.md](planning-parser.md)**, which must be finished before M2 (D13). Read the relevant section before starting work, and keep it current in
 the same change:
 - a finished milestone is **marked "✅ Done"** in its heading in "Milestones", not deleted;
 - an "Open decision" that gets settled moves to "Decisions" with its reason;
