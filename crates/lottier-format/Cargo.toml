@@ -16,3 +16,13 @@ workspace = true
 [dependencies]
 serde = { version = "1", default-features = false, features = ["alloc"] }
 serde_json = { version = "1.0.157", default-features = false, features = ["alloc", "raw_value"] }
+
+[dev-dependencies]
+# Benchmark harness (planning.md §5).
+divan = "0.1.21"
+# Reads corpus/manifest.toml in the parse benchmark (already used by xtask).
+toml = "1"
+
+[[bench]]
+name = "parse"
+harness = false
