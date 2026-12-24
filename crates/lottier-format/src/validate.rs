@@ -95,7 +95,9 @@ fn resolve_list(cx: &mut Ctx, list: LayerRange, assets: &BTreeMap<String, AssetI
     let range = list.as_range();
     let mut by_index: BTreeMap<i64, LayerId> = BTreeMap::new();
     for i in range.clone() {
-        let Some(links) = cx.links.get(i) else { continue };
+        let Some(links) = cx.links.get(i) else {
+            continue;
+        };
         if let Some(ind) = links.ind {
             if let alloc::collections::btree_map::Entry::Vacant(e) = by_index.entry(ind) {
                 e.insert(LayerId(id_u32(i)));
@@ -106,7 +108,9 @@ fn resolve_list(cx: &mut Ctx, list: LayerRange, assets: &BTreeMap<String, AssetI
         }
     }
     for i in range.clone() {
-        let Some(links) = cx.links.get(i).cloned() else { continue };
+        let Some(links) = cx.links.get(i).cloned() else {
+            continue;
+        };
         let me = LayerId(id_u32(i));
 
         let parent = links.parent.and_then(|p| match by_index.get(&p) {
@@ -167,7 +171,10 @@ fn resolve_list(cx: &mut Ctx, list: LayerRange, assets: &BTreeMap<String, AssetI
             // lottie-web: the layer whose `ind` is `tp`, or else the layer just above.
             let source = match links.matte_parent {
                 Some(tp) => by_index.get(&tp).copied(),
-                None => i.checked_sub(1).filter(|&above| above >= range.start).map(|above| LayerId(id_u32(above))),
+                None => i
+                    .checked_sub(1)
+                    .filter(|&above| above >= range.start)
+                    .map(|above| LayerId(id_u32(above))),
             };
             match (mode, source) {
                 (Some(mode), Some(source)) if source != me => {
@@ -216,7 +223,11 @@ fn break_parent_cycles(cx: &mut Ctx) {
                 Some(ON_PATH) => {
                     // `path.last()` points back into the current path: drop its parent.
                     if let Some(&last) = path.last() {
-                        let at: String = cx.links.get(last).map(|l| l.path.clone()).unwrap_or_default();
+                        let at: String = cx
+                            .links
+                            .get(last)
+                            .map(|l| l.path.clone())
+                            .unwrap_or_default();
                         if let Some(layer) = cx.layers.get_mut(last) {
                             layer.parent = None;
                         }
@@ -245,10 +256,11 @@ fn break_parent_cycles(cx: &mut Ctx) {
 
 /// The assets a layer list draws through precomposition layers, with the layer ids.
 fn precomp_refs(cx: &Ctx, list: LayerRange) -> impl Iterator<Item = (usize, AssetId)> + '_ {
-    list.as_range().filter_map(|i| match cx.layers.get(i).map(|l| &l.kind) {
-        Some(LayerKind::Precomp { asset: Some(a), .. }) => Some((i, *a)),
-        _ => None,
-    })
+    list.as_range()
+        .filter_map(|i| match cx.layers.get(i).map(|l| &l.kind) {
+            Some(LayerKind::Precomp { asset: Some(a), .. }) => Some((i, *a)),
+            _ => None,
+        })
 }
 
 fn asset_layers(cx: &Ctx, a: AssetId) -> LayerRange {
@@ -295,7 +307,11 @@ fn break_precomp_cycles(cx: &mut Ctx) {
                     stack.push((child_i, child_refs));
                 }
                 Some(ON_PATH) => {
-                    let at = cx.links.get(layer).map(|l| l.path.clone()).unwrap_or_default();
+                    let at = cx
+                        .links
+                        .get(layer)
+                        .map(|l| l.path.clone())
+                        .unwrap_or_default();
                     if let Some(LayerKind::Precomp { asset, .. }) =
                         cx.layers.get_mut(layer).map(|l| &mut l.kind)
                     {
@@ -352,7 +368,11 @@ fn list_size(cx: &Ctx, list: LayerRange, memo: &[Option<(usize, usize)>]) -> (us
     let mut depth = 0;
     let mut instances = list.len as usize;
     for (_, child) in precomp_refs(cx, list) {
-        let (d, i) = memo.get(child.0 as usize).copied().flatten().unwrap_or((0, 0));
+        let (d, i) = memo
+            .get(child.0 as usize)
+            .copied()
+            .flatten()
+            .unwrap_or((0, 0));
         depth = depth.max(d + 1);
         instances = instances.saturating_add(i);
     }
@@ -360,7 +380,12 @@ fn list_size(cx: &Ctx, list: LayerRange, memo: &[Option<(usize, usize)>]) -> (us
 }
 
 fn limit(cx: &Ctx, limit: Limit, path: &str) -> Error {
-    Error::LimitExceeded { limit, max: limit.max(&cx.opts), offset: None, path: path.into() }
+    Error::LimitExceeded {
+        limit,
+        max: limit.max(&cx.opts),
+        offset: None,
+        path: path.into(),
+    }
 }
 
 /// Repeaters multiply: stacked repeaters in one list multiply, and a group's copies are

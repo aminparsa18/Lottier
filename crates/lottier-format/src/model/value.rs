@@ -39,7 +39,12 @@ impl Default for Color {
 
 impl Color {
     /// Opaque black, the default colour.
-    pub const BLACK: Self = Self { r: 0.0, g: 0.0, b: 0.0, a: 1.0 };
+    pub const BLACK: Self = Self {
+        r: 0.0,
+        g: 0.0,
+        b: 0.0,
+        a: 1.0,
+    };
 
     /// Makes a colour from its channels.
     pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {

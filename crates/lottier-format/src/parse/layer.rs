@@ -7,9 +7,9 @@ use core::fmt;
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 
 use super::prim::hex_color;
-use super::shape::{blend_mode, ShapeList};
+use super::shape::{ShapeList, blend_mode};
 use super::text::RawText;
-use super::{elements, fields, skip, value, Ctx, FromMap, LayerLinks, Parse};
+use super::{Ctx, FromMap, LayerLinks, Parse, elements, fields, skip, value};
 use crate::model::{
     Bezier, Color, Effect, EffectValue, Layer, LayerKind, LayerRange, LayerStyle, Mask, MaskMode,
     Position, Property, ShapeRange, Transform, Vec2, Vector,
@@ -65,10 +65,7 @@ super::parse_map!(RawTransform);
 
 impl RawTransform {
     /// The transform, plus the repeater's start and end opacity if present.
-    pub fn build(
-        self,
-        cx: &mut Ctx,
-    ) -> (Transform, Option<Property<f32>>, Option<Property<f32>>) {
+    pub fn build(self, cx: &mut Ctx) -> (Transform, Option<Property<f32>>, Option<Property<f32>>) {
         if self.rx.is_some() || self.ry.is_some() || self.or.is_some() {
             cx.feature(Feature::ThreeD);
         }
@@ -150,8 +147,13 @@ impl FromMap for EffectValue {
     const EXPECTING: &'static str = "an effect parameter";
     fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
         cx.count(Limit::Effects, 1)?;
-        let mut v =
-            EffectValue { ty: -1, name: None, match_name: None, value: None, values: Vec::new() };
+        let mut v = EffectValue {
+            ty: -1,
+            name: None,
+            match_name: None,
+            value: None,
+            values: Vec::new(),
+        };
         fields(cx, &mut map, |cx, map, key| {
             match key {
                 "ty" => v.ty = value(cx, map)?,
@@ -176,7 +178,13 @@ impl FromMap for Effect {
     const EXPECTING: &'static str = "an effect";
     fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
         cx.count(Limit::Effects, 1)?;
-        let mut e = Effect { ty: -1, name: None, match_name: None, enabled: true, values: Vec::new() };
+        let mut e = Effect {
+            ty: -1,
+            name: None,
+            match_name: None,
+            enabled: true,
+            values: Vec::new(),
+        };
         fields(cx, &mut map, |cx, map, key| {
             match key {
                 "ty" => e.ty = value(cx, map)?,
@@ -338,7 +346,11 @@ fn build<E: de::Error>(cx: &mut Ctx, r: RawLayer) -> Result<LayerWithLinks, E> {
     let kind = match ty {
         0 => {
             cx.feature(Feature::PrecompLayer);
-            LayerKind::Precomp { asset: None, width: r.w.unwrap_or(0.0), height: r.h.unwrap_or(0.0) }
+            LayerKind::Precomp {
+                asset: None,
+                width: r.w.unwrap_or(0.0),
+                height: r.h.unwrap_or(0.0),
+            }
         }
         1 => {
             cx.feature(Feature::SolidLayer);
@@ -349,7 +361,11 @@ fn build<E: de::Error>(cx: &mut Ctx, r: RawLayer) -> Result<LayerWithLinks, E> {
                 }),
                 None => Color::BLACK,
             };
-            LayerKind::Solid { color, width: r.sw.unwrap_or(0.0), height: r.sh.unwrap_or(0.0) }
+            LayerKind::Solid {
+                color,
+                width: r.sw.unwrap_or(0.0),
+                height: r.sh.unwrap_or(0.0),
+            }
         }
         2 => {
             cx.feature(Feature::ImageLayer);
@@ -361,7 +377,9 @@ fn build<E: de::Error>(cx: &mut Ctx, r: RawLayer) -> Result<LayerWithLinks, E> {
         }
         4 => {
             cx.feature(Feature::ShapeLayer);
-            LayerKind::Shape { shapes: r.shapes.unwrap_or_default() }
+            LayerKind::Shape {
+                shapes: r.shapes.unwrap_or_default(),
+            }
         }
         5 => {
             cx.feature(Feature::TextLayer);

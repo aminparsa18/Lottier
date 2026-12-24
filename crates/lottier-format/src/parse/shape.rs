@@ -14,8 +14,8 @@ use core::fmt;
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 
 use super::layer::RawTransform;
-use super::property::{convert, GradientData};
-use super::{elements, fields, skip, value, Ctx, FromMap, Parse};
+use super::property::{GradientData, convert};
+use super::{Ctx, FromMap, Parse, elements, fields, skip, value};
 use crate::model::{
     Bezier, BlendMode, Color, Dash, DashKind, Direction, Fill, FillRule, Gradient, GradientFill,
     GradientKind, GradientStroke, LineCap, LineJoin, MergeMode, Polystar, Position, Property,
@@ -370,13 +370,21 @@ fn line(cx: &mut Ctx, r: &mut RawShape) -> StrokeLine {
         cx,
         r.lc,
         LineCap::Round,
-        &[(1, LineCap::Butt), (2, LineCap::Round), (3, LineCap::Square)],
+        &[
+            (1, LineCap::Butt),
+            (2, LineCap::Round),
+            (3, LineCap::Square),
+        ],
     );
     let join = pick(
         cx,
         r.lj,
         LineJoin::Round,
-        &[(1, LineJoin::Miter), (2, LineJoin::Round), (3, LineJoin::Bevel)],
+        &[
+            (1, LineJoin::Miter),
+            (2, LineJoin::Round),
+            (3, LineJoin::Bevel),
+        ],
     );
     let miter_limit = match (r.ml2.take(), r.ml.take()) {
         (Some(p), _) => p,
@@ -390,12 +398,23 @@ fn line(cx: &mut Ctx, r: &mut RawShape) -> StrokeLine {
     if !dashes.is_empty() {
         cx.feature(Feature::DashedStroke);
     }
-    StrokeLine { width: or_static(r.w.take(), 0.0), cap, join, miter_limit, dashes }
+    StrokeLine {
+        width: or_static(r.w.take(), 0.0),
+        cap,
+        join,
+        miter_limit,
+        dashes,
+    }
 }
 
 fn fill_rule(cx: &mut Ctx, r: &RawShape) -> FillRule {
     let v = r.r.as_ref().and_then(NumOrProp::number).map(|n| n as i64);
-    pick(cx, v, FillRule::NonZero, &[(1, FillRule::NonZero), (2, FillRule::EvenOdd)])
+    pick(
+        cx,
+        v,
+        FillRule::NonZero,
+        &[(1, FillRule::NonZero), (2, FillRule::EvenOdd)],
+    )
 }
 
 fn gradient(cx: &mut Ctx, r: &mut RawShape) -> Gradient {
@@ -403,7 +422,11 @@ fn gradient(cx: &mut Ctx, r: &mut RawShape) -> Gradient {
         cx,
         r.t,
         GradientKind::Linear,
-        &[(1, GradientKind::Linear), (2, GradientKind::Radial), (3, GradientKind::Conic)],
+        &[
+            (1, GradientKind::Linear),
+            (2, GradientKind::Radial),
+            (3, GradientKind::Conic),
+        ],
     );
     match kind {
         GradientKind::Linear => {}
@@ -456,7 +479,9 @@ fn build<E: de::Error>(cx: &mut Ctx, mut r: RawShape) -> Result<Shape, E> {
     let kind = match ty.as_str() {
         "gr" => {
             cx.feature(Feature::Group);
-            ShapeKind::Group { items: r.items.unwrap_or_default() }
+            ShapeKind::Group {
+                items: r.items.unwrap_or_default(),
+            }
         }
         "sh" => {
             cx.feature(Feature::Path);
@@ -467,7 +492,10 @@ fn build<E: de::Error>(cx: &mut Ctx, mut r: RawShape) -> Result<Shape, E> {
                     b.closed = true;
                 }
             }
-            ShapeKind::Path { path, direction: direction(&r) }
+            ShapeKind::Path {
+                path,
+                direction: direction(&r),
+            }
         }
         "rc" => {
             cx.feature(Feature::Rect);
@@ -493,8 +521,12 @@ fn build<E: de::Error>(cx: &mut Ctx, mut r: RawShape) -> Result<Shape, E> {
             if points.values().iter().any(|&n| n > max) {
                 return Err(cx.limit(Limit::PolystarPoints));
             }
-            let star_type =
-                pick(cx, r.sy, StarType::Star, &[(1, StarType::Star), (2, StarType::Polygon)]);
+            let star_type = pick(
+                cx,
+                r.sy,
+                StarType::Star,
+                &[(1, StarType::Star), (2, StarType::Polygon)],
+            );
             ShapeKind::Polystar(Polystar {
                 position: shape_position(cx, r.p.take()),
                 outer_radius: scalar(cx, r.or.take(), 0.0),
@@ -571,8 +603,7 @@ fn build<E: de::Error>(cx: &mut Ctx, mut r: RawShape) -> Result<Shape, E> {
                 RepeaterComposite::Above,
                 &[(1, RepeaterComposite::Above), (2, RepeaterComposite::Below)],
             );
-            let (transform, start_opacity, end_opacity) =
-                r.tr.take().unwrap_or_default().build(cx);
+            let (transform, start_opacity, end_opacity) = r.tr.take().unwrap_or_default().build(cx);
             ShapeKind::Repeater(Repeater {
                 copies: scalar(cx, r.c.take(), 1.0),
                 offset: or_static(r.o.take(), 0.0),
@@ -604,7 +635,11 @@ fn build<E: de::Error>(cx: &mut Ctx, mut r: RawShape) -> Result<Shape, E> {
                 cx,
                 r.lj,
                 LineJoin::Miter,
-                &[(1, LineJoin::Miter), (2, LineJoin::Round), (3, LineJoin::Bevel)],
+                &[
+                    (1, LineJoin::Miter),
+                    (2, LineJoin::Round),
+                    (3, LineJoin::Bevel),
+                ],
             );
             ShapeKind::OffsetPath {
                 amount: scalar(cx, r.a.take(), 0.0),
@@ -622,7 +657,9 @@ fn build<E: de::Error>(cx: &mut Ctx, mut r: RawShape) -> Result<Shape, E> {
         }
         "pb" => {
             cx.feature(Feature::PuckerBloat);
-            ShapeKind::PuckerBloat { amount: scalar(cx, r.a.take(), 0.0) }
+            ShapeKind::PuckerBloat {
+                amount: scalar(cx, r.a.take(), 0.0),
+            }
         }
         "tw" => {
             cx.feature(Feature::Twist);
@@ -638,7 +675,13 @@ fn build<E: de::Error>(cx: &mut Ctx, mut r: RawShape) -> Result<Shape, E> {
         }
     };
     let blend_mode = blend_mode(cx, r.blend_mode);
-    Ok(Shape { name: r.name, match_name: r.match_name, hidden: r.hidden, blend_mode, kind })
+    Ok(Shape {
+        name: r.name,
+        match_name: r.match_name,
+        hidden: r.hidden,
+        blend_mode,
+        kind,
+    })
 }
 
 fn color(cx: &mut Ctx, p: Option<Property<Vector>>) -> Property<Color> {

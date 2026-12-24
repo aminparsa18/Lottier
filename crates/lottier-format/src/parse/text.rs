@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 use serde::de::MapAccess;
 
 use super::shape::ShapeList;
-use super::{fields, skip, value, Ctx, FromMap};
+use super::{Ctx, FromMap, fields, skip, value};
 use crate::model::{
     Color, Font, Glyph, Property, TextAnimator, TextData, TextDocument, TextKeyframe,
     TextPathOptions, TextSelector, TextStyle, Vec2,
@@ -47,7 +47,11 @@ impl FromMap for RawText {
         let mut t = Self::default();
         fields(cx, &mut map, |cx, map, key| {
             match key {
-                "d" => t.documents = value::<Option<Documents>, _>(cx, map)?.unwrap_or_default().0,
+                "d" => {
+                    t.documents = value::<Option<Documents>, _>(cx, map)?
+                        .unwrap_or_default()
+                        .0
+                }
                 "p" => t.path = value(cx, map)?,
                 "m" => t.more = value(cx, map)?,
                 "a" => t.animators = value(cx, map)?,
@@ -80,7 +84,10 @@ impl FromMap for Documents {
         })?;
         let mut docs = keyframes.unwrap_or_default();
         if docs.is_empty() && has_legacy {
-            docs.push(TextKeyframe { time: 0.0, document: legacy });
+            docs.push(TextKeyframe {
+                time: 0.0,
+                document: legacy,
+            });
         }
         Ok(Self(docs))
     }
@@ -348,7 +355,9 @@ impl FromMap for GlyphData {
         fields(cx, &mut map, |cx, map, key| {
             match key {
                 "shapes" => {
-                    shapes = value::<Option<ShapeList>, _>(cx, map)?.map(|l| l.0).unwrap_or_default();
+                    shapes = value::<Option<ShapeList>, _>(cx, map)?
+                        .map(|l| l.0)
+                        .unwrap_or_default();
                 }
                 _ => skip(map)?,
             }

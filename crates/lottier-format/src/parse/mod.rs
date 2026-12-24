@@ -47,10 +47,12 @@ pub fn parse(input: &[u8], options: &LoadOptions) -> Result<Composition, Error> 
     };
     let mut cx = Ctx::new(*options);
     let mut de = serde_json::Deserializer::from_slice(body);
-    let result = Seed::<RawRoot>::new(&mut cx).deserialize(&mut de).and_then(|root| {
-        de.end()?;
-        Ok(root)
-    });
+    let result = Seed::<RawRoot>::new(&mut cx)
+        .deserialize(&mut de)
+        .and_then(|root| {
+            de.end()?;
+            Ok(root)
+        });
     match result {
         Ok(root) => crate::validate::finish(cx, root),
         Err(e) => Err(cx.into_error(&e, body, skipped)),
@@ -129,13 +131,22 @@ impl Ctx {
 
     pub fn invalid<E: de::Error>(&mut self, message: impl Into<String>) -> E {
         let path = self.path_string();
-        self.fail(Error::Invalid { offset: None, path, message: message.into() })
+        self.fail(Error::Invalid {
+            offset: None,
+            path,
+            message: message.into(),
+        })
     }
 
     pub fn limit<E: de::Error>(&mut self, limit: Limit) -> E {
         let path = self.path_string();
         let max = limit.max(&self.opts);
-        self.fail(Error::LimitExceeded { limit, max, offset: None, path })
+        self.fail(Error::LimitExceeded {
+            limit,
+            max,
+            offset: None,
+            path,
+        })
     }
 
     /// Adds `n` to the counter of `limit` and fails if it goes over.
@@ -150,7 +161,11 @@ impl Ctx {
             _ => return Ok(()),
         };
         *counter = counter.saturating_add(n);
-        if *counter > max { Err(self.limit(limit)) } else { Ok(()) }
+        if *counter > max {
+            Err(self.limit(limit))
+        } else {
+            Ok(())
+        }
     }
 
     /// Path points still allowed before [`Limit::PathPoints`] is reached.
@@ -172,7 +187,8 @@ impl Ctx {
     }
 
     pub fn push_index(&mut self, i: usize) {
-        self.path.push(Seg::Index(u32::try_from(i).unwrap_or(u32::MAX)));
+        self.path
+            .push(Seg::Index(u32::try_from(i).unwrap_or(u32::MAX)));
     }
 
     pub fn pop(&mut self) {
@@ -204,10 +220,16 @@ impl Ctx {
         }
         let path = self.path_string();
         match e.classify() {
-            serde_json::error::Category::Data => {
-                Error::Invalid { offset: Some(offset), path, message }
-            }
-            _ => Error::Syntax { offset, path, message },
+            serde_json::error::Category::Data => Error::Invalid {
+                offset: Some(offset),
+                path,
+                message,
+            },
+            _ => Error::Syntax {
+                offset,
+                path,
+                message,
+            },
         }
     }
 }
@@ -227,7 +249,9 @@ fn byte_offset(body: &[u8], line: usize, column: usize) -> usize {
             }
         }
     }
-    start.saturating_add(column.saturating_sub(1)).min(body.len())
+    start
+        .saturating_add(column.saturating_sub(1))
+        .min(body.len())
 }
 
 /// One step of a JSON path.
@@ -272,8 +296,15 @@ impl Key {
             dst.copy_from_slice(src);
         }
         // A longer key is marked with len = CAP + 1 so it never matches a known key.
-        let len = if s.len() > Self::CAP { Self::CAP + 1 } else { n };
-        Self { buf, len: len as u8 }
+        let len = if s.len() > Self::CAP {
+            Self::CAP + 1
+        } else {
+            n
+        };
+        Self {
+            buf,
+            len: len as u8,
+        }
     }
 
     /// The key, or `"\u{1}"` (which matches nothing) if it was too long to keep.
@@ -282,7 +313,10 @@ impl Key {
         if n > Self::CAP {
             return "\u{1}";
         }
-        self.buf.get(..n).and_then(|b| core::str::from_utf8(b).ok()).unwrap_or("\u{1}")
+        self.buf
+            .get(..n)
+            .and_then(|b| core::str::from_utf8(b).ok())
+            .unwrap_or("\u{1}")
     }
 }
 

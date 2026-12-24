@@ -16,8 +16,8 @@ use core::marker::PhantomData;
 
 use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
-use super::prim::{color_from, finite, hex_color, Numbers};
-use super::{fields, skip, value, Ctx, FromMap, Parse, Seed};
+use super::prim::{Numbers, color_from, finite, hex_color};
+use super::{Ctx, FromMap, Parse, Seed, fields, skip, value};
 use crate::model::{
     Bezier, Color, CubicEase, DataRange, Easing, GradientStops, Position, Property,
     SpatialTangents, Track, Vec2, Vector,
@@ -294,8 +294,10 @@ pub(crate) fn store_bezier<E: de::Error>(
     cx.points.extend_from_slice(v);
     for tangents in [i, o] {
         let have = tangents.len().min(n);
-        cx.points.extend_from_slice(tangents.get(..have).unwrap_or(&[]));
-        cx.points.extend(core::iter::repeat_n(Vec2::default(), n - have));
+        cx.points
+            .extend_from_slice(tangents.get(..have).unwrap_or(&[]));
+        cx.points
+            .extend(core::iter::repeat_n(Vec2::default(), n - have));
     }
     Ok(Bezier {
         closed,
@@ -383,14 +385,20 @@ impl EaseHandle {
 
 fn easing(out: &EaseHandle, inn: &EaseHandle, axis: &mut Vec<CubicEase>) -> Easing {
     let dims = out.dims().max(inn.dims());
-    let curve = |k| CubicEase { out_tangent: out.point(k), in_tangent: inn.point(k) };
+    let curve = |k| CubicEase {
+        out_tangent: out.point(k),
+        in_tangent: inn.point(k),
+    };
     let first = curve(0);
     if dims <= 1 || (1..dims).all(|k| curve(k) == first) {
         return Easing::Bezier(first);
     }
     let start = u32::try_from(axis.len()).unwrap_or(u32::MAX);
     axis.extend((0..dims).map(curve));
-    Easing::PerAxis { start, len: dims as u32 }
+    Easing::PerAxis {
+        start,
+        len: dims as u32,
+    }
 }
 
 /// One keyframe as written in the file.
@@ -407,7 +415,16 @@ struct RawKeyframe<T> {
 
 impl<T> Default for RawKeyframe<T> {
     fn default() -> Self {
-        Self { t: None, s: None, e: None, hold: false, o: None, i: None, to: None, ti: None }
+        Self {
+            t: None,
+            s: None,
+            e: None,
+            hold: false,
+            o: None,
+            i: None,
+            to: None,
+            ti: None,
+        }
     }
 }
 
@@ -607,7 +624,11 @@ struct FirstSeed<'a, T> {
 
 impl<'a, T> FirstSeed<'a, T> {
     fn new(cx: &'a mut Ctx, keyframes: bool) -> Self {
-        Self { cx, keyframes, _t: PhantomData }
+        Self {
+            cx,
+            keyframes,
+            _t: PhantomData,
+        }
     }
 }
 
@@ -637,10 +658,12 @@ impl<'de, T: PropValue> Visitor<'de> for FirstSeed<'_, T> {
     }
     fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<First<T>, A::Error> {
         if self.keyframes {
-            Ok(match KeyframeVisitor::<T>(self.cx, PhantomData).visit_map(map)? {
-                KeyframeOrValue::Keyframe(k) => First::Keyframe(k),
-                KeyframeOrValue::Value(v) => First::Value(v),
-            })
+            Ok(
+                match KeyframeVisitor::<T>(self.cx, PhantomData).visit_map(map)? {
+                    KeyframeOrValue::Keyframe(k) => First::Keyframe(k),
+                    KeyframeOrValue::Value(v) => First::Value(v),
+                },
+            )
         } else {
             T::from_map(self.cx, map).map(First::Value)
         }
@@ -682,7 +705,9 @@ impl<T: PropValue> TrackBuilder<T> {
                 t.times.last().copied().unwrap_or(0.0)
             }
         };
-        let value = kf.s.or_else(|| self.prev_end.take()).or_else(|| t.values.last().cloned());
+        let value =
+            kf.s.or_else(|| self.prev_end.take())
+                .or_else(|| t.values.last().cloned());
         let value = match value {
             Some(v) => {
                 if self.leading_missing > 0 && self.leading_missing == t.values.len() {
@@ -1035,7 +1060,9 @@ impl Parse for Position {
                 Ok(Position::Combined(k))
             }
             fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Position, A::Error> {
-                KSeed::<Vec2>(self.0, PhantomData).visit_seq(seq).map(Position::Combined)
+                KSeed::<Vec2>(self.0, PhantomData)
+                    .visit_seq(seq)
+                    .map(Position::Combined)
             }
         }
         d.deserialize_any(V(cx))
@@ -1065,7 +1092,9 @@ impl<'de> Visitor<'de> for SplitOrExpr<'_> {
         Ok(None)
     }
     fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-        PropertyVisitor::<f32>(self.0, PhantomData).visit_map(map).map(Some)
+        PropertyVisitor::<f32>(self.0, PhantomData)
+            .visit_map(map)
+            .map(Some)
     }
     fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
         Ok(None)
@@ -1091,7 +1120,10 @@ impl FromMap for GradientData {
             }
             Ok(())
         })?;
-        Ok(Self { count, stops: stops.unwrap_or_default() })
+        Ok(Self {
+            count,
+            stops: stops.unwrap_or_default(),
+        })
     }
 }
 super::parse_map!(GradientData);
@@ -1121,7 +1153,10 @@ impl GradientData {
                 0
             };
             GradientStops {
-                colors: DataRange { start: r.start, len: color_len as u32 },
+                colors: DataRange {
+                    start: r.start,
+                    len: color_len as u32,
+                },
                 opacities: DataRange {
                     start: r.start.saturating_add(color_len as u32),
                     len: opacity_len as u32,

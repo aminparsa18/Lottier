@@ -13,7 +13,11 @@ use crate::report::WarningKind;
 /// Converts a JSON number to `f32`, rejecting values that do not fit (infinity).
 pub(crate) fn finite<E: de::Error>(cx: &mut Ctx, v: f64) -> Result<f32, E> {
     let f = v as f32;
-    if f.is_finite() { Ok(f) } else { Err(cx.invalid("number out of range")) }
+    if f.is_finite() {
+        Ok(f)
+    } else {
+        Err(cx.invalid("number out of range"))
+    }
 }
 
 /// A number. Also accepts a boolean (0 or 1) and an array (its first element), which some
@@ -61,7 +65,11 @@ impl Parse for i64 {
                 f.write_str("an integer")
             }
             fn visit_f64<E: de::Error>(self, v: f64) -> Result<i64, E> {
-                if v.is_finite() { Ok(v as i64) } else { Err(self.0.invalid("number out of range")) }
+                if v.is_finite() {
+                    Ok(v as i64)
+                } else {
+                    Err(self.0.invalid("number out of range"))
+                }
             }
             fn visit_i64<E: de::Error>(self, v: i64) -> Result<i64, E> {
                 Ok(v)
@@ -145,7 +153,10 @@ pub(crate) struct Numbers {
 
 impl Numbers {
     pub fn one(v: f32) -> Self {
-        Self { buf: [v, 0.0, 0.0, 0.0], len: 1 }
+        Self {
+            buf: [v, 0.0, 0.0, 0.0],
+            len: 1,
+        }
     }
 
     pub fn as_slice(&self) -> &[f32] {
@@ -173,7 +184,8 @@ impl Numbers {
         loop {
             cx.push_index(i);
             let next = if self.len < 4 {
-                seq.next_element_seed(super::Seed::<f32>::new(cx))?.map(|v| self.push(v))
+                seq.next_element_seed(super::Seed::<f32>::new(cx))?
+                    .map(|v| self.push(v))
             } else {
                 seq.next_element::<IgnoredAny>()?.map(|_| ())
             };
@@ -225,11 +237,20 @@ pub(crate) fn hex_color(s: &str) -> Option<Color> {
     };
     match b.len() {
         3 => {
-            let c = |i: usize| -> Option<f32> { b.get(i).and_then(|&x| digit(x)).map(|d| f32::from(d * 17) / 255.0) };
+            let c = |i: usize| -> Option<f32> {
+                b.get(i)
+                    .and_then(|&x| digit(x))
+                    .map(|d| f32::from(d * 17) / 255.0)
+            };
             Some(Color::new(c(0)?, c(1)?, c(2)?, 1.0))
         }
         6 => Some(Color::new(channel(0)?, channel(2)?, channel(4)?, 1.0)),
-        8 => Some(Color::new(channel(0)?, channel(2)?, channel(4)?, channel(6)?)),
+        8 => Some(Color::new(
+            channel(0)?,
+            channel(2)?,
+            channel(4)?,
+            channel(6)?,
+        )),
         _ => None,
     }
 }

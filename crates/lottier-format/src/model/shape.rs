@@ -3,10 +3,10 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::ShapeRange;
 use super::layer::{BlendMode, Transform};
 use super::property::Property;
 use super::value::{Bezier, Color, GradientStops, Vec2};
-use super::ShapeRange;
 
 /// A shape item of a shape layer or group.
 #[derive(Clone, Debug, PartialEq)]

@@ -28,8 +28,8 @@ pub use shape::{
     ShapeKind, StarType, Stroke, StrokeLine, Trim, TrimMode,
 };
 pub use text::{
-    Font, Glyph, TextAnimator, TextData, TextDocument, TextKeyframe, TextPathOptions,
-    TextSelector, TextStyle,
+    Font, Glyph, TextAnimator, TextData, TextDocument, TextKeyframe, TextPathOptions, TextSelector,
+    TextStyle,
 };
 pub use value::{Bezier, BezierPoints, Color, DataRange, GradientStops, Vec2, Vector};
 

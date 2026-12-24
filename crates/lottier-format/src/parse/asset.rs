@@ -5,7 +5,7 @@ use alloc::string::String;
 use serde::de::MapAccess;
 
 use super::layer::LayerList;
-use super::{base64, fields, skip, value, Ctx, FromMap};
+use super::{Ctx, FromMap, base64, fields, skip, value};
 use crate::model::{Asset, AssetKind, AssetSource};
 use crate::report::{Feature, WarningKind};
 
@@ -50,14 +50,19 @@ impl FromMap for RawAsset {
                 cx.warn(WarningKind::BadDataUrl);
                 AssetSource::Missing
             } else {
-                AssetSource::External { dir: dir.unwrap_or_default(), file: file.clone() }
+                AssetSource::External {
+                    dir: dir.unwrap_or_default(),
+                    file: file.clone(),
+                }
             };
             let mime = match &source {
                 AssetSource::Embedded { mime, .. } => mime.as_str(),
                 _ => "",
             };
             let audio = mime.starts_with("audio/")
-                || [".mp3", ".wav", ".ogg", ".aac", ".m4a"].iter().any(|e| file.ends_with(e));
+                || [".mp3", ".wav", ".ogg", ".aac", ".m4a"]
+                    .iter()
+                    .any(|e| file.ends_with(e));
             if ty.as_deref() == Some("3") {
                 AssetKind::DataSource { source }
             } else if audio && w.is_none() && h.is_none() {
@@ -69,10 +74,18 @@ impl FromMap for RawAsset {
                     AssetSource::External { .. } => cx.feature(Feature::ExternalImage),
                     AssetSource::Missing => {}
                 }
-                AssetKind::Image { width: w.unwrap_or(0.0), height: h.unwrap_or(0.0), source }
+                AssetKind::Image {
+                    width: w.unwrap_or(0.0),
+                    height: h.unwrap_or(0.0),
+                    source,
+                }
             }
         };
-        Ok(Self(Asset { id: id.unwrap_or_default(), name, kind }))
+        Ok(Self(Asset {
+            id: id.unwrap_or_default(),
+            name,
+            kind,
+        }))
     }
 }
 super::parse_map!(RawAsset);
@@ -85,9 +98,15 @@ fn data_url(cx: &mut Ctx, url: &str) -> AssetSource {
             Some(mime) => (mime, true),
             None => (header, false),
         };
-        let data =
-            if is_base64 { base64::decode(payload.as_bytes())? } else { payload.as_bytes().into() };
-        Some(AssetSource::Embedded { mime: mime.into(), data })
+        let data = if is_base64 {
+            base64::decode(payload.as_bytes())?
+        } else {
+            payload.as_bytes().into()
+        };
+        Some(AssetSource::Embedded {
+            mime: mime.into(),
+            data,
+        })
     });
     decoded.unwrap_or_else(|| {
         cx.warn(WarningKind::BadDataUrl);

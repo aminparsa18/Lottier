@@ -336,7 +336,11 @@ impl FeatureReport {
         if let Some(w) = self.warnings.iter_mut().find(|w| w.kind == kind) {
             w.count = w.count.saturating_add(1);
         } else {
-            self.warnings.push(Warning { kind, path: path(), count: 1 });
+            self.warnings.push(Warning {
+                kind,
+                path: path(),
+                count: 1,
+            });
         }
     }
 }

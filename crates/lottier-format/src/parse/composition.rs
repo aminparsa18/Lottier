@@ -10,7 +10,7 @@ use serde_json::value::RawValue;
 use super::asset::RawAsset;
 use super::layer::LayerList;
 use super::text::FontList;
-use super::{fields, skip, value, Ctx, FromMap, Parse};
+use super::{Ctx, FromMap, Parse, fields, skip, value};
 use crate::model::{Glyph, LayerRange, Marker, Metadata, Slot};
 use crate::options::Limit;
 use crate::report::{Feature, WarningKind};
@@ -86,17 +86,19 @@ impl FromMap for RawRoot {
                 }
                 "ddd" => r.three_d = value(cx, map)?,
                 "layers" => {
-                    r.layers = Some(value::<Option<LayerList>, _>(cx, map)?.map_or_else(
-                        LayerRange::default,
-                        |l| l.0,
-                    ));
+                    r.layers = Some(
+                        value::<Option<LayerList>, _>(cx, map)?
+                            .map_or_else(LayerRange::default, |l| l.0),
+                    );
                 }
                 "assets" => {
                     map.next_value_seed(super::Seed::<Assets>::new(cx))?;
                 }
                 "markers" => r.markers = value(cx, map)?,
                 "fonts" => {
-                    r.fonts = value::<Option<FontList>, _>(cx, map)?.map(|f| f.0).unwrap_or_default();
+                    r.fonts = value::<Option<FontList>, _>(cx, map)?
+                        .map(|f| f.0)
+                        .unwrap_or_default();
                 }
                 "chars" => r.glyphs = value(cx, map)?,
                 "slots" => r.slots = value::<Option<Slots>, _>(cx, map)?.unwrap_or_default().0,
@@ -208,7 +210,12 @@ impl FromMap for SlotValue {
         let mut json = String::new();
         fields(cx, &mut map, |_, map, key| {
             match key {
-                "p" => json = map.next_value::<alloc::boxed::Box<RawValue>>()?.get().into(),
+                "p" => {
+                    json = map
+                        .next_value::<alloc::boxed::Box<RawValue>>()?
+                        .get()
+                        .into()
+                }
                 _ => skip(map)?,
             }
             Ok(())
