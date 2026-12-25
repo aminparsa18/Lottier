@@ -8,6 +8,7 @@
 
 mod common;
 use common::parse_json;
+use lottier_format::__test_support::value_offsets;
 use lottier_format::{Error, LoadOptions};
 
 fn tight() -> LoadOptions {
@@ -210,6 +211,17 @@ fn fonts_glyphs_slots_edge_cases() {
             Some("expected a slot, found a number at byte 154 (slots.x)"),
             Some("found a number"),
         ),
+        // An empty slot id: the path is `slots.` (found by fuzzing the offset checks, B4).
+        (
+            r#","slots":{"":5}"#,
+            Some("expected a slot, found a number at byte 153 (slots.)"),
+            Some("found a number"),
+        ),
+        (
+            r#","slots":{"":{"p":[1,]}}"#,
+            Some("trailing comma at byte 161 (slots..p)"),
+            Some("trailing comma"),
+        ),
         (
             r#","slots":[]"#,
             Some("expected slots, found an array at byte 149 (slots)"),
@@ -340,4 +352,25 @@ fn out_of_range_numbers() {
         let want = Some("invalid JSON: number out of range");
         expect(input, input.as_bytes(), want, want);
     }
+}
+
+/// `value_offsets` follows every kind of path step, including empty keys (a slot id `""`
+/// writes `slots.`; found by fuzzing, B4) and repeated keys.
+#[test]
+fn value_offsets_follow_paths() {
+    let json = br#"{"slots":{"":5,"a":{"":[7,[8]]}},"k":[0,{"x":1}],"k":2}"#;
+    for (path, want) in [
+        ("", vec![0]),
+        ("slots", vec![9]),
+        ("slots.", vec![13]),
+        ("slots.a.", vec![23]),
+        ("slots.a.[1][0]", vec![27]),
+        ("k", vec![37, 53]),
+        ("k[1].x", vec![45]),
+        ("missing", vec![]),
+    ] {
+        assert_eq!(value_offsets(json, path), want, "{path}");
+    }
+    // A byte order mark counts in the offsets.
+    assert_eq!(value_offsets(b"\xEF\xBB\xBF{\"a\":1}", "a"), vec![8]);
 }

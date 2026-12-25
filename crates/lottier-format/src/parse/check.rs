@@ -103,12 +103,17 @@ pub fn value_offsets(input: &[u8], path: &str) -> Vec<usize> {
         }
     };
     let mut segs = Vec::new();
-    for part in path.split('.').filter(|p| !p.is_empty()) {
+    // A path writes `.` only before a key, so every part after the first starts with a key,
+    // which may be empty (a slot id `""` gives `slots.`). The first part starts with a key
+    // unless the path starts with an index; an empty key there cannot be told apart, but the
+    // root reads only known keys, so it is never on an error path.
+    let parts = path.split('.').enumerate().filter(|_| !path.is_empty());
+    for (n, part) in parts {
         let (key, mut rest) = match part.find('[') {
             Some(i) => part.split_at(i),
             None => (part, ""),
         };
-        if !key.is_empty() {
+        if n > 0 || !key.is_empty() {
             segs.push(Err(key));
         }
         while let Some(r) = rest.strip_prefix('[') {
