@@ -1,31 +1,19 @@
 //! The hand-written reader (planning-parser.md, Phase B) must build exactly what the serde_json
 //! path builds: on every fixture, and on edge cases of the parts ported last (text, fonts,
-//! glyphs, slots). Errors must agree on rejection and, for limits, on which limit.
+//! glyphs, slots). Errors must agree on kind, limit and path, with the reader's offset where the
+//! value the path names starts (`__proto::compare`).
 //!
 //! `cargo test -p lottier-format --features bench-internals --test reader_equivalence`
 
 #![cfg(feature = "bench-internals")]
 #![allow(clippy::unwrap_used, clippy::panic, missing_docs)]
 
-use lottier_format::__proto::{FileResult, parse_file};
-use lottier_format::{Error, LoadOptions};
-
-fn kind(e: &Error) -> String {
-    match e {
-        Error::LimitExceeded { limit, .. } => format!("limit {limit:?}"),
-        _ => "rejected".into(),
-    }
-}
+use lottier_format::__proto::compare;
+use lottier_format::LoadOptions;
 
 fn same(name: &str, input: &[u8], opts: &LoadOptions) {
-    let serde = parse_file(input, opts, false);
-    let reader = parse_file(input, opts, true);
-    match (&serde, &reader) {
-        (FileResult::Ok(a), FileResult::Ok(b)) => assert!(a == b, "{name}: models differ"),
-        (FileResult::Err(a), FileResult::Err(b)) => {
-            assert_eq!(kind(a), kind(b), "{name}: {a} / {b}");
-        }
-        _ => panic!("{name}:\n  serde  {serde:?}\n  reader {reader:?}"),
+    if let Err(why) = compare(input, opts) {
+        panic!("{name}: {why}");
     }
 }
 
@@ -146,5 +134,89 @@ fn fonts_glyphs_slots_edge_cases() {
             input.as_bytes(),
             &tight(),
         );
+    }
+}
+
+/// Malformed variants of every fixture (truncated, a byte deleted, a stray token inserted):
+/// both paths must agree (`compare`), and syntax errors must carry serde_json's message, which
+/// the reader keeps, except "trailing comma" inside a skipped value (serde_json says
+/// "expected value" there).
+#[test]
+fn malformed_variants() {
+    use lottier_format::__proto::{FileResult, parse_file};
+    use lottier_format::Error;
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tests/fixtures");
+    let opts = LoadOptions::default();
+    let mut n = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
+        let src = std::fs::read(&path).unwrap();
+        let step = (src.len() / 12).max(1);
+        for i in (0..src.len()).step_by(step) {
+            let mut inputs = vec![src[..i].to_vec()];
+            let mut d = src.clone();
+            d.remove(i);
+            inputs.push(d);
+            for token in [
+                &b"x"[..],
+                b",",
+                b"]",
+                b"}",
+                b"\"",
+                b"1.",
+                b"01",
+                b"-",
+                b"\\",
+                b"tru",
+                b"\x01",
+                b":",
+            ] {
+                let mut d = src.clone();
+                d.splice(i..i, token.iter().copied());
+                inputs.push(d);
+            }
+            for input in inputs {
+                let name = format!("{} mutated at {i}", path.display());
+                let reader = match compare(&input, &opts) {
+                    Ok(r) => r,
+                    Err(why) => panic!("{name}: {why}"),
+                };
+                if let (
+                    FileResult::Err(Error::Syntax { message: a, .. }),
+                    FileResult::Err(Error::Syntax { message: b, .. }),
+                ) = (parse_file(&input, &opts, false), reader)
+                {
+                    assert!(
+                        a == b || (a == "expected value" && b == "trailing comma"),
+                        "{name}: serde `{a}`, reader `{b}`"
+                    );
+                }
+                n += 1;
+            }
+        }
+    }
+    assert!(n > 10_000, "{n}");
+}
+
+/// Found by the differential fuzz target: a number too large for an `f64` where another type
+/// was expected is a syntax error ("number out of range"), as serde_json reads it first.
+#[test]
+fn out_of_range_number_where_another_type_is_expected() {
+    let big_point = doc(
+        &text_layer("{}"),
+        r#","chars":[{"data":{"shapes":[{"ty":"sh","ks":{"k":{"v":[[0,0],[1,1e300]],"i":[],"o":[]}}}]}}]"#,
+    );
+    same("big point", big_point.as_bytes(), &LoadOptions::default());
+    for input in [
+        "5e518e",
+        "1e400",
+        "-1e400",
+        r#"{"layers":1e999}"#,
+        r#"{"meta":{"g":1e999}}"#,
+    ] {
+        same(input, input.as_bytes(), &LoadOptions::default());
     }
 }

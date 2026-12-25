@@ -261,11 +261,20 @@ Recommendation: don't adopt it.
 
 ### Differential fuzzing
 
-`fuzz/fuzz_targets/differential.rs` parses the same bytes with both paths (fuzz limits) and
-fails if they disagree on Ok vs Err, on the whole model when both succeed, or on which limit was
-hit. Error messages, paths and offsets of syntax errors are not compared yet (serde_json's wording
-and its line/column offsets differ from the reader's byte offsets; a switch would decide which to
-keep, then compare those too). Since B1 no input is skipped.
+`fuzz/fuzz_targets/differential.rs` parses the same bytes with both paths (fuzz limits) through
+`__proto::compare`. Since B2 (2026-12-25) it fails if they disagree on Ok vs Err, on the whole
+model when both succeed, or, when both reject, on the kind of error, the limit or the JSON path;
+and it checks the reader's offsets against the reader's own rules (planning-parser.md PD3), not
+against serde_json: syntax errors against an independent JSON grammar checker
+(`parse/json_check.rs`, "first byte where the input stops being valid JSON"), other errors
+against where the value their path names starts. The same `compare` runs every integration test
+on both paths (`tests/common`) and about 10,000 malformed variants of the fixtures
+(`tests/reader_equivalence.rs`). Since B1 no input is skipped.
+
+B2 runs: 5 minutes, 1.9 million inputs, after fixing two finds (a number too large for an `f64`
+where another type was expected was a type error on the reader and a syntax error on serde_json;
+an out-of-range point on the `[x, y]` fast path had its parent's path); 3 minutes, 1.0 million
+inputs, clean, after the speed tuning.
 
 Within seconds it found a disagreement the 132,246 snippets had missed: a keyframe that triggers
 a warning when added to its track got the warning path `ks.k[1]` on the reader and `ks.k` on the
@@ -301,6 +310,38 @@ was within 0.015 on every line:
 Text files gain about as much as the rest: their time is mostly glyph shapes, which already used
 the ported shape reader. A 5-minute differential fuzz run (2.1 million inputs, seeded with
 `tests/fixtures` and `fuzz/seeds`), no longer skipping text inputs, found no disagreement.
+
+### Three-way preview: the reader against rlottie and tlottie (2026-12-25, after B2)
+
+![Parse speed of the reader vs rlottie and tlottie](images/parse-reader-b2.svg)
+
+`cargo xtask bench-compare` times `parse_json`, which is still serde_json until B4. For this
+preview its Lottier timer was pointed at the reader for one run (`__proto::parse_file` with
+`bench-internals`; the change was reverted after the run), so the numbers are what B4 should
+ship. 3 rounds, best time per file, load average 2.0-2.8 (busier than the ±1.5% of
+planning-parser.md §3). Report: `out/bench-compare/20261225-135733/report.md` (not committed).
+
+On the 500 files all three load (30.9 MB):
+
+| | Total | Per-file median, Lottier / other (95% interval) | Verdict |
+|---|---:|---:|---|
+| Lottier (reader) | 114.5 ms (270 MB/s) | | |
+| rlottie | 204.9 ms | 0.988 (0.907-1.070) | within noise |
+| tlottie | 153.3 ms | 1.135 (1.023-1.246) | Lottier slower |
+
+| Size | Files | Lottier / rlottie | Lottier / tlottie |
+|---|---:|---:|---:|
+| under 10 KB | 181 | 1.088 | 1.276 |
+| 10-100 KB | 248 | 0.968 | 1.063 |
+| 100 KB-1 MB | 66 | 0.828 | 0.867 |
+| 1 MB and over | 5 | 0.682 | 0.531 |
+
+Against serde_json on main (158 ms total, median 1.16x rlottie and 1.29x tlottie, §2 of
+planning-parser.md) the reader brings the total to 114.5 ms and the median level with rlottie.
+Exit criteria (planning-parser.md §1) still open: the median against tlottie (1.135), the under
+10 KB bucket against rlottie (1.088; per-file fixed cost, task C3), and 166 files over 1.5x
+tlottie, led by files with embedded images (up to 5.5x; tlottie does not read images, C1) and
+small spec samples.
 
 ### What a full switch would take
 

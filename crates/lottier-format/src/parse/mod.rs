@@ -9,6 +9,8 @@
 mod asset;
 mod base64;
 mod composition;
+#[cfg(feature = "bench-internals")]
+mod json_check;
 mod layer;
 mod prim;
 mod property;

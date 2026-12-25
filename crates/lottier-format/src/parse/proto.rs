@@ -25,6 +25,45 @@ use crate::model::{
 use crate::options::{Limit, LoadOptions};
 use crate::report::{Feature, Warning, WarningKind};
 
+/// Error offsets (planning-parser.md, B2): an error found while reading a value points at
+/// where that value starts, the value its JSON path names. Errors stored in the context have no
+/// offset yet; the innermost value being read gives them its start, here, as the error leaves
+/// it. (Syntax errors point at the byte where reading failed, wrong-type errors at the value.)
+#[cold]
+fn place(cx: &mut Ctx, e: &ReadError, start: usize) {
+    if let ReadError::Stored = e
+        && let Some(err) = cx.error.as_mut()
+        && err.offset().is_none()
+    {
+        err.set_offset(start);
+    }
+}
+
+/// Runs `f` on the value starting at `start`, placing a stored error at `start` (see `place`).
+#[inline]
+pub(crate) fn at<T>(
+    cx: &mut Ctx,
+    start: usize,
+    f: impl FnOnce(&mut Ctx) -> Result<T>,
+) -> Result<T> {
+    f(cx).inspect_err(|e| place(cx, e, start))
+}
+
+/// `at` without a closure: `at!(cx, start, expr)` evaluates `expr` (a `Result`), places a
+/// stored error at `start` and returns it, or gives the value. A plain `match`, so hot paths
+/// (keyframes, number arrays) pay nothing for it.
+macro_rules! at {
+    ($cx:expr, $start:expr, $e:expr) => {
+        match $e {
+            Ok(v) => v,
+            Err(e) => {
+                place($cx, &e, $start);
+                return Err(e);
+            }
+        }
+    };
+}
+
 pub(crate) fn num_f32(cx: &mut Ctx, n: Num) -> Result<f32> {
     match n {
         Num::Int(v) => Ok(v as f32),
@@ -41,10 +80,15 @@ pub(crate) fn fields<'a>(
 ) -> Result<()> {
     r.begin_object()?;
     let mut first = true;
-    while let Some(k) = r.next_key(&mut first)? {
+    while let Some(k) = r.next_key_only(&mut first)? {
         let key: &str = if k.len() > Key::CAP { "\u{1}" } else { &k };
         cx.path.push(Seg::Key(Key::new(&k)));
-        f(cx, r, key)?;
+        let start = r.colon()?;
+        // Not through `at`: this is on every level of recursion, so no extra stack frame.
+        if let Err(e) = f(cx, r, key) {
+            place(cx, &e, start);
+            return Err(e);
+        }
         cx.path.pop();
     }
     Ok(())
@@ -108,14 +152,24 @@ fn read_rest(cx: &mut Ctx, r: &mut Reader<'_>, n: &mut Numbers, mut first: bool)
             return Ok(());
         }
         // Fast path: a plain number needs no path step unless it is out of range.
-        if n.len < 4 && matches!(r.peek(), Some(b'-' | b'0'..=b'9')) {
-            let v = match r.number()? {
+        let next = r.peek();
+        let start = r.offset();
+        if n.len < 4 && matches!(next, Some(b'-' | b'0'..=b'9')) {
+            let num = match r.number() {
+                Ok(num) => num,
+                Err(e) => {
+                    // Off the fast path: the error names the element.
+                    cx.push_index(i);
+                    return Err(e);
+                }
+            };
+            let v = match num {
                 Num::Int(v) => v as f32,
                 Num::UInt(v) => v as f32,
                 Num::Float(v) if (v as f32).is_finite() => v as f32,
                 Num::Float(v) => {
                     cx.push_index(i);
-                    finite(cx, v)?
+                    at!(cx, start, finite(cx, v))
                 }
             };
             n.push(v);
@@ -124,7 +178,7 @@ fn read_rest(cx: &mut Ctx, r: &mut Reader<'_>, n: &mut Numbers, mut first: bool)
         }
         cx.push_index(i);
         if n.len < 4 {
-            let v = f32_value(cx, r)?;
+            let v = at!(cx, start, f32_value(cx, r));
             n.push(v);
         } else {
             r.skip()?;
@@ -175,22 +229,30 @@ fn points(cx: &mut Ctx, r: &mut Reader<'_>, out: &mut Vec<Vec2>) -> Result<()> {
     let mut first = true;
     let mut i = 0;
     loop {
-        cx.push_index(i);
         if !r.next_element(&mut first)? {
-            cx.pop();
             return Ok(());
         }
+        cx.push_index(i);
+        let start = r.value_start();
         // Fast path: a plain `[x, y]` of two numbers.
         if let Some((x, y)) = r.plain_pair()? {
-            cx.pop();
-            if out.len() >= cx.points_left() {
-                return Err(cx.limit(Limit::PathPoints));
+            let fits = |n: Num| match n {
+                Num::Float(v) => (v as f32).is_finite(),
+                _ => true,
+            };
+            if fits(x) && fits(y) {
+                cx.pop();
+                if out.len() >= cx.points_left() {
+                    return Err(cx.limit(Limit::PathPoints));
+                }
+                out.push(Vec2::new(num_f32(cx, x)?, num_f32(cx, y)?));
+                i += 1;
+                continue;
             }
-            out.push(Vec2::new(num_f32(cx, x)?, num_f32(cx, y)?));
-            i += 1;
-            continue;
+            // Too large for an `f32`: read it again the slow way, so the error names the number.
+            r.rewind(start);
         }
-        let p = opt_numbers(cx, r)?;
+        let p = at!(cx, start, opt_numbers(cx, r));
         cx.pop();
         if out.len() >= cx.points_left() {
             return Err(cx.limit(Limit::PathPoints));
@@ -321,24 +383,24 @@ fn value_seed<T: ReadValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Option<T
         Kind::Array => {
             r.begin_array()?;
             let mut first = true;
-            cx.push_index(0);
             if !r.next_element(&mut first)? {
-                cx.pop();
                 cx.warn(WarningKind::EmptyValue);
                 return Ok(None);
             }
+            cx.push_index(0);
+            let start = r.value_start();
             let v = match r.kind()? {
                 Kind::Number => {
                     let n = r.number()?;
-                    let n = num_f32(cx, n)?;
+                    let n = at!(cx, start, num_f32(cx, n));
                     cx.pop();
                     return T::read_seq(cx, r, n).map(Some);
                 }
                 Kind::String => {
                     let s = r.string()?;
-                    str_value(cx, &s)?
+                    at!(cx, start, str_value(cx, &s))
                 }
-                Kind::Object => T::read_map(cx, r)?,
+                Kind::Object => at!(cx, start, T::read_map(cx, r)),
                 _ => return Err(r.wrong_type("expected a number or an object")),
             };
             cx.pop();
@@ -440,28 +502,28 @@ pub(crate) fn k_value<T: ReadValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<
         Kind::Array => {
             r.begin_array()?;
             let mut first = true;
-            cx.push_index(0);
             if !r.next_element(&mut first)? {
-                cx.pop();
                 cx.warn(WarningKind::EmptyValue);
                 return Ok(Property::Static(T::fallback()));
             }
+            cx.push_index(0);
+            let start = r.value_start();
             match r.kind()? {
                 Kind::Number => {
                     let n = r.number()?;
-                    let n = num_f32(cx, n)?;
+                    let n = at!(cx, start, num_f32(cx, n));
                     cx.pop();
                     T::read_seq(cx, r, n).map(Property::Static)
                 }
                 Kind::String => {
                     let s = r.string()?;
-                    let v = str_value(cx, &s)?;
+                    let v = at!(cx, start, str_value(cx, &s));
                     cx.pop();
                     skip_rest(r, false)?;
                     Ok(Property::Static(v))
                 }
                 Kind::Object => {
-                    let kf = keyframe::<T>(cx, r)?;
+                    let kf = at!(cx, start, keyframe::<T>(cx, r));
                     cx.pop();
                     let kf = match kf {
                         KeyframeOrValue::Value(v) => {
@@ -474,12 +536,12 @@ pub(crate) fn k_value<T: ReadValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<
                     b.push(cx, kf)?;
                     let mut i = 1;
                     loop {
-                        cx.push_index(i);
                         if !r.next_element(&mut first)? {
-                            cx.pop();
                             break;
                         }
-                        let kf = keyframe::<T>(cx, r)?;
+                        cx.push_index(i);
+                        let start = r.value_start();
+                        let kf = at!(cx, start, keyframe::<T>(cx, r));
                         // As the serde path: the keyframe is added with its index off the path.
                         cx.pop();
                         if let KeyframeOrValue::Keyframe(kf) = kf {
@@ -587,12 +649,15 @@ pub(crate) fn elements<'a>(
     let mut first = true;
     let mut i = 0;
     loop {
-        cx.push_index(i);
         if !r.next_element(&mut first)? {
-            cx.pop();
             return Ok(());
         }
-        f(cx, r)?;
+        cx.push_index(i);
+        let start = r.value_start();
+        if let Err(e) = f(cx, r) {
+            place(cx, &e, start);
+            return Err(e);
+        }
         cx.pop();
         i += 1;
     }
@@ -769,20 +834,20 @@ impl ReadValue for GradientRaw {
         let mut i = 1;
         let mut at_first = false;
         loop {
-            cx.push_index(i);
             if !r.next_element(&mut at_first)? {
-                cx.pop();
                 break;
             }
+            cx.push_index(i);
+            let start = r.value_start();
             // Fast path, as in `read_rest`: a plain number needs no path step.
             let v = if matches!(r.peek(), Some(b'-' | b'0'..=b'9')) {
                 match r.number()? {
                     Num::Int(v) => v as f32,
                     Num::UInt(v) => v as f32,
-                    Num::Float(v) => finite(cx, v)?,
+                    Num::Float(v) => at!(cx, start, finite(cx, v)),
                 }
             } else {
-                f32_value(cx, r)?
+                at!(cx, start, f32_value(cx, r))
             };
             cx.pop();
             if i >= max {
@@ -913,10 +978,12 @@ fn parse_reader(input: &[u8], options: &LoadOptions) -> FileResult {
         }
     };
     let mut r = Reader::new(text);
-    let result = read::<super::RawRoot>(&mut cx, &mut r).and_then(|root| {
-        r.end()?;
-        Ok(root)
-    });
+    let root_start = r.value_start();
+    let result =
+        at(&mut cx, root_start, |cx| read::<super::RawRoot>(cx, &mut r)).and_then(|root| {
+            r.end()?;
+            Ok(root)
+        });
     let offset = r.offset().saturating_add(skipped);
     match result {
         Ok(root) => match crate::validate::finish(cx, root) {
@@ -925,7 +992,8 @@ fn parse_reader(input: &[u8], options: &LoadOptions) -> FileResult {
         },
         Err(ReadError::Stored) => match cx.error.take() {
             Some(mut e) => {
-                e.set_offset(offset);
+                let at = e.offset().unwrap_or(root_start).saturating_add(skipped);
+                e.set_offset(at);
                 FileResult::Err(e)
             }
             None => FileResult::Err(Error::Syntax {
@@ -939,11 +1007,103 @@ fn parse_reader(input: &[u8], options: &LoadOptions) -> FileResult {
             path: cx.path_string(),
             message: message.into(),
         }),
-        Err(ReadError::Type { offset, message }) => FileResult::Err(Error::Invalid {
+        Err(ReadError::Type {
+            offset,
+            message,
+            found,
+        }) => FileResult::Err(Error::Invalid {
             offset: Some(offset.saturating_add(skipped)),
             path: cx.path_string(),
-            message: message.into(),
+            message: alloc::format!("{message}, found {}", found.name()),
         }),
+    }
+}
+
+/// Every byte offset where the value at `path` (an error path such as `layers[0].ks.p.k[1]`)
+/// starts in `input`: one per way of reaching it when keys repeat. Empty when the path cannot
+/// be followed (a key containing `.` or `[`, a key cut short in the path, a slot id). For
+/// tests: an error's offset must be one of these (planning-parser.md, B2).
+pub fn value_offsets(input: &[u8], path: &str) -> Vec<usize> {
+    let (body, skipped) = match input.strip_prefix(b"\xEF\xBB\xBF") {
+        Some(rest) => (rest, 3),
+        None => (input, 0),
+    };
+    let fixed;
+    let text = match core::str::from_utf8(body) {
+        Ok(t) => t,
+        Err(_) => {
+            fixed = super::repair_utf8(body).0;
+            match core::str::from_utf8(&fixed) {
+                Ok(t) => t,
+                Err(_) => return Vec::new(),
+            }
+        }
+    };
+    let mut segs = Vec::new();
+    for part in path.split('.').filter(|p| !p.is_empty()) {
+        let (key, mut rest) = match part.find('[') {
+            Some(i) => part.split_at(i),
+            None => (part, ""),
+        };
+        if !key.is_empty() {
+            segs.push(Err(key));
+        }
+        while let Some(r) = rest.strip_prefix('[') {
+            let Some(end) = r.find(']') else {
+                return Vec::new();
+            };
+            let Ok(i) = r[..end].parse::<usize>() else {
+                return Vec::new();
+            };
+            segs.push(Ok(i));
+            rest = &r[end + 1..];
+        }
+    }
+    let mut out = Vec::new();
+    let mut r = Reader::new(text);
+    let _ = walk(&mut r, &segs, &mut out);
+    out.iter().map(|o| o + skipped).collect()
+}
+
+/// Finds `segs` (keys as `Err`, indices as `Ok`) in the value the reader is at.
+fn walk(
+    r: &mut Reader<'_>,
+    segs: &[core::result::Result<usize, &str>],
+    out: &mut Vec<usize>,
+) -> Result<()> {
+    let start = r.value_start();
+    let Some((seg, rest)) = segs.split_first() else {
+        out.push(start);
+        return r.skip();
+    };
+    match (seg, r.kind()?) {
+        (Err(want), Kind::Object) => {
+            r.begin_object()?;
+            let mut first = true;
+            while let Some(k) = r.next_key(&mut first)? {
+                if k == *want {
+                    walk(r, rest, out)?;
+                } else {
+                    r.skip()?;
+                }
+            }
+            Ok(())
+        }
+        (Ok(want), Kind::Array) => {
+            r.begin_array()?;
+            let mut first = true;
+            let mut i = 0;
+            while r.next_element(&mut first)? {
+                if i == *want {
+                    walk(r, rest, out)?;
+                } else {
+                    r.skip()?;
+                }
+                i += 1;
+            }
+            Ok(())
+        }
+        _ => r.skip(),
     }
 }
 
@@ -967,6 +1127,139 @@ pub fn parse_file(input: &[u8], opts: &LoadOptions, reader: bool) -> FileResult 
             Ok(c) => FileResult::Ok(c),
             Err(e) => FileResult::Err(e),
         }
+    }
+}
+
+/// Parses `input` with both paths and checks they agree (planning-parser.md, B2): identical
+/// `Composition` when both accept; when both reject, the same kind of error, the same limit
+/// and the same JSON path. The reader's offsets are checked against its own rules, not
+/// serde_json's: a syntax error points at the first byte where the input stops being valid
+/// JSON (checked by the independent `json_check`), any other error at where the value its
+/// path names starts. Returns the reader's result, or what disagreed.
+pub fn compare(input: &[u8], opts: &LoadOptions) -> core::result::Result<FileResult, String> {
+    let serde = parse_file(input, opts, false);
+    let reader = parse_file(input, opts, true);
+    check_syntax_offsets(input, &reader)?;
+    let kind = |e: &Error| match e {
+        Error::Syntax { .. } => String::from("syntax"),
+        Error::Invalid { .. } => String::from("invalid"),
+        Error::LimitExceeded { limit, .. } => alloc::format!("limit {limit:?}"),
+    };
+    match (&serde, &reader) {
+        (FileResult::Ok(a), FileResult::Ok(b)) if a == b => {}
+        (FileResult::Ok(_), FileResult::Ok(_)) => return Err("models differ".into()),
+        (FileResult::Err(a), FileResult::Err(b)) => {
+            // At an array separator (`expected , or ]`, a trailing comma, the end of input)
+            // serde_json's path already names the next element; the reader's names the array.
+            let next_index = |longer: &str, shorter: &str| {
+                longer
+                    .strip_prefix(shorter)
+                    .and_then(|rest| rest.strip_prefix('['))
+                    .and_then(|rest| rest.strip_suffix(']'))
+                    .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
+            };
+            let same_path = a.path() == b.path()
+                || (matches!(b, Error::Syntax { .. }) && next_index(a.path(), b.path()));
+            if kind(a) != kind(b) || !same_path {
+                return Err(alloc::format!(
+                    "errors differ:\n  serde  {a:?}\n  reader {b:?}"
+                ));
+            }
+            // The input size is checked before reading; its offset is where the input goes
+            // over the limit.
+            let input_limit = matches!(
+                b,
+                Error::LimitExceeded {
+                    limit: Limit::InputBytes,
+                    ..
+                }
+            );
+            if let (Error::Invalid { .. } | Error::LimitExceeded { .. }, Some(at), false) =
+                (b, b.offset(), input_limit)
+            {
+                let starts = value_offsets(input, b.path());
+                if !starts.is_empty() && !starts.contains(&at) {
+                    return Err(alloc::format!(
+                        "offset {at} is not where `{}` starts ({starts:?}): {b:?}",
+                        b.path()
+                    ));
+                }
+            }
+        }
+        _ => return Err(alloc::format!("serde {serde:?}\nreader {reader:?}")),
+    }
+    Ok(reader)
+}
+
+/// The JSON text the reader reads (BOM removed, invalid UTF-8 repaired) and the number of bytes
+/// removed in front.
+fn reader_text(input: &[u8]) -> (Vec<u8>, usize) {
+    let (body, skipped) = match input.strip_prefix(b"\xEF\xBB\xBF") {
+        Some(rest) => (rest, 3),
+        None => (input, 0),
+    };
+    match core::str::from_utf8(body) {
+        Ok(_) => (body.to_vec(), skipped),
+        Err(_) => (super::repair_utf8(body).0, skipped),
+    }
+}
+
+/// The syntax side of `compare`, against `json_check` alone (serde_json takes no part).
+fn check_syntax_offsets(input: &[u8], reader: &FileResult) -> core::result::Result<(), String> {
+    let (text, skipped) = reader_text(input);
+    let first_bad = super::json_check::first_invalid_byte(&text).map(|at| at + skipped);
+    let fail = |what: String| Err(alloc::format!("{what}; first invalid byte {first_bad:?}"));
+    match reader {
+        FileResult::Ok(_) if first_bad.is_some() => fail("accepted invalid JSON".into()),
+        FileResult::Ok(_) => Ok(()),
+        // Grammatically valid, rejected for its value: the offset must lie in valid input.
+        FileResult::Err(
+            e @ Error::Syntax {
+                offset, message, ..
+            },
+        ) if matches!(
+            message.as_str(),
+            "recursion limit exceeded"
+                | "number out of range"
+                | "lone leading surrogate in hex escape"
+                | "invalid unicode code point"
+        ) =>
+        {
+            if first_bad.is_some_and(|bad| *offset > bad) {
+                return fail(alloc::format!("{e:?} lies past invalid JSON"));
+            }
+            Ok(())
+        }
+        FileResult::Err(e @ Error::Syntax { offset, .. }) => {
+            if first_bad != Some(*offset) {
+                return fail(alloc::format!("syntax error at the wrong byte: {e:?}"));
+            }
+            Ok(())
+        }
+        // Not a syntax error: nothing before its offset may be malformed.
+        FileResult::Err(
+            e @ (Error::Invalid {
+                offset: Some(offset),
+                ..
+            }
+            | Error::LimitExceeded {
+                offset: Some(offset),
+                ..
+            }),
+        ) => {
+            let input_limit = matches!(
+                e,
+                Error::LimitExceeded {
+                    limit: Limit::InputBytes,
+                    ..
+                }
+            );
+            if !input_limit && first_bad.is_some_and(|bad| bad < *offset) {
+                return fail(alloc::format!("{e:?} reported past invalid JSON"));
+            }
+            Ok(())
+        }
+        FileResult::Err(_) => Ok(()),
     }
 }
 

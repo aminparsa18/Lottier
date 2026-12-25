@@ -134,11 +134,16 @@ impl Read for Slots {
     fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
         expect_object(r, "expected slots")?;
         let mut slots = Vec::new();
-        // As the serde path: slot ids are not put on the JSON path.
+        // The slot id is on the JSON path (`slots.<id>.p`). Not through `fields`, which hands
+        // out long keys cut short: the id is kept whole.
         r.begin_object()?;
         let mut first = true;
-        while let Some(id) = r.next_key(&mut first)? {
-            let value_json = read::<SlotValue>(cx, r)?.0;
+        while let Some(id) = r.next_key_only(&mut first)? {
+            cx.path
+                .push(crate::parse::Seg::Key(crate::parse::Key::new(&id)));
+            let start = r.colon()?;
+            let value_json = crate::parse::proto::at(cx, start, |cx| read::<SlotValue>(cx, r))?.0;
+            cx.path.pop();
             slots.push(Slot {
                 id: id.into_owned(),
                 value_json,
