@@ -45,7 +45,8 @@ crates/lottier-geom     f32 geometry (empty until M2)
 crates/lottier-raster   rasterizer (empty until M3); unsafe only in src/simd.rs
 crates/lottier          public facade (empty until M4); scene evaluation will live in src/scene.rs
 xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed for
-                        now; src/bench.rs) with a live dashboard (src/live.rs); golden is a stub
+                        now; src/bench.rs) with a live dashboard (src/live.rs), statistics
+                        (src/stats.rs) and an SVG summary card (src/svg.rs); golden is a stub
 tools/parse-compare/    timing programs for bench-compare (Lottier, rlottie, tlottie), built by the
                         xtask outside the workspace into target/bench-compare/
 tests/fixtures/         hand-written one-feature Lottie files (our own; no licence questions)
@@ -82,7 +83,7 @@ cargo xtask corpus --check                 # ...then parse every file: loads / r
 cargo bench -p lottier-format --bench parse  # divan parse speed (corpus needs the cache)
 cargo run -p lottier-cli -- info anim.json [--json]
 cargo xtask bench-compare                  # parse speed vs rlottie and tlottie (3 rounds, ~5 min);
-                                           # report in out/bench-compare/<time>/report.md
+                                           # report.md + summary.svg in out/bench-compare/<time>/
 cargo xtask bench-compare --ab main        # working tree vs a commit: keep a change only if it measures
 cargo xtask bench-watch                    # follow a running bench-compare live, in another terminal
 # stub until its milestone:

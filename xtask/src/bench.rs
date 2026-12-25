@@ -302,10 +302,27 @@ fn run_inner(
         old_rev,
         ab: opts.ab.clone(),
     };
+    let card = summary_card(state, &meta);
+    if let Some(svg) = &card {
+        let p = out_dir.join("summary.svg");
+        std::fs::write(&p, svg).map_err(|e| format!("{}: {e}", p.display()))?;
+        let _ = std::fs::write(root.join("out/bench-compare/last-summary.svg"), svg);
+    }
+    let image = |file: &str| {
+        if card.is_some() {
+            format!("![Summary]({file})\n\n")
+        } else {
+            String::new()
+        }
+    };
     let report = report(state, &meta);
     let path = out_dir.join("report.md");
-    std::fs::write(&path, &report).map_err(|e| format!("{}: {e}", path.display()))?;
-    let _ = std::fs::write(root.join("out/bench-compare/last-report.md"), &report);
+    std::fs::write(&path, with_image(&report, &image("summary.svg")))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let _ = std::fs::write(
+        root.join("out/bench-compare/last-report.md"),
+        with_image(&report, &image("last-summary.svg")),
+    );
     Ok(path)
 }
 
@@ -1086,4 +1103,89 @@ fn ratio_histograms(r: &mut String, state: &State, s: &live::Summary) {
         }
         let _ = writeln!(r, "```");
     }
+}
+
+/// Puts `image` (markdown) right after the report's title line.
+fn with_image(report: &str, image: &str) -> String {
+    match report.split_once("\n\n") {
+        Some((title, rest)) => format!("{title}\n\n{image}{rest}"),
+        None => format!("{report}\n\n{image}"),
+    }
+}
+
+/// The SVG summary card (svg.rs), with a title, subtitle and footer for this run.
+fn summary_card(state: &State, meta: &Meta) -> Option<String> {
+    let s = live::summarize(state, true);
+    // The stamp is YYYYMMDD-HHMMSS.
+    let date = match (
+        meta.stamp.get(..4),
+        meta.stamp.get(4..6),
+        meta.stamp.get(6..8),
+    ) {
+        (Some(y), Some(m), Some(d)) => format!("{y}-{m}-{d}"),
+        _ => meta.stamp.clone(),
+    };
+    // "Intel(R) Core(TM) i5-1038NG7 CPU @ 2.00GHz" -> "Intel Core i5-1038NG7 2.00GHz".
+    let machine = meta
+        .machine
+        .replace("(R)", "")
+        .replace("(TM)", "")
+        .replace(" CPU", "")
+        .replace(" @ ", " ");
+    let sha = meta.commit.rsplit(" @ ").next().unwrap_or(&meta.commit);
+    let footer = format!(
+        "{machine} · {} · best of {} round{} · {date}",
+        sha.replace(" + uncommitted changes", " + changes"),
+        state.rounds,
+        if state.rounds == 1 { "" } else { "s" }
+    );
+    let note = if state.columns.iter().any(|c| c == "rlottie") {
+        "rlottie's time includes decoding embedded images and building its renderer tree; \
+         tlottie reads a smaller, shape-only model."
+    } else {
+        ""
+    };
+    let (title, subtitle) = match (&meta.ab, &meta.old_rev) {
+        (Some(rev), Some(sha)) => {
+            let verdict = s.versus.first().map(headline).unwrap_or_default();
+            (
+                format!(
+                    "Lottier parse speed: {rev} ({}) → working tree",
+                    short_sha(sha)
+                ),
+                format!("Lower is better; relative to the old commit. {verdict}"),
+            )
+        }
+        _ => {
+            let others: Vec<&str> = state
+                .columns
+                .iter()
+                .enumerate()
+                .filter(|(c, _)| *c != state.subject)
+                .map(|(_, n)| n.as_str())
+                .collect();
+            (
+                format!("Lottier parse speed vs {}", others.join(" and ")),
+                format!(
+                    "{} Lottie files. Lower is better; bars and ratios are relative to {}.",
+                    s.common.len(),
+                    if others.contains(&"rlottie") {
+                        "rlottie"
+                    } else {
+                        others.last().copied().unwrap_or("")
+                    }
+                ),
+            )
+        }
+    };
+    crate::svg::summary(
+        state,
+        &s,
+        &crate::svg::Text {
+            title: &title,
+            subtitle: &subtitle,
+            note,
+            footer: &footer,
+        },
+    )
 }
