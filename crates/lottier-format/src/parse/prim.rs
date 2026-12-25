@@ -1,6 +1,7 @@
 //! Numbers, integers, booleans, strings and short number arrays, with the lenient forms real
 //! files use (a number given as a one-element array, a boolean given as 0 or 1…).
 
+use alloc::borrow::Cow;
 use alloc::string::{String, ToString};
 
 use super::reader::{Kind, Num, Reader, Result};
@@ -117,6 +118,17 @@ impl Read for String {
             Kind::Number => Ok(num_string(r.number()?)),
             _ => Err(r.wrong_type("expected a string")),
         }
+    }
+}
+
+/// As `Option<String>`, but borrowed from the input when the string has no escapes: for `data:`
+/// URLs, which can be megabytes long and are decoded, not kept.
+pub(crate) fn borrowed_string<'a>(r: &mut Reader<'a>) -> Result<Option<Cow<'a, str>>> {
+    match r.kind()? {
+        Kind::String => r.string().map(Some),
+        Kind::Number => Ok(Some(Cow::Owned(num_string(r.number()?)))),
+        Kind::Null => r.null().map(|()| None),
+        _ => Err(r.wrong_type("expected a string")),
     }
 }
 

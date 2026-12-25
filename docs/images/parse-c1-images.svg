@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="696" viewBox="0 0 800 696" role="img" aria-labelledby="t d">
+<title id="t">Lottier parse speed: main (a1bcb82dc) → working tree</title>
+<desc id="d">21 files: new 10.9 ms, old 16.0 ms; under 10 KB: new 7.3 µs, old 9.5 µs; 10-100 KB: new 181 µs, old 185 µs; 100 KB-1 MB: new 122 µs, old 191 µs; 1 MB and over: new 8.1 ms, old 12.4 ms; Smallest: new 7.2 µs, old 9.5 µs; Median size: new 200 µs, old 218 µs; Largest: new 8.1 ms, old 12.4 ms</desc>
+<style>
+  svg { --surface:#fcfcfb; --border:#e4e3df; --ink:#0b0b0b; --ink-2:#52514e; --ink-3:#6f6e69; --grid:#d9d8d3; --s1:#2a78d6; --s2:#eb6834; --s3:#12866a; }
+  @media (prefers-color-scheme: dark) { svg { --surface:#1a1a19; --border:#33332f; --ink:#f0efec; --ink-2:#c3c2b7; --ink-3:#9c9b92; --grid:#3a3a36; --s1:#3987e5; --s2:#d95926; --s3:#21a07f; } }
+  text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--ink); }
+  .card { fill: var(--surface); stroke: var(--border); }
+  .title { font-size: 20px; font-weight: 650; }
+  .sub { font-size: 13px; fill: var(--ink-2); }
+  .legend { font-size: 13px; fill: var(--ink-2); }
+  .section { font-size: 14px; font-weight: 600; }
+  .label { font-size: 13.5px; font-weight: 500; }
+  .detail { font-size: 11.5px; fill: var(--ink-3); }
+  .value { font-size: 12.5px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .ratio { font-weight: 600; fill: var(--ink); }
+  .ratio2 { font-weight: 500; }
+  .foot { font-size: 11px; fill: var(--ink-3); }
+  .rule { stroke: var(--grid); stroke-width: 1; }
+  .axis { stroke: var(--ink-3); stroke-width: 1; }
+  .s1 { fill: var(--s1); }
+  .s2 { fill: var(--s2); }
+  .s3 { fill: var(--s3); }
+</style>
+<rect class="card" x="0.5" y="0.5" width="799" height="695" rx="12"/>
+<text class="title" x="28" y="46">Lottier parse speed: main (a1bcb82dc) → working tree</text>
+<text class="sub" x="28" y="68">Lower is better; relative to the old commit. New is faster: per-file median new/old 0.762 (95% interval 0.663-0.861), every round agrees.</text>
+<rect class="s1" x="28.0" y="84" width="12" height="12" rx="3"/><text class="legend" x="46.0" y="94">new</text>
+<rect class="s2" x="96.2" y="84" width="12" height="12" rx="3"/><text class="legend" x="114.2" y="94">old</text>
+<line class="rule" x1="28" x2="772" y1="130" y2="130"/>
+<text class="section" x="28" y="154">Total parse time</text>
+<text class="label" x="28" y="184">21 files</text><text class="detail" x="28" y="201">all load, 11.2 MB</text>
+<g><title>21 files, new: 10.9 ms</title><path class="s1" d="M224,172H308.3Q312.3,172 312.3,176.0V182.0Q312.3,186.0 308.3,186.0H224Z"/><text class="value" x="320.3" y="183.5">10.9 ms<tspan class="ratio" dx="8">1.5× faster</tspan></text></g>
+<g><title>21 files, old: 16.0 ms</title><path class="s2" d="M224,188H350.0Q354.0,188 354.0,192.0V198.0Q354.0,202.0 350.0,202.0H224Z"/><text class="value" x="362.0" y="199.5">16.0 ms</text></g>
+<line class="axis" x1="224" x2="224" y1="167" y2="207"/>
+<line class="rule" x1="28" x2="772" y1="214" y2="214"/>
+<text class="section" x="28" y="238">Typical file, by size</text>
+<text class="label" x="28" y="268">under 10 KB</text><text class="detail" x="28" y="285">5 files, median file time</text>
+<g><title>under 10 KB, new: 7.3 µs</title><path class="s1" d="M224,256H319.8Q323.8,256 323.8,260.0V266.0Q323.8,270.0 319.8,270.0H224Z"/><text class="value" x="331.8" y="267.5">7.3 µs<tspan class="ratio" dx="8">1.3× faster</tspan></text></g>
+<g><title>under 10 KB, old: 9.5 µs</title><path class="s2" d="M224,272H350.0Q354.0,272 354.0,276.0V282.0Q354.0,286.0 350.0,286.0H224Z"/><text class="value" x="362.0" y="283.5">9.5 µs</text></g>
+<text class="label" x="28" y="322">10-100 KB</text><text class="detail" x="28" y="339">4 files, median file time</text>
+<g><title>10-100 KB, new: 181 µs</title><path class="s1" d="M224,310H347.0Q351.0,310 351.0,314.0V320.0Q351.0,324.0 347.0,324.0H224Z"/><text class="value" x="359.0" y="321.5">181 µs<tspan class="ratio" dx="8">2% faster</tspan></text></g>
+<g><title>10-100 KB, old: 185 µs</title><path class="s2" d="M224,326H350.0Q354.0,326 354.0,330.0V336.0Q354.0,340.0 350.0,340.0H224Z"/><text class="value" x="362.0" y="337.5">185 µs</text></g>
+<text class="label" x="28" y="376">100 KB-1 MB</text><text class="detail" x="28" y="393">11 files, median file time</text>
+<g><title>100 KB-1 MB, new: 122 µs</title><path class="s1" d="M224,364H303.3Q307.3,364 307.3,368.0V374.0Q307.3,378.0 303.3,378.0H224Z"/><text class="value" x="315.3" y="375.5">122 µs<tspan class="ratio" dx="8">1.6× faster</tspan></text></g>
+<g><title>100 KB-1 MB, old: 191 µs</title><path class="s2" d="M224,380H350.0Q354.0,380 354.0,384.0V390.0Q354.0,394.0 350.0,394.0H224Z"/><text class="value" x="362.0" y="391.5">191 µs</text></g>
+<text class="label" x="28" y="430">1 MB and over</text><text class="detail" x="28" y="447">1 files, median file time</text>
+<g><title>1 MB and over, new: 8.1 ms</title><path class="s1" d="M224,418H304.9Q308.9,418 308.9,422.0V428.0Q308.9,432.0 304.9,432.0H224Z"/><text class="value" x="316.9" y="429.5">8.1 ms<tspan class="ratio" dx="8">1.5× faster</tspan></text></g>
+<g><title>1 MB and over, old: 12.4 ms</title><path class="s2" d="M224,434H350.0Q354.0,434 354.0,438.0V444.0Q354.0,448.0 350.0,448.0H224Z"/><text class="value" x="362.0" y="445.5">12.4 ms</text></g>
+<line class="axis" x1="224" x2="224" y1="251" y2="453"/>
+<line class="rule" x1="28" x2="772" y1="460" y2="460"/>
+<text class="section" x="28" y="484">Single files</text>
+<text class="label" x="28" y="514">Smallest</text><text class="detail" x="28" y="531">pr_1930_r.json, 4.3 KB</text>
+<g><title>Smallest, new: 7.2 µs</title><path class="s1" d="M224,502H319.0Q323.0,502 323.0,506.0V512.0Q323.0,516.0 319.0,516.0H224Z"/><text class="value" x="331.0" y="513.5">7.2 µs<tspan class="ratio" dx="8">1.3× faster</tspan></text></g>
+<g><title>Smallest, old: 9.5 µs</title><path class="s2" d="M224,518H350.0Q354.0,518 354.0,522.0V528.0Q354.0,532.0 350.0,532.0H224Z"/><text class="value" x="362.0" y="529.5">9.5 µs</text></g>
+<text class="label" x="28" y="568">Median size</text><text class="detail" x="28" y="585">skottie-inline-fonts.…, 139.5 KB</text>
+<g><title>Median size, new: 200 µs</title><path class="s1" d="M224,556H339.4Q343.4,556 343.4,560.0V566.0Q343.4,570.0 339.4,570.0H224Z"/><text class="value" x="351.4" y="567.5">200 µs<tspan class="ratio" dx="8">8% faster</tspan></text></g>
+<g><title>Median size, old: 218 µs</title><path class="s2" d="M224,572H350.0Q354.0,572 354.0,576.0V582.0Q354.0,586.0 350.0,586.0H224Z"/><text class="value" x="362.0" y="583.5">218 µs</text></g>
+<text class="label" x="28" y="622">Largest</text><text class="detail" x="28" y="639">issue_1403.json, 8873.7 KB</text>
+<g><title>Largest, new: 8.1 ms</title><path class="s1" d="M224,610H304.9Q308.9,610 308.9,614.0V620.0Q308.9,624.0 304.9,624.0H224Z"/><text class="value" x="316.9" y="621.5">8.1 ms<tspan class="ratio" dx="8">1.5× faster</tspan></text></g>
+<g><title>Largest, old: 12.4 ms</title><path class="s2" d="M224,626H350.0Q354.0,626 354.0,630.0V636.0Q354.0,640.0 350.0,640.0H224Z"/><text class="value" x="362.0" y="637.5">12.4 ms</text></g>
+<line class="axis" x1="224" x2="224" y1="497" y2="645"/>
+<line class="rule" x1="28" x2="772" y1="652" y2="652"/>
+<text class="foot" x="28" y="674">Intel Core i5-1038NG7 2.00GHz, macOS 26.5.2 · a1bcb82dc + changes · best of 9 rounds · 2026-12-25</text>
+</svg>

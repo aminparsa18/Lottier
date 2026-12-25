@@ -389,6 +389,29 @@ the reader's code without changing it (the same model and error on 104,692 input
 against rlottie (1.061; C3), and 159 files over 1.5x tlottie, led by small text files (up to
 5.2x; tlottie does not read text) and files with embedded images (tlottie does not read images).
 
+### Long strings and base64 (2026-12-25, C1)
+
+![Parse speed of the 21 files with embedded images, main against C1](images/parse-c1-images.svg)
+
+Strings scanned 32 bytes per step, base64 decoded in blocks of 32 characters through shifted
+tables, and `data:` URLs borrowed from the input instead of copied. Mains power, load average
+2.7-4.0 (busier than the ±1.5% of planning-parser.md §3), best time per file. Reports:
+`out/bench-compare/20261225-191038/` (images, against main), `20261225-191112/` (images, against
+the last serde_json commit, `b0ec150`) and `20261225-191155/` (whole corpus), not committed.
+
+| Files | Against | Rounds | Total | Per-file median new / old (95% interval) | Verdict |
+|---|---|---:|---:|---:|---|
+| 21 with embedded images | main (reader) | 9 | 16.0 → 10.9 ms | 0.762 (0.663-0.861) | faster |
+| 21 with embedded images | serde_json | 9 | 16.0 → 10.9 ms | 0.772 (0.706-0.838) | faster |
+| all 530 | main (reader) | 3 | 149.1 → 145.5 ms | 0.997 (0.988-1.006) | within noise |
+
+| File | serde_json | main (reader) | C1 |
+|---|---:|---:|---:|
+| `issue_1403.json` (8.9 MB, 145 embedded JPEGs) | 12,143 µs | 12,408 µs | 8,101 µs |
+| `base64Test.json` (475 KB, one PNG) | 389 µs | 412 µs | 206 µs |
+
+rlottie and tlottie were not timed again; the three-way numbers above are from before C1.
+
 ### What a full switch would take (done: B1-B4)
 
 1. ✅ Done (B1, section above). Port the rest: text documents, animators and selectors (`text.rs`, about 380 lines of
