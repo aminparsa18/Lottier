@@ -756,7 +756,7 @@ pub(crate) fn common_key(cx: &mut Ctx, r: &mut Reader<'_>, key: &str) -> Result<
         "x" => {
             match r.kind()? {
                 Kind::String => {
-                    if !r.string()?.trim().is_empty() {
+                    if !r.blank_string()? {
                         cx.expression();
                     }
                 }
@@ -852,7 +852,7 @@ impl Read for Position {
             // `x` is the X property of a split position, or an expression string.
             "x" => match r.kind()? {
                 Kind::String => {
-                    if !r.string()?.trim().is_empty() {
+                    if !r.blank_string()? {
                         cx.expression();
                     }
                     Ok(())

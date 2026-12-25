@@ -461,30 +461,66 @@ impl<'a> Reader<'a> {
                 }
                 Some(b'\\') => {
                     self.pos += 1;
-                    let c = match self.byte() {
-                        Some(b'"') => '"',
-                        Some(b'\\') => '\\',
-                        Some(b'/') => '/',
-                        Some(b'b') => '\u{8}',
-                        Some(b'f') => '\u{c}',
-                        Some(b'n') => '\n',
-                        Some(b'r') => '\r',
-                        Some(b't') => '\t',
-                        Some(b'u') => {
-                            self.pos += 1;
-                            let c = self.unicode_escape()?;
-                            out.push(c);
-                            continue;
-                        }
-                        _ => return Err(self.syntax("invalid escape")),
-                    };
-                    self.pos += 1;
+                    let c = self.escape()?;
                     out.push(c);
                 }
                 Some(_) => return Err(self.syntax(CONTROL)),
                 None => return Err(self.syntax("EOF while parsing a string")),
             }
         }
+    }
+
+    /// Reads a string like [`Reader::string`] (same errors) but only says whether it is blank:
+    /// empty or all whitespace. For expressions, which are long, full of escapes and not kept.
+    pub fn blank_string(&mut self) -> Result<bool> {
+        self.expect(b'"', "expected a string")?;
+        let mut blank = true;
+        loop {
+            let run = self.pos;
+            self.pos = plain_run(self.bytes(), self.pos);
+            if blank {
+                blank = self
+                    .text
+                    .get(run..self.pos)
+                    .ok_or_else(|| self.syntax("bad string"))?
+                    .trim_start()
+                    .is_empty();
+            }
+            match self.byte() {
+                Some(b'"') => {
+                    self.pos += 1;
+                    return Ok(blank);
+                }
+                Some(b'\\') => {
+                    self.pos += 1;
+                    blank &= self.escape()?.is_whitespace();
+                }
+                Some(_) => return Err(self.syntax(CONTROL)),
+                None => return Err(self.syntax("EOF while parsing a string")),
+            }
+        }
+    }
+
+    /// The character an escape stands for; the reader is just after the `\\`.
+    #[inline]
+    fn escape(&mut self) -> Result<char> {
+        let c = match self.byte() {
+            Some(b'"') => '"',
+            Some(b'\\') => '\\',
+            Some(b'/') => '/',
+            Some(b'b') => '\u{8}',
+            Some(b'f') => '\u{c}',
+            Some(b'n') => '\n',
+            Some(b'r') => '\r',
+            Some(b't') => '\t',
+            Some(b'u') => {
+                self.pos += 1;
+                return self.unicode_escape();
+            }
+            _ => return Err(self.syntax("invalid escape")),
+        };
+        self.pos += 1;
+        Ok(c)
     }
 
     fn hex4(&mut self) -> Result<u32> {
@@ -1150,6 +1186,45 @@ mod tests {
             Reader::new("18446744073709551616").number(),
             Ok(Num::Float(_))
         ));
+    }
+
+    /// `blank_string` agrees with `string`: the answer, where it stops, and every error.
+    #[test]
+    fn blank_string_matches_string() {
+        let long = alloc::format!(r#""{}\n x""#, " ".repeat(100));
+        for text in [
+            r#""""#,
+            r#""  ""#,
+            r#"" \n\t\r\f\u0020\u00a0\u2003 " 1"#,
+            r#"" \b""#,
+            r#""\u200b""#,
+            "\"\u{a0}\u{3000}\"",
+            r#""var $bm_rt;\n$bm_rt = 1;" ,"#,
+            r#"" \"""#,
+            r#""\ud83d\ude00""#,
+            r#""\ud83d""#,
+            r#""\ud83d\u0041""#,
+            r#""\udc00""#,
+            r#""\u12""#,
+            r#""\q""#,
+            r#""\"#,
+            r#"""#,
+            "\"a\u{1}\"",
+            "\" \n\"",
+            "1",
+            "",
+            &long,
+        ] {
+            let (mut a, mut b) = (Reader::new(text), Reader::new(text));
+            let want = a.string().map(|s| s.trim().is_empty());
+            let got = b.blank_string();
+            assert_eq!(
+                alloc::format!("{want:?}"),
+                alloc::format!("{got:?}"),
+                "{text}"
+            );
+            assert_eq!(a.offset(), b.offset(), "{text}");
+        }
     }
 
     #[test]
