@@ -1,5 +1,9 @@
 # Benchmarks
 
+**Latest parse comparison:** [after C1, C3 and C6-C9](#three-way-after-c1-c3-and-c6-c9-2026-12-25).
+Per-file median 0.830x rlottie and 0.962x tlottie. The sections below are in the order they were
+measured.
+
 ## Parse time against rlottie and tlottie (M1, 2026-12-24)
 
 A one-off comparison for milestone M1's exit criterion "parse time measured against rlottie". It
@@ -452,6 +456,51 @@ rounds (`20261225-202630/`): median 0.974. Two stayed above 1.02x. `issue_2270.j
 artefact of keeping the best round: 13 of 15 old rounds took about 116 µs, as did every new one, and
 two old rounds were faster. `skottie-gradient-radial-highlight.json` was 1.05x there, but 0.95x in
 a separate loop over that file.
+
+### Three-way after C1, C3 and C6-C9 (2026-12-25)
+
+![Parse speed after C6: Lottier, rlottie and tlottie](images/parse-after-c6.svg)
+
+The first comparison with rlottie and tlottie since B4, on main at `b0518f2`.
+`cargo xtask bench-compare`, 3 rounds, mains power, load average 2.3-2.7 (busy, so expect more noise
+than the ±1.5% of planning-parser.md §3). Report: `out/bench-compare/20261225-220646/`, not
+committed. The 500 files all three load:
+
+| | Total | Throughput |
+|---|---:|---:|
+| Lottier | 95.9 ms | 322 MB/s |
+| rlottie | 211.2 ms | 146 MB/s |
+| tlottie | 157.6 ms | 196 MB/s |
+
+| Lottier / other | Per-file median (95% interval) | After B4 | Total ratio (95% interval) | Lottier slower on | Verdict |
+|---|---:|---:|---:|---:|---|
+| rlottie | 0.830 (0.803-0.857) | 0.971 | 0.454 (0.328-0.581) | 124 of 500 | faster |
+| tlottie | 0.962 (0.899-1.025) | 1.121 | 0.609 (0.514-0.704) | 228 of 500 | within noise (total: faster) |
+
+rlottie also decodes embedded images, which dominates its total. Without the 16 files that have
+`data:image` URLs: Lottier 93.8 ms, rlottie 137.1 ms, tlottie 154.9 ms.
+
+| Size | Files | Median / rlottie | Median / tlottie |
+|---|---:|---:|---:|
+| under 10 KB | 181 | 0.934 | 1.081 |
+| 10-100 KB | 248 | 0.818 | 0.902 |
+| 100 KB-1 MB | 66 | 0.714 | 0.737 |
+| 1 MB and over | 5 | 0.599 | 0.460 |
+
+**Slower than 1.5x tlottie: 112 of the 500 files** (up to 5.14x), the one exit criterion about
+speed that is not met. 106 of them use text, effects, images, layer styles or slots; tlottie
+renders shapes only and skips these, while Lottier reads them into the model:
+
+| Files | Count | Median / tlottie | Over 1.5x |
+|---|---:|---:|---:|
+| Shapes only (markers allowed) | 299 | 0.823 | 6 |
+| With text, effects, images, layer styles or slots | 201 | 1.543 | 106 |
+
+The six with shapes only are all under 5 KB: `unknown-layer.json` 2.64x (2.0 µs),
+`unknown-shape.json` 1.97x, `matte_two_item_with_lowerlayer.json` 1.60x, `Zoom.json` 1.57x,
+`pr_1536.json` 1.54x and `GeometryTransformTest.json` 1.51x (24.3 µs).
+
+What C6, C7 and C9 each gained against main is in the results log of planning-parser.md §6.
 
 ### What a full switch would take (done: B1-B4)
 
