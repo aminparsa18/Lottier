@@ -2,8 +2,9 @@
 //
 // Same method and output as timing.rs: all files in memory first; per file, repeat until 30 ms
 // and at least 5 runs, keep the fastest; the Animation is destroyed outside the timed region.
-// One line per file, flushed as it goes:  path \t bytes \t ok \t best_ns \t runs
+// One line per file, flushed as it goes:  path \t bytes \t ok \t best_ns \t runs \t median_ns
 #include <rlottie.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -24,23 +25,29 @@ int main(int argc, char **argv) {
         std::stringstream ss; ss << f.rdbuf();
         files.emplace_back(p, ss.str());
     }
+    std::vector<Clock::duration> times;
+    times.reserve(1 << 16);
     for (auto &[path, data] : files) {
         // Model cache off (last argument), so every call parses.
         bool ok = rlottie::Animation::loadFromData(data, path, "", false) != nullptr;
+        times.clear();
         auto start = Clock::now();
-        auto best = Clock::duration::max();
-        unsigned runs = 0;
-        while (runs < 5 || Clock::now() - start < std::chrono::milliseconds(30)) {
+        while (times.size() < 5 || Clock::now() - start < std::chrono::milliseconds(30)) {
             auto t = Clock::now();
             // loadFromData takes the string by value: the copy is part of every call.
             auto a = rlottie::Animation::loadFromData(data, path, "", false);
             auto d = Clock::now() - t;
             a.reset();
-            if (d < best) best = d;
-            ++runs;
+            times.push_back(d);
         }
-        std::printf("%s\t%zu\t%d\t%lld\t%u\n", path.c_str(), data.size(), ok ? 1 : 0,
-                    (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(best).count(), runs);
+        auto best = *std::min_element(times.begin(), times.end());
+        auto mid = times.begin() + times.size() / 2;
+        std::nth_element(times.begin(), mid, times.end());
+        auto ns = [](Clock::duration d) {
+            return (long long)std::chrono::duration_cast<std::chrono::nanoseconds>(d).count();
+        };
+        std::printf("%s\t%zu\t%d\t%lld\t%zu\t%lld\n", path.c_str(), data.size(), ok ? 1 : 0,
+                    ns(best), times.size(), ns(*mid));
         std::fflush(stdout);
     }
 }

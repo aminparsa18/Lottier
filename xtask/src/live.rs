@@ -13,12 +13,30 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant, SystemTime};
 
-/// One file's best time for one engine.
+use crate::stats::{self, Interval, Verdict};
+
+/// One file's best time for one engine, over the rounds so far.
 #[derive(Clone, Copy)]
 pub struct Sample {
     pub bytes: u64,
     pub ok: bool,
+    /// Fastest run.
     pub ns: u64,
+    /// Median run in the round that gave the fastest.
+    pub median_ns: u64,
+    /// The slowest round's fastest run.
+    pub round_worst: u64,
+}
+
+impl Sample {
+    /// Folds in one more round's result for the same file.
+    pub fn merge(&mut self, round: Sample) {
+        self.round_worst = self.round_worst.max(round.ns);
+        if round.ns < self.ns {
+            self.ns = round.ns;
+            self.median_ns = round.median_ns;
+        }
+    }
 }
 
 /// What the run is doing now.
@@ -57,6 +75,8 @@ pub struct State {
     pub pass_time: Vec<Option<Duration>>,
     /// Best time per file and engine over all rounds so far.
     pub best: Vec<BTreeMap<String, Sample>>,
+    /// `[round][col]`: each pass's fastest time per file it loaded.
+    pub per_round: Vec<Vec<BTreeMap<String, u64>>>,
     pub current: Option<Current>,
     pub log: Vec<String>,
     pub started: Instant,
@@ -80,6 +100,7 @@ impl State {
             pass_totals: vec![vec![None; n]; rounds],
             pass_time: vec![None; n],
             best: vec![BTreeMap::new(); n],
+            per_round: vec![vec![BTreeMap::new(); n]; rounds],
             current: None,
             log: Vec::new(),
             started: Instant::now(),
@@ -122,6 +143,19 @@ pub struct Versus {
     pub buckets: Vec<(usize, Option<f64>)>,
     /// Highest ratios first: (path, ratio).
     pub worst: Vec<(String, f64)>,
+    /// Total ratio over the same files.
+    pub total: f64,
+    /// 95% intervals of the median and the total ratio, files and rounds combined (see
+    /// `stats`). Only when asked for: the bootstrap takes a moment.
+    pub ci: Option<(Interval, Interval)>,
+    /// Median ratio within each finished round, from that round's passes alone.
+    pub round_medians: Vec<f64>,
+}
+
+impl Versus {
+    pub fn verdict(&self) -> Option<Verdict> {
+        self.ci.map(|(m, _)| Verdict::of(m))
+    }
 }
 
 /// Totals over the files every engine with data loads, and the subject against each other one.
@@ -131,6 +165,8 @@ pub struct Summary {
     /// Per column, total over `common`; `None` for an engine with no data yet.
     pub totals: Vec<Option<u64>>,
     pub versus: Vec<Versus>,
+    /// Per column, noisy files: (path, median/fastest, rounds' spread), worst first.
+    pub noisy: Vec<Vec<(String, f64, f64)>>,
 }
 
 pub fn median(sorted: &[f64]) -> Option<f64> {
@@ -151,7 +187,8 @@ fn quantile(sorted: &[f64], q: f64) -> f64 {
     sorted.get(i).copied().unwrap_or(f64::NAN)
 }
 
-pub fn summarize(state: &State) -> Summary {
+/// Summarizes the results so far; `with_ci` adds the bootstrap intervals.
+pub fn summarize(state: &State, with_ci: bool) -> Summary {
     let with_data: Vec<usize> = (0..state.columns.len())
         .filter(|&c| state.best.get(c).is_some_and(|b| !b.is_empty()))
         .collect();
@@ -187,6 +224,11 @@ pub fn summarize(state: &State) -> Summary {
             continue;
         }
         // On the files every engine loads, as planning-parser.md §1 measures.
+        let ns: Vec<(u64, u64)> = common
+            .iter()
+            .filter_map(|p| Some((ok(state.subject, p)?.ns, ok(c, p)?.ns)))
+            .filter(|&(_, o)| o > 0)
+            .collect();
         let mut pairs: Vec<(String, u64, f64)> = common
             .iter()
             .filter_map(|p| {
@@ -198,8 +240,43 @@ pub fn summarize(state: &State) -> Summary {
         if pairs.is_empty() {
             continue;
         }
+        let total = ns.iter().map(|x| x.0).sum::<u64>() as f64
+            / ns.iter().map(|x| x.1).sum::<u64>().max(1) as f64;
+        // A round counts once both passes in it are done.
+        let per_round: Vec<(f64, f64)> = state
+            .per_round
+            .iter()
+            .enumerate()
+            .filter(|(r, _)| {
+                state.pass_totals.get(*r).is_some_and(|row| {
+                    row.get(c).is_some_and(Option::is_some)
+                        && row.get(state.subject).is_some_and(Option::is_some)
+                })
+            })
+            .filter_map(|(_, row)| {
+                let (a, b) = (row.get(state.subject)?, row.get(c)?);
+                let pairs: Vec<(u64, u64)> = common
+                    .iter()
+                    .filter_map(|p| Some((*a.get(p)?, (*b.get(p)?).max(1))))
+                    .collect();
+                let mut r: Vec<f64> = pairs.iter().map(|&(x, y)| x as f64 / y as f64).collect();
+                r.sort_by(f64::total_cmp);
+                let total = pairs.iter().map(|x| x.0).sum::<u64>() as f64
+                    / pairs.iter().map(|x| x.1).sum::<u64>().max(1) as f64;
+                Some((median(&r)?, total))
+            })
+            .collect();
+        let round_medians: Vec<f64> = per_round.iter().map(|x| x.0).collect();
+        let round_totals: Vec<f64> = per_round.iter().map(|x| x.1).collect();
         let mut r: Vec<f64> = pairs.iter().map(|x| x.2).collect();
         r.sort_by(f64::total_cmp);
+        let med = median(&r).unwrap_or(f64::NAN);
+        let ci = if with_ci { stats::bootstrap(&ns) } else { None }.map(|(m, t)| {
+            (
+                stats::combine(med, m, &round_medians),
+                stats::combine(total, t, &round_totals),
+            )
+        });
         let buckets = BUCKETS
             .iter()
             .map(|&(_, lo, hi)| {
@@ -216,7 +293,7 @@ pub fn summarize(state: &State) -> Summary {
         versus.push(Versus {
             col: c,
             n: r.len(),
-            median: median(&r).unwrap_or(f64::NAN),
+            median: med,
             p10: quantile(&r, 0.1),
             p90: quantile(&r, 0.9),
             min: r.first().copied().unwrap_or(f64::NAN),
@@ -224,13 +301,33 @@ pub fn summarize(state: &State) -> Summary {
             slower: r.iter().filter(|&&x| x > 1.0).count(),
             buckets,
             worst: pairs.into_iter().take(8).map(|x| (x.0, x.2)).collect(),
+            total,
+            ci,
+            round_medians,
         });
     }
+    let noisy = state
+        .best
+        .iter()
+        .map(|best| {
+            let mut v: Vec<(String, f64, f64)> = state
+                .files
+                .iter()
+                .filter_map(|p| {
+                    let (spread, rounds) = stats::noise(best.get(p)?)?;
+                    Some((p.clone(), spread, rounds))
+                })
+                .collect();
+            v.sort_by(|a, b| (b.1.max(b.2)).total_cmp(&a.1.max(a.2)));
+            v
+        })
+        .collect();
     Summary {
         common,
         common_bytes,
         totals,
         versus,
+        noisy,
     }
 }
 
@@ -257,6 +354,15 @@ pub fn clock(d: Duration) -> String {
 fn ratio(r: f64) -> String {
     let colour = if r <= 1.0 { GREEN } else { RED };
     format!("{colour}{r:>7.3}{RESET}")
+}
+
+fn verdict_cell(v: Option<Verdict>) -> String {
+    match v {
+        Some(Verdict::Faster) => format!("{GREEN}{:>12}{RESET}", "faster"),
+        Some(Verdict::Slower) => format!("{RED}{:>12}{RESET}", "slower"),
+        Some(Verdict::Inconclusive) => format!("{YELLOW}{:>12}{RESET}", "within noise"),
+        None => format!("{:>12}", ""),
+    }
 }
 
 fn bar(fraction: f64, width: usize) -> String {
@@ -388,8 +494,8 @@ pub fn render(state: &State) -> String {
     }
     let _ = writeln!(f);
 
-    // Best so far.
-    let s = summarize(state);
+    // Best so far. The intervals only on the final frame: the bootstrap takes a moment.
+    let s = summarize(state, matches!(state.phase, Phase::Done));
     let subject = state.columns.get(state.subject).map_or("", String::as_str);
     if s.versus.is_empty() {
         let _ = writeln!(
@@ -441,6 +547,21 @@ pub fn render(state: &State) -> String {
             }
             let _ = writeln!(f);
         }
+        if s.versus.iter().any(|v| v.ci.is_some()) {
+            let _ = write!(f, "   {:<28}", "95% interval");
+            for v in &s.versus {
+                let cell =
+                    v.ci.map(|(m, _)| format!("{:.3}-{:.3}", m.lo, m.hi))
+                        .unwrap_or_default();
+                let _ = write!(f, "{cell:>12}");
+            }
+            let _ = writeln!(f);
+            let _ = write!(f, "   {:<28}", "verdict");
+            for v in &s.versus {
+                let _ = write!(f, "{}", verdict_cell(v.verdict()));
+            }
+            let _ = writeln!(f);
+        }
         let totals: Vec<String> = s
             .totals
             .iter()
@@ -455,6 +576,24 @@ pub fn render(state: &State) -> String {
                 let _ = writeln!(f, "     {}  {}", ratio(*r), state.short(p));
             }
         }
+    }
+
+    let noisy: Vec<String> = s
+        .noisy
+        .iter()
+        .enumerate()
+        .filter_map(|(c, v)| Some(format!("{} {}", state.columns.get(c)?, v.len())))
+        .collect();
+    if state.passes_done > 0 {
+        let any = s.noisy.iter().any(|v| !v.is_empty());
+        let colour = if any { YELLOW } else { DIM };
+        let _ = writeln!(
+            f,
+            "\n {DIM}noisy files{RESET}  {colour}{}{RESET}  {DIM}(median run > {}x fastest, or rounds > {}x apart){RESET}",
+            noisy.join(" · "),
+            stats::SPREAD_LIMIT,
+            stats::ROUNDS_LIMIT
+        );
     }
 
     if !state.log.is_empty() {

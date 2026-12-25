@@ -15,6 +15,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use crate::live::{self, BUCKETS, Current, Display, Phase, Sample, State};
+use crate::stats::{self, Verdict};
 
 const HELP: &str = "\
 usage: cargo xtask bench-compare [options]
@@ -362,16 +363,25 @@ fn time_engine(
                 else {
                     continue;
                 };
+                let ns = ns.parse().unwrap_or(u64::MAX);
+                // parts: runs, then median_ns.
+                let median_ns = parts.nth(1).and_then(|m| m.parse().ok()).unwrap_or(ns);
                 let sample = Sample {
                     bytes: bytes.parse().unwrap_or(0),
                     ok: ok == "1",
-                    ns: ns.parse().unwrap_or(u64::MAX),
+                    ns,
+                    median_ns,
+                    round_worst: ns,
                 };
                 if let Some(best) = state.best.get_mut(col) {
-                    let e = best.entry(path.to_string()).or_insert(sample);
-                    if sample.ns < e.ns {
-                        *e = sample;
-                    }
+                    best.entry(path.to_string())
+                        .and_modify(|e| e.merge(sample))
+                        .or_insert(sample);
+                }
+                if sample.ok
+                    && let Some(m) = state.per_round.get_mut(round).and_then(|r| r.get_mut(col))
+                {
+                    m.insert(path.to_string(), ns);
                 }
                 if let Some(cur) = &mut state.current {
                     cur.done += 1;
@@ -700,7 +710,7 @@ struct Meta {
 }
 
 fn report(state: &State, meta: &Meta) -> String {
-    let s = live::summarize(state);
+    let s = live::summarize(state, true);
     let col = |c: usize| state.columns.get(c).map_or("", String::as_str);
     let subject = col(state.subject);
     let mut r = String::new();
@@ -734,6 +744,12 @@ fn report(state: &State, meta: &Meta) -> String {
             "**The machine was busy (load average 2 or more) during this run: expect more noise \
              than the ±1.5% of planning-parser.md §3.**\n"
         );
+    }
+
+    if meta.ab.is_some()
+        && let Some(v) = s.versus.first()
+    {
+        let _ = writeln!(r, "**{}**\n", headline(v));
     }
 
     // Loads and rejections.
@@ -799,6 +815,7 @@ fn report(state: &State, meta: &Meta) -> String {
             v.n
         );
     }
+    significance(&mut r, state, &s);
     let _ = write!(r, "\nMedian ratio by file size:\n\n| Size | Files |");
     for v in &s.versus {
         let _ = write!(r, " {subject} / {} |", col(v.col));
@@ -844,6 +861,8 @@ fn report(state: &State, meta: &Meta) -> String {
         }
     }
 
+    noisy_files(&mut r, state, &s);
+
     if meta.ab.is_none() {
         exit_criteria(&mut r, state, &s);
     }
@@ -885,17 +904,23 @@ fn exit_criteria(r: &mut String, state: &State, s: &live::Summary) {
     };
     let mark = |ok: bool| if ok { "[x]" } else { "[ ]" };
     let _ = writeln!(r, "\n## Exit criteria (planning-parser.md §1)\n");
+    let interval = |v: &live::Versus| {
+        v.ci.map(|(m, _)| format!(" (95% interval {:.3}-{:.3})", m.lo, m.hi))
+            .unwrap_or_default()
+    };
     let _ = writeln!(
         r,
-        "- {} median Lottier/rlottie ≤ 1.0: {:.3}",
+        "- {} median Lottier/rlottie ≤ 1.0: {:.3}{}",
         mark(rl.median <= 1.0),
-        rl.median
+        rl.median,
+        interval(rl)
     );
     let _ = writeln!(
         r,
-        "- {} median Lottier/tlottie ≤ 1.0: {:.3}",
+        "- {} median Lottier/tlottie ≤ 1.0: {:.3}{}",
         mark(tl.median <= 1.0),
-        tl.median
+        tl.median,
+        interval(tl)
     );
     if let (Some(l), Some(a), Some(b)) = (total("lottier"), total("rlottie"), total("tlottie")) {
         let _ = writeln!(
@@ -942,4 +967,103 @@ fn exit_criteria(r: &mut String, state: &State, s: &live::Summary) {
         if over.is_empty() { "" } else { ": " },
         over.iter().take(12).cloned().collect::<Vec<_>>().join(", ")
     );
+}
+
+fn verdict_text(v: Option<Verdict>) -> &'static str {
+    match v {
+        Some(Verdict::Faster) => "faster",
+        Some(Verdict::Slower) => "slower",
+        Some(Verdict::Inconclusive) => "within noise",
+        None => "",
+    }
+}
+
+/// One sentence for the top of an A/B report.
+fn headline(v: &live::Versus) -> String {
+    let Some((m, _)) = v.ci else {
+        return format!(
+            "Median new/old {:.3} (too few files for an interval).",
+            v.median
+        );
+    };
+    let rounds = if v.round_medians.len() < 2 {
+        "one round only: the interval leaves out run-to-run drift, use 3 or more".to_string()
+    } else if v.round_medians.iter().all(|&x| x < 1.0) || v.round_medians.iter().all(|&x| x > 1.0) {
+        "every round agrees".to_string()
+    } else {
+        "the rounds disagree".to_string()
+    };
+    let what = match v.verdict() {
+        Some(Verdict::Faster) => "New is faster",
+        Some(Verdict::Slower) => "New is slower",
+        _ => "No measurable difference",
+    };
+    format!(
+        "{what}: per-file median new/old {:.3} (95% interval {:.3}-{:.3}), {rounds}.",
+        v.median, m.lo, m.hi
+    )
+}
+
+/// The bootstrap intervals and the per-round medians.
+fn significance(r: &mut String, state: &State, s: &live::Summary) {
+    let col = |c: usize| state.columns.get(c).map_or("", String::as_str);
+    let subject = col(state.subject);
+    let _ = writeln!(
+        r,
+        "\nIs the difference real? 95% intervals combining which files are in the corpus (a \
+         bootstrap, 2,000 resamples) and how much the rounds differ (a t interval over each round's \
+         own median); see xtask/src/stats.rs. \"Faster\" or \"slower\" needs the whole interval \
+         on one side of 1.\n"
+    );
+    let _ = writeln!(
+        r,
+        "| | Median (95% interval) | Total ratio (95% interval) | Each round's median | Verdict |"
+    );
+    let _ = writeln!(r, "|---|---:|---:|---:|---|");
+    for v in &s.versus {
+        let (mi, ti) = match v.ci {
+            Some((m, t)) => (
+                format!(" ({:.3}-{:.3})", m.lo, m.hi),
+                format!(" ({:.3}-{:.3})", t.lo, t.hi),
+            ),
+            None => Default::default(),
+        };
+        let rounds: Vec<String> = v.round_medians.iter().map(|x| format!("{x:.3}")).collect();
+        let _ = writeln!(
+            r,
+            "| {subject} / {} | {:.3}{mi} | {:.3}{ti} | {} | {} |",
+            col(v.col),
+            v.median,
+            v.total,
+            rounds.join(", "),
+            verdict_text(v.verdict())
+        );
+    }
+}
+
+/// Files whose runs scattered or whose rounds disagreed.
+fn noisy_files(r: &mut String, state: &State, s: &live::Summary) {
+    let _ = writeln!(
+        r,
+        "\n## Noisy files\n\nMedian run more than {}x the fastest (runs scattered), or best times more \
+         than {}x apart between rounds. A few are normal; many, or the same ones in every run, mean the \
+         machine was busy or the file needs a closer look.\n",
+        stats::SPREAD_LIMIT,
+        stats::ROUNDS_LIMIT
+    );
+    for (c, list) in s.noisy.iter().enumerate() {
+        let name = state.columns.get(c).map_or("", String::as_str);
+        let loaded = state
+            .best
+            .get(c)
+            .map_or(0, |b| b.values().filter(|x| x.ok).count());
+        let _ = writeln!(r, "- {name}: {} of {loaded}", list.len());
+        for (p, spread, rounds) in list.iter().take(8) {
+            let _ = writeln!(
+                r,
+                "  - `{}`: median/fastest {spread:.2}, rounds {rounds:.2}",
+                state.short(p)
+            );
+        }
+    }
 }

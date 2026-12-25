@@ -12,7 +12,8 @@ workspace into `target/bench-compare/` and runs them. Don't build them by hand.
 
 The method (planning-parser.md §3): all files in memory first; per file, repeat until 30 ms and at
 least 5 runs, keep the fastest. Each program prints one line per file as it goes,
-`path \t bytes \t ok \t best_ns \t runs`, which the xtask reads live. rlottie-timer.cpp repeats the
+`path \t bytes \t ok \t best_ns \t runs \t median_ns`, which the xtask reads live. The median
+run is used to flag files measured noisily. rlottie-timer.cpp repeats the
 method by hand, so change it together with `timing.rs`.
 
 `lottier-timer.rs` only uses `parse_json(&[u8], &LoadOptions)`, so A/B runs can build it against

@@ -77,6 +77,11 @@ Per-file timing, Intel Core i5-1038NG7, macOS. Details in [docs/benchmarks.md](d
     `out/bench-compare/<time>/report.md`. `--ab <rev>` times the working tree against a commit,
     alternating old and new. `cargo xtask bench-watch` follows a run live from another terminal
     (load average and the busiest processes included, to spot a noisy machine).
+  - Every ratio in the report comes with a 95% interval (files bootstrapped, plus the spread
+    between rounds; `xtask/src/stats.rs`) and a verdict: faster, slower or within noise. An
+    `--ab` change is kept only if the verdict is "faster" (or it simplifies the code and is not
+    "slower"). The report also lists noisy files: median run above 1.25x the fastest, or rounds
+    more than 1.1x apart.
   - Profiling: macOS `sample` on a loop binary, built with LTO off (`CARGO_PROFILE_RELEASE_LTO=false
     CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16`) so functions stay visible; symbols through `c++filt`.
     Count allocations with a counting global allocator in the loop binary.
@@ -104,7 +109,10 @@ Do them roughly in order; A1 first, because every later task needs reproducible 
   `cargo xtask bench-watch`, follows a run from another terminal: a text dashboard redrawn twice
   a second from `out/bench-compare/live.txt`, chosen over a browser page or native app because it
   costs almost nothing while timing. The Python analysis and A/B script in
-  `reference/parse-compare/` are replaced.
+  `reference/parse-compare/` are replaced. Added the same day: 95% intervals with a verdict, and
+  noisy-file flagging (ideas from hyperfine's `welch_ttest.py` and outlier warnings). Calibrated
+  on two identical builds: a files-only bootstrap gave 0.998-0.999, which would have called a
+  no-op faster, so the interval also carries the spread between rounds.
 
 ### Phase B: switch to the hand-written reader
 
