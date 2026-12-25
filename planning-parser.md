@@ -312,6 +312,15 @@ model changes are approved. C8 and C1 touch only reader code and could start bef
   was tried in the reader.
 - **C9. Point pairs:** `plain_pair` (the `[x, y]` fast path for path vertices and tangents) is
   4.2%: a combined scanner for two numbers, or reading a whole point array in one loop.
+  **✅ Done (2026-12-25):** `Reader::plain_points` replaces `plain_pair`: it reads a run of plain
+  points in one loop over a local position, without a JSON-path step per point; anything else is
+  left to the element-by-element path, so errors and limits are unchanged. On the 125 files where
+  points are more than a quarter of the bytes: per-file median 0.981, total 0.949 against main;
+  whole corpus: no measurable change. Fixed work: 0.975x the cycles on those files, 0.989x on the
+  others. Same result as main on 341,878 inputs (corpus, fixtures, malformed variants aimed at
+  point arrays, saved fuzz corpora, default and tight limits); both fuzz targets clean for 60 s.
+  Of the corpus's 2.08 million point coordinates 99.3% already take `short_f32`, so a better path
+  for long numbers would gain nothing here. Reverted: returning early from the whitespace skip.
 
 ### Phase D: close-out
 
@@ -387,6 +396,9 @@ Every attempted change, kept or reverted. Ratios are new/old; below 1 is faster.
 | 2026-12-25 | C7: keyframe tracks through reused buffers after a file's first four (with the row above; `--ab main`, 3 rounds, load 3) | 1.006 (0.991-1.021) | 0.946 (noise) | no |
 | 2026-12-25 | C7: the same, only the 92 files with more than 20 tracks (9 rounds, load 2.5-3.0) | 0.985 (0.970-0.999) | 0.959 (0.933-0.986) | no: about 1.009 on the other 439 files |
 | 2026-12-25 | C7: track arrays sized from the previous track's length (alternating script, 3 rounds, load 5-10) | 1.006 | 0.974 (noise) | no |
+| 2026-12-25 | C9: runs of points read in one loop; only the 125 files that are more than a quarter points (`--ab main`, mains, 15 rounds, load 1.8-3.5; a first run of 9 rounds gave 0.980 (0.958-1.001), noise) | 0.981 (0.976-0.986) | 0.949 (0.920-0.978) | yes |
+| 2026-12-25 | C9, whole corpus (6 rounds, load 2.0-3.3) | 0.998 (0.988-1.007) | 0.977 (noise) | yes: see the row above |
+| 2026-12-25 | C9: early return from the whitespace skip (cycles for fixed work, on top of the rows above) | | no gain | no |
 
 Don't retry the reverted ones without a new reason: allocation and path bookkeeping are not
 where the time goes.

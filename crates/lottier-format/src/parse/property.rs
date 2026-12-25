@@ -303,28 +303,20 @@ fn points(cx: &mut Ctx, r: &mut Reader<'_>, out: &mut Vec<Vec2>) -> Result<()> {
         _ => return Err(r.wrong_type("expected an array of points")),
     }
     r.begin_array()?;
+    let max = cx.points_left();
     let mut first = true;
-    let mut i = 0;
     loop {
+        // Fast path: a run of plain `[x, y]`. What it leaves is read one element at a time: the
+        // end, an unusual or malformed point, or one too many or too large (so the error names it).
+        r.plain_points(&mut first, max, out);
         if !r.next_element(&mut first)? {
             return Ok(());
         }
-        cx.push_index(i);
+        cx.push_index(out.len());
         let start = r.value_start();
-        // Fast path: a plain `[x, y]` of two numbers. (One too large for an `f32` is read the slow
-        // way, so the error names it.)
-        if let Some((x, y)) = r.plain_pair() {
-            cx.pop();
-            if out.len() >= cx.points_left() {
-                return Err(cx.limit(Limit::PathPoints));
-            }
-            out.push(Vec2::new(x, y));
-            i += 1;
-            continue;
-        }
         let p = at!(cx, start, opt_numbers(cx, r));
         cx.pop();
-        if out.len() >= cx.points_left() {
+        if out.len() >= max {
             return Err(cx.limit(Limit::PathPoints));
         }
         let p = p.unwrap_or_default();
@@ -332,7 +324,6 @@ fn points(cx: &mut Ctx, r: &mut Reader<'_>, out: &mut Vec<Vec2>) -> Result<()> {
             cx.warn(WarningKind::ShortValue);
         }
         out.push(Vec2::new(p.get(0), p.get(1)));
-        i += 1;
     }
 }
 
