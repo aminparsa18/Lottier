@@ -30,7 +30,7 @@ modes:
 
 options:
   --rounds <n>       rounds (default 3)
-  --engines <list>   three-way only: comma-separated subset of lottier,rlottie,tlottie
+  --engines <list>   three-way only: lottier plus rlottie and/or tlottie, comma-separated
   --files <list>     a file with one path per line instead of the whole corpus
   --no-live          don't draw the dashboard on this terminal (the live file is still written)";
 
@@ -70,6 +70,13 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                     .find(|e| !["lottier", "rlottie", "tlottie"].contains(&e.as_str()))
                 {
                     return Err(format!("unknown engine `{bad}`"));
+                }
+                // Everything is reported as Lottier against the others.
+                if !o.engines.iter().any(|e| e == "lottier") {
+                    return Err("--engines must include lottier".to_string());
+                }
+                if o.engines.len() < 2 {
+                    return Err("--engines needs lottier and at least one other".to_string());
                 }
             }
             "--files" => o.files = Some(PathBuf::from(value()?)),
@@ -604,18 +611,19 @@ fn wait_with_display(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("could not run {program}: {e}"))?;
-    let mut out = child.stdout.take();
-    let mut err = child.stderr.take();
-    let collect = std::thread::spawn(move || {
-        let mut s = String::new();
-        if let Some(o) = out.as_mut() {
-            let _ = o.read_to_string(&mut s);
-        }
-        if let Some(e) = err.as_mut() {
-            let _ = e.read_to_string(&mut s);
-        }
-        s
-    });
+    // One thread per pipe: reading them one after the other would deadlock once the child
+    // fills the other pipe's buffer (for example a build printing pages of warnings).
+    fn drain(pipe: Option<impl std::io::Read + Send + 'static>) -> std::thread::JoinHandle<String> {
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_string(&mut s);
+            }
+            s
+        })
+    }
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
     let status = loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             break status;
@@ -624,7 +632,7 @@ fn wait_with_display(
         display.show(state, false);
         std::thread::sleep(Duration::from_millis(250));
     };
-    let output = collect.join().unwrap_or_default();
+    let output = out.join().unwrap_or_default() + &err.join().unwrap_or_default();
     if status.success() {
         Ok(())
     } else {
