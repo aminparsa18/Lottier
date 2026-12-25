@@ -105,6 +105,17 @@ pub(crate) enum Num {
     Float(f64),
 }
 
+impl Num {
+    /// Rounded to an `f32`; infinite if it does not fit.
+    pub fn to_f32(self) -> f32 {
+        match self {
+            Self::Int(v) => v as f32,
+            Self::UInt(v) => v as f32,
+            Self::Float(v) => v as f32,
+        }
+    }
+}
+
 /// The kind of the next value, from its first byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -197,11 +208,6 @@ impl<'a> Reader<'a> {
             message,
             found,
         }
-    }
-
-    /// Goes back to `pos`, an earlier position at the same nesting depth (from `value_start`).
-    pub fn rewind(&mut self, pos: usize) {
-        self.pos = pos;
     }
 
     /// Where the next value starts (after whitespace).
@@ -711,19 +717,67 @@ impl<'a> Reader<'a> {
         Ok(Num::Float(v))
     }
 
-    /// Reads `[number, number]` if that is exactly what comes next; otherwise reads nothing
-    /// and returns `None`.
-    pub fn plain_pair(&mut self) -> Result<Option<(Num, Num)>> {
+    /// Reads a short plain number (the reader is at it) straight to an `f32`: no exponent, at most
+    /// 9 digits, a significand below 2^24. That is nearly every number in a Lottie file. Otherwise
+    /// reads nothing and returns `None`: use [`Reader::number`], which also reports errors.
+    ///
+    /// The value is the one `number` gives, converted to `f32`. Multiplying by an inexact power
+    /// of ten instead of dividing can change the last bit of the `f64`, but not the `f32` it
+    /// rounds to: a quotient with a significand below 2^24 is never halfway between two `f32`s,
+    /// and never within that error of halfway. (Test: `short_numbers_match_number`.)
+    #[inline]
+    pub fn short_f32(&mut self) -> Option<f32> {
+        let b = self.bytes();
+        let mut i = self.pos;
+        let neg = b.get(i) == Some(&b'-');
+        if neg {
+            i += 1;
+        }
+        // May wrap on a long number, which the digit count below then rejects.
+        let mut mant = 0u32;
+        let first = i;
+        while let Some(&c @ b'0'..=b'9') = b.get(i) {
+            mant = mant.wrapping_mul(10).wrapping_add(u32::from(c - b'0'));
+            i += 1;
+        }
+        let whole = i - first;
+        if whole == 0 || (whole > 1 && b.get(first) == Some(&b'0')) {
+            return None;
+        }
+        let mut decimals = 0;
+        if b.get(i) == Some(&b'.') {
+            i += 1;
+            let first = i;
+            while let Some(&c @ b'0'..=b'9') = b.get(i) {
+                mant = mant.wrapping_mul(10).wrapping_add(u32::from(c - b'0'));
+                i += 1;
+            }
+            decimals = i - first;
+            if decimals == 0 {
+                return None;
+            }
+        }
+        if whole + decimals > 9 || mant >= 1 << 24 || matches!(b.get(i), Some(b'e' | b'E')) {
+            return None;
+        }
+        let v = (f64::from(mant) * NEG_POW10.get(decimals)?) as f32;
+        self.pos = i;
+        Some(if neg { -v } else { v })
+    }
+
+    /// Reads `[number, number]` if that is exactly what comes next and both fit an `f32`;
+    /// otherwise reads nothing and returns `None`.
+    pub fn plain_pair(&mut self) -> Option<(f32, f32)> {
         let save = self.pos;
         if self.peek() != Some(b'[') || self.depth + 1 >= MAX_DEPTH {
-            return Ok(None);
+            return None;
         }
         self.pos += 1;
         let pair = (|| {
             if !matches!(self.peek(), Some(b'-' | b'0'..=b'9')) {
                 return None;
             }
-            let x = self.number().ok()?;
+            let x = self.finite_f32()?;
             if self.peek() != Some(b',') {
                 return None;
             }
@@ -731,7 +785,7 @@ impl<'a> Reader<'a> {
             if !matches!(self.peek(), Some(b'-' | b'0'..=b'9')) {
                 return None;
             }
-            let y = self.number().ok()?;
+            let y = self.finite_f32()?;
             if self.peek() != Some(b']') {
                 return None;
             }
@@ -741,7 +795,17 @@ impl<'a> Reader<'a> {
         if pair.is_none() {
             self.pos = save;
         }
-        Ok(pair)
+        pair
+    }
+
+    /// A number as an `f32`; `None` if it is malformed or does not fit.
+    #[inline]
+    fn finite_f32(&mut self) -> Option<f32> {
+        if let Some(v) = self.short_f32() {
+            return Some(v);
+        }
+        let v = self.number().ok()?.to_f32();
+        v.is_finite().then_some(v)
     }
 
     /// Skips one value of any kind, checking its syntax, without recursion.
@@ -918,9 +982,113 @@ const POW10: [f64; 23] = [
     1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 ];
 
+/// 10^0 to 10^-9, for [`Reader::short_f32`].
+const NEG_POW10: [f64; 10] = [1e0, 1e-1, 1e-2, 1e-3, 1e-4, 1e-5, 1e-6, 1e-7, 1e-8, 1e-9];
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `short_f32` on `text`: the same value and end as `number`, or nothing read. Returns
+    /// whether it took the number.
+    fn check_short(text: &str) -> bool {
+        let mut r = Reader::new(text);
+        let Some(v) = r.short_f32() else {
+            assert_eq!(r.pos, 0, "{text}");
+            return false;
+        };
+        let mut full = Reader::new(text);
+        let want = full.number().unwrap().to_f32();
+        assert_eq!(v.to_bits(), want.to_bits(), "{text}: {v} != {want}");
+        assert_eq!(r.pos, full.pos, "{text}");
+        true
+    }
+
+    #[test]
+    fn short_numbers_match_number() {
+        for t in [
+            "0",
+            "-0",
+            "0.0",
+            "-0.0",
+            "7",
+            "-12.5",
+            "0.833",
+            "16777215",
+            "1.6777215",
+            "0.00000001",
+            "100,",
+            "0.5]",
+            "1 ",
+        ] {
+            assert!(check_short(t), "{t} should be read");
+        }
+        for t in [
+            "",
+            "-",
+            "x",
+            "01",
+            "-01",
+            "00.5",
+            "1.",
+            "1.]",
+            ".5",
+            "1e2",
+            "1.5E3",
+            "16777216",
+            "1.6777216",
+            "0.0000000001",
+            "1234567890",
+            "4294967297",
+            "42949672960000000001",
+        ] {
+            assert!(!check_short(t), "{t} should be left");
+        }
+        // The rounding argument, on a spread of significands at every scale (every one below
+        // 2^24 was checked once, planning-parser.md C8).
+        for m in (0..1u32 << 24)
+            .step_by(997)
+            .chain((1 << 24) - 2000..1 << 24)
+        {
+            for (k, p) in NEG_POW10.iter().enumerate() {
+                let want = (f64::from(m) / POW10[k]) as f32;
+                assert_eq!(
+                    ((f64::from(m) * p) as f32).to_bits(),
+                    want.to_bits(),
+                    "{m}e-{k}"
+                );
+            }
+        }
+        // Random shapes: sign, digits before and after the point, sometimes an exponent.
+        let mut seed = 0x9E37_79B9u32;
+        let mut next = |n: u32| {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed % n
+        };
+        let mut taken = 0;
+        for _ in 0..50_000 {
+            let mut t = String::new();
+            if next(2) == 0 {
+                t.push('-');
+            }
+            let limit = 10u32.pow(next(8));
+            t.push_str(&alloc::format!("{}", next(limit)));
+            let decimals = next(10);
+            if decimals > 0 {
+                t.push('.');
+                for _ in 0..decimals {
+                    t.push(char::from(b'0' + next(10) as u8));
+                }
+            }
+            if next(16) == 0 {
+                t.push_str("e-1");
+            }
+            taken += u32::from(check_short(&t));
+        }
+        assert!(taken > 10_000, "{taken}");
+    }
 
     #[test]
     fn numbers_match_the_full_algorithm() {

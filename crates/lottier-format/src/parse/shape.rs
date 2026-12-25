@@ -11,7 +11,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::layer::RawTransform;
-use super::prim::{Word, num_f32};
+use super::prim::{Word, number_f32};
 use super::property::{GradientData, convert, property};
 use super::reader::{Kind, Num, Reader, Result};
 use super::{Ctx, Read, elements, expect_object, fields, read};
@@ -65,10 +65,7 @@ enum NumOrProp {
 impl Read for NumOrProp {
     fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
         match r.kind()? {
-            Kind::Number => {
-                let n = r.number()?;
-                Ok(NumOrProp::Num(num_f32(cx, n)?))
-            }
+            Kind::Number => Ok(NumOrProp::Num(number_f32(cx, r)?)),
             Kind::Object | Kind::Array => property::<Vector>(cx, r).map(NumOrProp::Prop),
             _ => Err(r.wrong_type("expected a number or a property")),
         }
