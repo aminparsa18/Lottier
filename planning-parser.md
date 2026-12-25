@@ -24,7 +24,7 @@ load (500 of 531 today), with the method in §3. The plan is done when all of th
 3. **Nothing lost:** same model for every corpus file (530 load, the same 1 intended rejection),
    all tests pass, limits enforced while reading, no `unsafe`, no panics on file data,
    `no_std + alloc`, error messages with byte offsets and JSON paths, the fuzz targets clean
-   (the differential target for hours before the switch, see B3).
+   (the differential target until its coverage stops growing before the switch, see B3).
 4. **Stop rule:** the last profile shows no remaining cost above 5% of parse time that a change
    could plausibly cut, or the last three attempted changes each gained less than 2%. If target 1
    cannot be met against tlottie, docs/benchmarks.md must say why, with numbers.
@@ -151,9 +151,20 @@ confirmed by the user after B1.
   clean, after two finds fixed (a number too large for an `f64` where another type was expected;
   a point too large for an `f32` on the `[x, y]` fast path got its parent's path). Speed: about
   1% over B1 on the per-file median, level on the total (results log).
-- **B3. Fuzz:** run the differential target for hours with a structured generator (as
-  `parse_json` has) and add it to the CI fuzz job. Every crash or disagreement becomes a
-  regression test.
+- **B3. Fuzz** (rescoped 2026-12-25):
+  1. A structured generator for the differential target, as `parse_json` has: valid Lottie with
+     random values reaches the model code (text, shapes, keyframes) that random byte mutations
+     mostly do not get past as syntax errors. This matters more than run time.
+  2. Fuzz locally in 10-minute rounds on the saved corpus (`fuzz/corpus/differential`, so each
+     round continues the last). Stop rule instead of a fixed time: stop when two rounds in a row
+     find nothing and add no new coverage (libFuzzer's `cov:`). Rounds can run in the background.
+     Coverage was still growing on 2026-12-25 (18,489, 19,000, then 21,710 over three runs).
+  3. No CI change. The differential target compares with serde_json, which B4 deletes; after B4
+     the existing `parse` and `parse_json` jobs (60 s each) fuzz the reader. The repository is
+     private, on GitHub's free tier (2,000 minutes a month; macOS runners count 10x, Windows 2x):
+     a push costs about 21 billed minutes today, so a job that lives for days is not worth it.
+     (ADR 0008 says B3 adds the target to CI; this replaces that plan.)
+  4. Every crash or disagreement becomes a regression test.
 - **B4. Swap:** `parse_json` uses the reader. Delete the serde visitors and the
   `bench-internals` prototype scaffolding, and drop `serde` and `serde_json` from
   `lottier-format` (check the fuzz crate and xtask still build). Update D6 in planning.md to
@@ -164,20 +175,45 @@ confirmed by the user after B1.
 
 Each is a candidate, not a promise; measure, keep or revert, and log it in §6.
 
+**Where the reader's time goes** (2026-12-25, after B2): macOS `sample` of the reader parsing
+every corpus file in a loop (LTO off, codegen units 16), share of samples by function:
+`Reader::number` 19%, `malloc`/`free` about 7.5% together, `Reader::string` 6.7%, `memmove` 6.5%,
+`base64::decode` 5.4%, `plain_pair` 4.2%, key reading 3.8%. From the three-way preview
+(docs/benchmarks.md): files under 10 KB are 1.09x rlottie and 1.28x tlottie, while files of 1 MB
+and over are 0.68x rlottie; the median against tlottie (1.135) is the hardest exit criterion.
+
+**Order** (proposed 2026-12-25): B3 and B4 first, so every change has one path to keep working
+and a fuzzed baseline to be checked against; then C8, C1, C3, C7, C9, then C4 and C6 once the
+model changes are approved. C8 and C1 touch only reader code and could start before B3 if wanted.
+
 - **C1. Long strings and base64:** make `issue_1403.json` at least as fast as on serde_json
   (it is 1.08x slower). Options: a wider safe scan for string runs, decoding base64 straight from
   the input slice without copying it into a `String`, base64 eight characters at a time.
+  Evidence: `base64::decode` is 5.4% of reader time; files with embedded images are the worst
+  against tlottie (up to 5.5x; tlottie does not read images), and `issue_1403.json` is now 1.14x
+  slower on the reader than on serde_json.
 - **C2. Fast paths outside properties:** key dispatch (compare bytes, maybe switch on first byte
   and length), plain values in layer, shape and transform objects.
 - **C3. Fixed cost per file:** profile files under 10 KB only: `Ctx::new`, `validate::finish`,
-  `FeatureReport`, the first allocations of every arena.
+  `FeatureReport`, the first allocations of every arena. Evidence: the under 10 KB bucket is the
+  only one slower than rlottie (1.09x; 1.28x tlottie) in the three-way preview.
 - **C4. Record moves:** `Shape` is 312 bytes and `Layer` 568, copied on each return. Box rarely
-  used large variants. **Changes public model types: ask first.**
+  used large variants. **Changes public model types: ask first.** Evidence: `memmove` is 6.5%
+  of reader time.
 - **C5. Pre-size arenas** (shapes, points, layers) from the input size.
 - **C6. Strings in the model:** every `nm` and `mn` is its own `String` (about 74k per corpus
   pass). A shared string buffer with ranges, like points. **Public model change: ask first.**
+  Evidence: `Reader::string` is 6.7% of reader time, mostly names, and they are a large share of
+  the allocations (C7).
 - **C7. Allocation count:** 159k allocations per corpus pass on main. Find what is left with the
-  counting allocator.
+  counting allocator. Evidence: `malloc` and `free` together are about 7.5% of reader time.
+- **C8. Number parsing:** `Reader::number` is the largest single cost (19%). Most Lottie numbers
+  are short decimals (`0.833`, `-12.5`): try a tighter loop for up to 8 significant digits, and
+  converting straight to `f32` where the result is the same as through `f64` (every number ends
+  up as `f32`; the conversion must stay exact, so compare against the current path on every
+  corpus number and in a property test).
+- **C9. Point pairs:** `plain_pair` (the `[x, y]` fast path for path vertices and tangents) is
+  4.2%: a combined scanner for two numbers, or reading a whole point array in one loop.
 
 ### Phase D: close-out
 
