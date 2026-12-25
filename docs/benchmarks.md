@@ -349,15 +349,55 @@ Exit criteria (planning-parser.md §1) still open: the median against tlottie (1
 tlottie, led by files with embedded images (up to 5.5x; tlottie does not read images, C1) and
 small spec samples.
 
-### What a full switch would take
+### After the swap (2026-12-25, B4)
+
+![Parse speed after the swap to the reader](images/parse-reader-b4.svg)
+
+`parse_json` now runs on the reader; serde_json is gone. Battery power (Low Power Mode off),
+other apps closed, 3 rounds, best time per file, load average 2.1-3.9 (busier than the ±1.5% of
+planning-parser.md §3). Reports: `out/bench-compare/20261225-184210/` (A/B) and
+`20261225-184541/` (three-way), not committed.
+
+`cargo xtask bench-compare --ab main` (main is serde_json) on the 530 files both load:
+
+| | Total | Per-file median new / old (95% interval) | Total ratio (95% interval) | Verdict |
+|---|---:|---:|---:|---|
+| new / old | 191.4 → 150.4 ms | 0.875 (0.825-0.926) | 0.786 (0.716-0.856) | faster |
+
+By size, new / old: under 10 KB 0.901, 10-100 KB 0.859, 100 KB-1 MB 0.834, 1 MB and over 0.688.
+New is slower on 56 of 530 files, at most 1.23x (`base64Test.json`, a 475 KB embedded image:
+long strings and base64 are task C1).
+
+Three-way, on the 500 files all three load (30.9 MB):
+
+| | Total | Per-file median, Lottier / other (95% interval) | Verdict |
+|---|---:|---:|---|
+| Lottier | 118.3 ms (261 MB/s) | | |
+| rlottie | 208.8 ms | 0.971 (0.922-1.020) | within noise |
+| tlottie | 158.5 ms | 1.121 (1.040-1.203) | Lottier slower |
+
+| Size | Files | Lottier / rlottie | Lottier / tlottie |
+|---|---:|---:|---:|
+| under 10 KB | 181 | 1.061 | 1.243 |
+| 10-100 KB | 248 | 0.956 | 1.033 |
+| 100 KB-1 MB | 66 | 0.860 | 0.926 |
+| 1 MB and over | 5 | 0.721 | 0.532 |
+
+This is close to the preview above (114.5 ms; 0.988 and 1.135), as expected: the swap moved
+the reader's code without changing it (the same model and error on 104,692 inputs). Exit criteria
+(planning-parser.md §1) still open: the median against tlottie (1.121), the under 10 KB bucket
+against rlottie (1.061; C3), and 159 files over 1.5x tlottie, led by small text files (up to
+5.2x; tlottie does not read text) and files with embedded images (tlottie does not read images).
+
+### What a full switch would take (done: B1-B4)
 
 1. ✅ Done (B1, section above). Port the rest: text documents, animators and selectors (`text.rs`, about 380 lines of
    visitors), fonts, glyphs (`chars`, whose shapes reuse the shape reader) and slots (the reader
    can hand out the raw slice for `p`, so `RawValue` is not needed). About one session.
-2. Errors: decide messages and offsets (the reader has exact byte offsets, so the line/column
+2. ✅ Done (B2). Errors: decide messages and offsets (the reader has exact byte offsets, so the line/column
    conversion goes away), make the differential target compare them, port the malformed-input
    and limit tests to run on both paths. About one session.
-3. Fuzz the differential target for hours, then swap `parse` to the reader, delete the serde
+3. ✅ Done (B3, B4, section above). Fuzz the differential target for hours, then swap `parse` to the reader, delete the serde
    visitors and drop `serde` and `serde_json` from `lottier-format` (`Ctx`'s helpers are generic
    over `de::Error` today; they would take the reader's error type). A new ADR superseding
    ADR 0001 (D6). About one session, including review.
