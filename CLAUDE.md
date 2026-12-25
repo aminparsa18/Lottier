@@ -44,7 +44,11 @@ crates/lottier-cli      `lottier info <file> [--json]` (binary name `lottier`; s
 crates/lottier-geom     f32 geometry (empty until M2)
 crates/lottier-raster   rasterizer (empty until M3); unsafe only in src/simd.rs
 crates/lottier          public facade (empty until M4); scene evaluation will live in src/scene.rs
-xtask/                  `cargo xtask corpus [--check] [--offline]`; golden and bench-compare are stubs
+xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed for
+                        now; src/bench.rs) with a live dashboard (src/live.rs), statistics
+                        (src/stats.rs) and an SVG summary card (src/svg.rs); golden is a stub
+tools/parse-compare/    timing programs for bench-compare (Lottier, rlottie, tlottie), built by the
+                        xtask outside the workspace into target/bench-compare/
 tests/fixtures/         hand-written one-feature Lottie files (our own; no licence questions)
 corpus/manifest.toml    public animations pinned by commit + SHA-256; corpus/files/ committed (spec
                         samples), everything else downloaded into corpus/cache/ (gitignored)
@@ -78,9 +82,18 @@ cargo xtask corpus                         # download + verify the corpus into c
 cargo xtask corpus --check                 # ...then parse every file: loads / rejections
 cargo bench -p lottier-format --bench parse  # divan parse speed (corpus needs the cache)
 cargo run -p lottier-cli -- info anim.json [--json]
-# stubs until their milestone:
+cargo xtask bench-compare                  # parse speed vs rlottie and tlottie (3 rounds, ~5 min);
+                                           # report.md + summary.svg in out/bench-compare/<time>/
+cargo xtask bench-compare --ab main        # working tree vs a commit: keep a change only if it measures
+cargo xtask bench-watch                    # follow a running bench-compare live, in another terminal
+# stub until its milestone:
 cargo xtask golden [--update]              # M4: compare against reference renders; report in out/
-cargo xtask bench-compare                  # M6: speed table vs rlottie and tlottie
+```
+
+When running bench-compare in the background, tell the user to run `cargo xtask bench-watch` in a
+terminal of their own to follow it; read `out/bench-compare/live.txt` for progress yourself.
+Rendering is added to bench-compare in M6. It needs `reference/rlottie` and `reference/tlottie`
+(it builds them; `--engines lottier,tlottie` skips one) and the corpus cache.
 ```
 
 Run only the tests related to what changed, not the whole workspace, unless the change is

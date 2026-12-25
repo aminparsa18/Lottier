@@ -3,7 +3,7 @@
 ## Parse time against rlottie and tlottie (M1, 2026-12-24)
 
 A one-off comparison for milestone M1's exit criterion "parse time measured against rlottie". It
-will be replaced by `cargo xtask bench-compare` (M6), which will also cover rendering.
+can now be regenerated with `cargo xtask bench-compare`, which M6 extends to rendering.
 
 ### Summary
 
@@ -90,9 +90,10 @@ samples, three of its own type-confusion repros, a few lottie-ios issue files); 
   times, and keeps the fastest run. The result is passed through `black_box` (Rust) and dropped,
   or destroyed (C++), outside the timed region. Files run one after another, one program at a
   time, on an otherwise idle machine.
-- The timing programs are small and live outside the repository (`reference/parse-compare/`,
-  gitignored), as do the rlottie and tlottie builds. Neither reference is ever a dependency of the
-  workspace.
+- The timing programs are in `tools/parse-compare/`, and `cargo xtask bench-compare` builds and
+  runs them (since 2026-12-25; this M1 run used earlier copies of the same programs). rlottie and
+  tlottie are built from `reference/` (gitignored), outside the workspace: neither is ever a
+  dependency of the workspace.
 - Machine: Intel Core i5-1038NG7 @ 2.0 GHz (4 cores, 8 threads, Ice Lake), 16 GB, macOS 26.5.2
   (x86_64), on mains power. Laptop timings drift by about 5% between runs; the medians are
   steadier than the totals.
