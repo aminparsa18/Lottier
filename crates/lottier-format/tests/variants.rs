@@ -889,3 +889,43 @@ fn precomp_cycles_are_broken() {
         .count();
     assert_eq!(refs, 2);
 }
+
+/// Warnings about references name the first layer or asset they happened on, by its index in the
+/// file (`null` elements count), however the parser stores the paths.
+#[test]
+fn reference_warnings_name_the_first_place() {
+    let c = parse_json(
+        br#"{"w":10,"h":10,"fr":30,"ip":0,"op":60,
+        "assets":[
+            {"id":"b","layers":[null,{"ty":3,"ks":{},"ind":7},{"ty":3,"ks":{},"ind":2},
+                {"ty":3,"ks":{},"ind":7,"parent":99},{"ty":3,"ks":{},"ind":2}]},
+            {"id":"a","layers":[{"ty":0,"ks":{},"refId":"b"}]},
+            {"id":"b","layers":[]},
+            {"id":"a","layers":[]},
+            {"id":"b","layers":[]}],
+        "layers":[null,{"ty":0,"ks":{},"refId":"a","ind":1,"parent":2},
+            {"ty":3,"ks":{},"ind":2,"parent":1},{"ty":0,"ks":{},"refId":"b"},
+            {"ty":2,"ks":{},"refId":"a"},{"ty":0,"ks":{},"refId":"none"},
+            {"ty":3,"ks":{},"tt":1,"tp":50}]}"#,
+        &LoadOptions::default(),
+    )
+    .unwrap();
+    let got: Vec<_> = c
+        .report
+        .warnings
+        .iter()
+        .map(|w| (w.kind, w.path.as_str(), w.count))
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (WarningKind::DuplicateAssetId, "assets[2]", 3),
+            (WarningKind::WrongAssetKind, "layers[4]", 1),
+            (WarningKind::MissingAsset, "layers[5]", 1),
+            (WarningKind::MissingMatte, "layers[6]", 1),
+            (WarningKind::DuplicateLayerIndex, "assets[0].layers[3]", 2),
+            (WarningKind::MissingParent, "assets[0].layers[3]", 1),
+            (WarningKind::ParentCycle, "layers[2]", 1),
+        ]
+    );
+}

@@ -258,17 +258,25 @@ impl Read for LayerList {
             Kind::Array => {}
             _ => return Err(r.wrong_type("expected an array of layers")),
         }
-        let mut items: Vec<(Layer, LayerLinks)> = Vec::new();
+        let list = cx.links.lists.len();
+        let path = cx.path_string();
+        cx.links.lists.push(path);
+        // Straight into the arena: layer lists never nest (a precomposition's is in its asset),
+        // so a list's layers are contiguous.
+        let start = cx.layers.len();
+        let mut index = 0;
         elements(cx, r, |cx, r| {
-            items.extend(read::<Option<LayerWithLinks>>(cx, r)?.map(|l| (l.0, l.1)));
+            if let Some(LayerWithLinks(layer, mut links)) = read(cx, r)? {
+                links.list = list;
+                links.index = index;
+                cx.layers.push(layer);
+                cx.links.layers.push(links);
+            }
+            index += 1;
             Ok(())
         })?;
-        let start = u32::try_from(cx.layers.len()).unwrap_or(u32::MAX);
-        let len = u32::try_from(items.len()).unwrap_or(u32::MAX);
-        for (layer, links) in items {
-            cx.layers.push(layer);
-            cx.links.push(links);
-        }
+        let len = u32::try_from(cx.layers.len() - start).unwrap_or(u32::MAX);
+        let start = u32::try_from(start).unwrap_or(u32::MAX);
         Ok(LayerList(LayerRange { start, len }))
     }
 }
@@ -280,7 +288,6 @@ impl Read for LayerWithLinks {
         expect_object(r, "expected a layer")?;
         cx.count(Limit::Layers, 1)?;
         let mut l = RawLayer::default();
-        l.links.path = cx.path_string();
         fields(cx, r, |cx, r, key| {
             match key {
                 "ty" => l.ty = read(cx, r)?,
