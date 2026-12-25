@@ -9,22 +9,17 @@ use super::{Ctx, Key, Read};
 use crate::model::Color;
 use crate::report::WarningKind;
 
-/// Converts a JSON number to `f32`, rejecting values that do not fit (infinity).
-pub(crate) fn finite(cx: &mut Ctx, v: f64) -> Result<f32> {
-    let f = v as f32;
-    if f.is_finite() {
-        Ok(f)
+/// Reads a number (the reader is at it) as an `f32`, rejecting one that does not fit.
+#[inline]
+pub(crate) fn number_f32(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<f32> {
+    if let Some(v) = r.short_f32() {
+        return Ok(v);
+    }
+    let v = r.number()?.to_f32();
+    if v.is_finite() {
+        Ok(v)
     } else {
         Err(cx.invalid("number out of range"))
-    }
-}
-
-/// A JSON number as an `f32`.
-pub(crate) fn num_f32(cx: &mut Ctx, n: Num) -> Result<f32> {
-    match n {
-        Num::Int(v) => Ok(v as f32),
-        Num::UInt(v) => Ok(v as f32),
-        Num::Float(v) => finite(cx, v),
     }
 }
 
@@ -41,10 +36,7 @@ fn num_string(n: Num) -> String {
 /// exporters write for scalar values.
 pub(crate) fn f32_value(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<f32> {
     match r.kind()? {
-        Kind::Number => {
-            let n = r.number()?;
-            num_f32(cx, n)
-        }
+        Kind::Number => number_f32(cx, r),
         Kind::Bool => Ok(if r.bool()? { 1.0 } else { 0.0 }),
         Kind::Array => {
             r.begin_array()?;
@@ -209,21 +201,14 @@ impl Numbers {
             let next = r.peek();
             let start = r.offset();
             if self.len < 4 && matches!(next, Some(b'-' | b'0'..=b'9')) {
-                let num = match r.number() {
-                    Ok(num) => num,
-                    Err(e) => {
-                        // Off the fast path: the error names the element.
+                let v = match r.short_f32() {
+                    Some(v) => v,
+                    None => {
+                        // Off the fast path: an error names the element.
                         cx.push_index(i);
-                        return Err(e);
-                    }
-                };
-                let v = match num {
-                    Num::Int(v) => v as f32,
-                    Num::UInt(v) => v as f32,
-                    Num::Float(v) if (v as f32).is_finite() => v as f32,
-                    Num::Float(v) => {
-                        cx.push_index(i);
-                        at!(cx, start, finite(cx, v))
+                        let v = at!(cx, start, number_f32(cx, r));
+                        cx.pop();
+                        v
                     }
                 };
                 self.push(v);
@@ -247,8 +232,8 @@ impl Numbers {
 pub(crate) fn numbers(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Numbers> {
     match r.kind()? {
         Kind::Number => {
-            let n = r.number()?;
-            Ok(Numbers::one(num_f32(cx, n)?))
+            let v = number_f32(cx, r)?;
+            Ok(Numbers::one(v))
         }
         Kind::Array => {
             r.begin_array()?;

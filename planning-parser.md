@@ -274,6 +274,15 @@ model changes are approved. C8 and C1 touch only reader code and could start bef
   converting straight to `f32` where the result is the same as through `f64` (every number ends
   up as `f32`; the conversion must stay exact, so compare against the current path on every
   corpus number and in a property test).
+  **✅ Done (2026-12-25):** `Reader::short_f32` reads a plain number of up to 9 digits with a
+  significand below 2^24 straight to an `f32`, multiplying by a power of ten instead of dividing;
+  everything else, errors included, falls back to `number`. Per-file median 0.960, total 0.918
+  against main. The product rounds to the same `f32` as the exact division for every significand
+  below 2^24 at every scale up to 10^-9 (all checked once; a sample is in the unit tests). Same
+  result as before on 194,325 inputs; both fuzz targets clean for 60 s. Of the corpus's 3.0 million
+  numbers, 42% are integers and 47% have exactly three decimals, so reading eight digits at a time
+  gained nothing in a separate loop benchmark, nor did a special case for three decimals; neither
+  was tried in the reader.
 - **C9. Point pairs:** `plain_pair` (the `[x, y]` fast path for path vertices and tangents) is
   4.2%: a combined scanner for two numbers, or reading a whole point array in one loop.
 
@@ -343,6 +352,7 @@ Every attempted change, kept or reverted. Ratios are new/old; below 1 is faster.
 | 2026-12-25 | B4: swap, `parse_json` on the reader, serde_json removed (`--ab main`, battery, load 3.5-3.9) | 0.875 (0.825-0.926) | 0.786 | yes |
 | 2026-12-25 | C1: 32-byte string scan, base64 through shifted tables, `p` borrowed (`--ab main`, mains, load 3-4) | 0.997 (0.988-1.006) | 0.976 (noise) | yes: see the next row |
 | 2026-12-25 | C1, only the 21 files with embedded images (9 rounds, load 2.8) | 0.762 (0.663-0.861) | 0.679 (0.588-0.770) | yes |
+| 2026-12-25 | C8: short numbers read straight to `f32` (`--ab main`, mains, load 2.2-2.5) | 0.960 (0.928-0.992) | 0.918 (0.875-0.960) | yes |
 
 Don't retry the reverted ones without a new reason: allocation and path bookkeeping are not
 where the time goes.

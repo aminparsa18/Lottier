@@ -412,6 +412,25 @@ the last serde_json commit, `b0ec150`) and `20261225-191155/` (whole corpus), no
 
 rlottie and tlottie were not timed again; the three-way numbers above are from before C1.
 
+### Number parsing (2026-12-25, C8)
+
+![Parse speed of the whole corpus, main against C8](images/parse-c8.svg)
+
+Short plain numbers are read straight to an `f32`; the rest go through the general path as before.
+`cargo xtask bench-compare --ab main` (main includes C1), mains power, 3 rounds, best time per
+file, load average 2.2-2.5 (busier than the ±1.5% of planning-parser.md §3). Report:
+`out/bench-compare/20261225-192256/`, not committed.
+
+| | Total (530 files) | Per-file median new / old (95% interval) | Total ratio (95% interval) | Verdict |
+|---|---:|---:|---:|---|
+| new / old | 146.3 → 134.2 ms | 0.960 (0.928-0.992) | 0.918 (0.875-0.960) | faster |
+
+By size, new / old: under 10 KB 0.968, 10-100 KB 0.958, 100 KB-1 MB 0.938, 1 MB and over 0.947.
+The seven files that looked slowest (1.13-1.19x) were timed again with 15 rounds: 0.96-1.00x, so
+that was noise. So are the chart's two "slower" bars: over 15 rounds (`20261225-192729/`)
+`bm_ronda.json`, the median file of 1 MB and over, is 0.90x and `skottie-invert-effect.json` 0.98x.
+rlottie and tlottie are timed again when Phase C is done.
+
 ### What a full switch would take (done: B1-B4)
 
 1. ✅ Done (B1, section above). Port the rest: text documents, animators and selectors (`text.rs`, about 380 lines of

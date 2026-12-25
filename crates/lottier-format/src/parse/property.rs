@@ -13,7 +13,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use super::prim::{
-    Numbers, bool_value, color_from, f32_value, finite, hex_color, num_f32, numbers, opt_f32,
+    Numbers, bool_value, color_from, f32_value, hex_color, number_f32, numbers, opt_f32,
     opt_numbers,
 };
 use super::reader::{Kind, Num, Reader, Result};
@@ -203,11 +203,7 @@ impl PropValue for GradientRaw {
             let start = r.value_start();
             // Fast path, as in `Numbers::read_rest`: a plain number needs no path step.
             let v = if matches!(r.peek(), Some(b'-' | b'0'..=b'9')) {
-                match r.number()? {
-                    Num::Int(v) => v as f32,
-                    Num::UInt(v) => v as f32,
-                    Num::Float(v) => at!(cx, start, finite(cx, v)),
-                }
+                at!(cx, start, number_f32(cx, r))
             } else {
                 at!(cx, start, f32_value(cx, r))
             };
@@ -315,23 +311,16 @@ fn points(cx: &mut Ctx, r: &mut Reader<'_>, out: &mut Vec<Vec2>) -> Result<()> {
         }
         cx.push_index(i);
         let start = r.value_start();
-        // Fast path: a plain `[x, y]` of two numbers.
-        if let Some((x, y)) = r.plain_pair()? {
-            let fits = |n: Num| match n {
-                Num::Float(v) => (v as f32).is_finite(),
-                _ => true,
-            };
-            if fits(x) && fits(y) {
-                cx.pop();
-                if out.len() >= cx.points_left() {
-                    return Err(cx.limit(Limit::PathPoints));
-                }
-                out.push(Vec2::new(num_f32(cx, x)?, num_f32(cx, y)?));
-                i += 1;
-                continue;
+        // Fast path: a plain `[x, y]` of two numbers. (One too large for an `f32` is read the slow
+        // way, so the error names it.)
+        if let Some((x, y)) = r.plain_pair() {
+            cx.pop();
+            if out.len() >= cx.points_left() {
+                return Err(cx.limit(Limit::PathPoints));
             }
-            // Too large for an `f32`: read it again the slow way, so the error names the number.
-            r.rewind(start);
+            out.push(Vec2::new(x, y));
+            i += 1;
+            continue;
         }
         let p = at!(cx, start, opt_numbers(cx, r));
         cx.pop();
@@ -452,8 +441,7 @@ fn vec2(n: &Numbers) -> Vec2 {
 fn keyframe_value<T: PropValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Option<T>> {
     match r.kind()? {
         Kind::Number => {
-            let n = r.number()?;
-            let v = num_f32(cx, n)?;
+            let v = number_f32(cx, r)?;
             number_value(cx, v).map(Some)
         }
         Kind::String => {
@@ -473,8 +461,7 @@ fn keyframe_value<T: PropValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Opti
             let start = r.value_start();
             let v = match r.kind()? {
                 Kind::Number => {
-                    let n = r.number()?;
-                    let n = at!(cx, start, num_f32(cx, n));
+                    let n = at!(cx, start, number_f32(cx, r));
                     cx.pop();
                     return T::read_seq(cx, r, n).map(Some);
                 }
@@ -690,8 +677,7 @@ fn sort_track<T: Clone>(t: &mut Track<T>) {
 pub(crate) fn k_value<T: PropValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Property<T>> {
     match r.kind()? {
         Kind::Number => {
-            let n = r.number()?;
-            let v = num_f32(cx, n)?;
+            let v = number_f32(cx, r)?;
             number_value(cx, v).map(Property::Static)
         }
         Kind::String => {
@@ -717,8 +703,7 @@ pub(crate) fn k_value<T: PropValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<
             let start = r.value_start();
             match r.kind()? {
                 Kind::Number => {
-                    let n = r.number()?;
-                    let n = at!(cx, start, num_f32(cx, n));
+                    let n = at!(cx, start, number_f32(cx, r));
                     cx.pop();
                     T::read_seq(cx, r, n).map(Property::Static)
                 }
