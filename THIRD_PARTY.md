@@ -18,3 +18,4 @@ Rules:
 | Project | Licence | What was adapted | Where in Lottier |
 |---|---|---|---|
 | [tlottie](https://github.com/dkaraush/tlottie) | MIT | Denial-of-service test cases for parsing (JSON generators and scenarios from `src/tests/dos.rs`), ported with adjusted sizes | `crates/lottier-format/tests/dos.rs` |
+| [gjson.rs](https://github.com/tidwall/gjson.rs) | MIT | String scanning that checks 8 bytes per step against a byte-class table (`scan_string`), rewritten on safe chunks and used only for long strings | `crates/lottier-format/src/parse/reader.rs` (`plain_run`; prototype) |

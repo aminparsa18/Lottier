@@ -478,3 +478,7 @@ fn build<E: de::Error>(cx: &mut Ctx, r: RawLayer) -> Result<LayerWithLinks, E> {
     };
     Ok(LayerWithLinks(layer, r.links))
 }
+
+#[cfg(feature = "bench-internals")]
+#[path = "proto_layer.rs"]
+mod rd;

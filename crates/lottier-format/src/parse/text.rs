@@ -382,3 +382,7 @@ super::parse_map!(
     Glyph,
     GlyphData,
 );
+
+#[cfg(feature = "bench-internals")]
+#[path = "proto_text.rs"]
+mod rd;

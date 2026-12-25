@@ -694,3 +694,7 @@ fn color(cx: &mut Ctx, p: Option<Property<Vector>>) -> Property<Color> {
         None => Property::Static(Color::BLACK),
     }
 }
+
+#[cfg(feature = "bench-internals")]
+#[path = "proto_shape.rs"]
+mod rd;

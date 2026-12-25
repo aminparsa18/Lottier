@@ -9,6 +9,8 @@ repository.workspace = true
 [features]
 default = ["std"]
 std = []
+# Prototype JSON reader, exposed only to its benchmark (`cargo bench --features bench-internals`).
+bench-internals = []
 
 [lints]
 workspace = true
@@ -23,6 +25,15 @@ divan = "0.1.21"
 # Reads corpus/manifest.toml in the parse benchmark (already used by xtask).
 toml = "1"
 
+[[test]]
+name = "reader_equivalence"
+required-features = ["bench-internals"]
+
 [[bench]]
 name = "parse"
 harness = false
+
+[[bench]]
+name = "reader_proto"
+harness = false
+required-features = ["bench-internals"]

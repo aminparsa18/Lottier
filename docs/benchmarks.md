@@ -164,6 +164,161 @@ divan after the pass (fastest; medians on a busy machine are less reliable): `co
 `sample/median` 72.7 µs (was 80.2), `sample/smallest` 2.72 µs (was 2.90),
 `sample/text_heavy` 1.29 ms (was 1.39), `sample/shape_heavy` 3.29 ms (was 3.59).
 
+## Hand-written reader prototype (2026-12-25, branch `json-reader-proto`)
+
+The question (D6): would a hand-written JSON reader be worth replacing serde_json for? Before
+rewriting the parser, a prototype reader (`parse/reader.rs`) and a port of only the hottest
+path, properties and keyframes (`parse/proto.rs`), were measured against the current serde
+path on the same input.
+
+Method: every `f32`, `Vec2`, `Vector` and `Bezier` property in the corpus was extracted as a
+standalone snippet (`benches/reader_proto_snippets.py`; 132,246 snippets, 22.6 MB). Each
+snippet is parsed by both paths into the same model with the same `Ctx` (limits, JSON path,
+warnings, features), and the results are compared: **all 132,246 give identical results**
+(property, point buffer, warnings, features, slots). Then both paths parse all snippets,
+alternately, 7 rounds, best time kept
+(`cargo bench -p lottier-format --features bench-internals --bench reader_proto`).
+
+| Step | f32 | Vec2 | Vector | Bezier | All properties |
+|---|---:|---:|---:|---:|---:|
+| reader, same structure as the serde visitors | 0.83 | 0.91 | 0.97 | 1.00 | 0.96 |
+| ...numbers read in one pass | 0.88 | 0.83 | 0.82 | 0.91 | 0.89 |
+| ...plain `[x, y]` points read in one step | 0.87 | 0.81 | 0.88 | 0.72 | 0.77 |
+| ...plain numbers in arrays without a path step | **0.81** | **0.75** | **0.77** | **0.71** | **0.74** |
+
+(Time of the reader path divided by the serde path; below 1 is faster.)
+
+What it shows:
+
+- **Replacing the tokenizer alone gains little** (first row: 4%). serde_json's number and
+  string reading is fast, and its visitor calls are mostly inlined away.
+- **The gain comes from fast paths for Lottie's common shapes**, which a peek-based reader makes
+  cheap: a plain `[x, y]` point or a plain number in an array is read in one step, skipping the
+  general machinery (type dispatch, the `Numbers` buffer, a JSON-path step per element). The
+  general code still handles everything else, and the path is still recorded where an error or
+  warning can happen, so results stay identical.
+- Properties are about 70% of whole-file parse time, which projected about 19% off whole-file
+  parsing. The whole-file measurement below replaces that projection.
+
+### Whole files (2026-12-25, second session)
+
+To measure instead of project, the rest of the parser was ported to the reader enough to parse
+whole files: root, assets, layers, transforms, masks, effects, layer styles, shapes, positions and
+gradients (`parse/proto_root.rs`, `proto_asset.rs`, `proto_layer.rs`, `proto_shape.rs`; each is a
+child module of the serde visitor's file, so both paths fill the same raw records and call the same
+`build` and validation code). Text, fonts, glyphs and slots are not ported; files with them are
+left out (99 of 531).
+
+Method: `reader_proto` now also parses every manifest file with the real parser
+(`parse_json`, serde_json) and with the reader (`__proto::parse_file`), checks the results are
+identical (the whole `Composition`, feature report and warnings included), then times both per
+file, alternately, keeping the best time of each (at least 3 and up to 200 pairs per file). Each
+configuration below was run 3 times and the best time per file across runs was kept, since the
+machine was busy (load average 4-5).
+
+**Result: all 431 files the reader reads give an identical model** (1 more is rejected by both).
+
+| | serde (real parser) | reader | reader / serde |
+|---|---:|---:|---:|
+| Total, 431 files | 185.9 ms | 147.9 ms | **0.80** |
+| Per-file median | | | **0.88** (p10 0.75, p90 0.95) |
+| under 10 KB (170 files), median | | | 0.90 |
+| 10-100 KB (203), median | | | 0.86 |
+| 100 KB-1 MB (51), median | | | 0.81 |
+| 1 MB and over (7), median | | | 0.75 |
+| shape-heavy (`loading.json`) | 3,674 µs | 2,781 µs | 0.76 |
+| largest without images (`monster.json`) | 25,721 µs | 17,321 µs | 0.67 |
+| median file (`skottie-invert-effect.json`) | 71 µs | 64 µs | 0.90 |
+| 145 embedded JPEGs (`issue_1403.json`) | 13,319 µs | 14,449 µs | 1.08 |
+
+The reader is slower on 10 of 431 files, mostly files with long base64 strings, where serde_json's
+string scanning is still faster than ours. A single later run on a busier machine (load average
+5+) gave total 0.85 and median 0.94: the gain is real but its size moves with machine load, so
+take **12-20% off whole-file parsing** as the measured range. Against the per-file medians after
+the first speed pass (1.13x rlottie, 1.26x tlottie), 0.88 would put Lottier at about 0.99x
+rlottie and 1.11x tlottie: level with rlottie, still behind tlottie (which reads less).
+
+### Ideas from gjson.rs (MIT)
+
+Both were measured on snippets and on whole files, old and new builds run alternately (3 rounds,
+best time per file).
+
+| Idea | Snippets | Whole files | Kept |
+|---|---|---|---|
+| (a) string runs checked 8 bytes per step with a byte-class table (safe `as_chunks`, no `unsafe`), on every string | within noise | total -3.5%, but per-file median +2.8% | no |
+| (a) the same, only after a string has run 16 plain bytes (short keys stay in the byte loop) | within noise | total -6.6%, per-file median unchanged; `issue_1403.json` 19.5 -> 13.6 ms | **yes** (credited in THIRD_PARTY.md) |
+| (b) "squash": skip unknown arrays and objects by tracking only quotes and brackets | within noise | per-file median +0.8%, total -1.8% (serde's own time moved -3% in the same runs: noise) | **no**, removed |
+
+Snippet strings average 4 bytes (keys like `"k"`), so (a) can only show on whole files, where 24%
+of all bytes are in strings longer than 64 bytes (base64 images, expressions).
+
+**(b) is a behaviour change**, and that is a decision, not only a speed question: squash does not
+look inside skipped values, so malformed JSON there (`[1 2]`, `{"a" 1}`, `[1,]`, `{,}`, mismatched
+brackets) would be accepted instead of rejected, against D9 ("strict on structure"), and Lottier
+would accept files serde_json, lottie-web's `JSON.parse` and rlottie's RapidJSON reject. Lottie
+readers read almost every key, so there is little to skip in real files, and it measured no gain.
+Recommendation: don't adopt it.
+
+### Differential fuzzing
+
+`fuzz/fuzz_targets/differential.rs` parses the same bytes with both paths (fuzz limits) and
+fails if they disagree on Ok vs Err, on the whole model when both succeed, or on which limit was
+hit. Error messages, paths and offsets of syntax errors are not compared yet (serde_json's wording
+and its line/column offsets differ from the reader's byte offsets; a switch would decide which to
+keep, then compare those too). Since B1 no input is skipped.
+
+Within seconds it found a disagreement the 132,246 snippets had missed: a keyframe that triggers
+a warning when added to its track got the warning path `ks.k[1]` on the reader and `ks.k` on the
+serde path (the reader added the keyframe before taking its index off the path). Fixed. A 3-minute
+run after the fix (1.02 million inputs, seeded with `tests/fixtures` and `fuzz/seeds`) found
+nothing more. Before a switch it should run for hours, with a structured generator as
+`parse_json` has, and in CI next to the other targets.
+
+### Every file: text, fonts, glyphs and slots ported (2026-12-25, B1)
+
+`parse/proto_text.rs` (text data, documents, animators, selectors, styles, fonts, glyphs) and
+slots in `proto_root.rs` (the reader hands out the raw slice of `p`, as serde_json's `RawValue`
+did) complete the port, so the reader now reads every corpus file and `FileResult::Unsupported`
+is gone. `tests/reader_equivalence.rs` compares both paths on every fixture and on 39 text, font,
+glyph and slot edge cases, with default and tight limits.
+
+**Result: all 530 files that load give an identical model on both paths** (the 1 intended
+rejection is rejected by both). Two runs, machine load 7 then 2.6; second run shown, the first
+was within 0.015 on every line:
+
+| | serde (real parser) | reader | reader / serde |
+|---|---:|---:|---:|
+| Total, 530 files | 212.6 ms | 170.8 ms | **0.80** |
+| Per-file median | | | **0.88** (p10 0.78, p90 0.94) |
+| under 10 KB (195 files), median | | | 0.88 |
+| 10-100 KB (260), median | | | 0.86 |
+| 100 KB-1 MB (68), median | | | 0.88 |
+| 1 MB and over (7), median | | | 0.73 |
+| text, fonts, glyphs or slots (98 files) | | | median 0.89, total 0.87, worst 1.03 |
+| none of those (432 files) | | | median 0.87, total 0.80 |
+| 145 embedded JPEGs (`issue_1403.json`) | 13,504 µs | 15,386 µs | 1.14 |
+
+Text files gain about as much as the rest: their time is mostly glyph shapes, which already used
+the ported shape reader. A 5-minute differential fuzz run (2.1 million inputs, seeded with
+`tests/fixtures` and `fuzz/seeds`), no longer skipping text inputs, found no disagreement.
+
+### What a full switch would take
+
+1. ✅ Done (B1, section above). Port the rest: text documents, animators and selectors (`text.rs`, about 380 lines of
+   visitors), fonts, glyphs (`chars`, whose shapes reuse the shape reader) and slots (the reader
+   can hand out the raw slice for `p`, so `RawValue` is not needed). About one session.
+2. Errors: decide messages and offsets (the reader has exact byte offsets, so the line/column
+   conversion goes away), make the differential target compare them, port the malformed-input
+   and limit tests to run on both paths. About one session.
+3. Fuzz the differential target for hours, then swap `parse` to the reader, delete the serde
+   visitors and drop `serde` and `serde_json` from `lottier-format` (`Ctx`'s helpers are generic
+   over `de::Error` today; they would take the reader's error type). A new ADR superseding
+   ADR 0001 (D6). About one session, including review.
+
+So about **three sessions**, and afterwards Lottier owns a JSON reader: a parser for untrusted
+input with no outside maintainers. It is about 800 lines, safe Rust, no `unsafe`, already fuzzed,
+and simpler than the visitor code it would replace.
+
 ## divan benchmarks
 
 `cargo bench -p lottier-format --bench parse` runs:

@@ -151,7 +151,7 @@ pub(crate) enum Word {
 }
 
 impl Word {
-    fn new(s: &str) -> Self {
+    pub(crate) fn new(s: &str) -> Self {
         if s.len() <= Key::CAP {
             Self::Inline(Key::new(s))
         } else {
