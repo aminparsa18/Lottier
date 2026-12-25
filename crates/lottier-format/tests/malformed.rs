@@ -16,8 +16,10 @@
     clippy::expect_used
 )]
 
+mod common;
+use common::parse_json;
 use lottier_format::model::{LayerKind, Property, ShapeKind};
-use lottier_format::{Composition, Error, LoadOptions, WarningKind, parse_json};
+use lottier_format::{Composition, Error, LoadOptions, WarningKind};
 
 fn parse(json: &str) -> Result<Composition, Error> {
     parse_json(json.as_bytes(), &LoadOptions::default())
@@ -340,4 +342,19 @@ fn three_d_keys() {
         "",
     ));
     assert_eq!(c.layers[0].transform.rotation, Property::Static(30.0));
+}
+
+/// Found by comparing the two parsers (planning-parser.md, B2): a legacy text document (`t.d`
+/// without `k`) with a key Lottier does not read left that key's value unread, so the next key
+/// failed with a syntax error.
+#[test]
+fn legacy_text_document_with_unknown_keys() {
+    let layer = r#"{"ty":5,"ind":1,"ip":0,"op":30,"st":0,"ks":{},"t":{"d":{"t":"Hi","xyz":[1,{"a":2}],"s":12,"q":null}}}"#;
+    let c = ok(&doc(layer, ""));
+    let LayerKind::Text(t) = &c.layers[0].kind else {
+        panic!("not a text layer");
+    };
+    assert_eq!(t.documents.len(), 1);
+    assert_eq!(t.documents[0].document.text, "Hi");
+    assert_eq!(t.documents[0].document.size, 12.0);
 }

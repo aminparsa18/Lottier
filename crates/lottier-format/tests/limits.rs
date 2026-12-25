@@ -9,7 +9,9 @@
     clippy::expect_used
 )]
 
-use lottier_format::{Error, Limit, LoadOptions, parse_json};
+mod common;
+use common::parse_json;
+use lottier_format::{Error, Limit, LoadOptions};
 
 fn doc(layers: &str, extra: &str) -> String {
     format!(r#"{{"v":"5.7.4","fr":30,"ip":0,"op":60,"w":100,"h":100{extra},"layers":[{layers}]}}"#)

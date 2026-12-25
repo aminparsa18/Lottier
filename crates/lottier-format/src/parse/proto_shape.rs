@@ -106,51 +106,61 @@ impl Read for Shape {
     }
 }
 
+/// Reads a value into `slot`. Its temporaries live in this small frame, not in `read_key`'s,
+/// which is on every level of shape-group recursion: in debug builds each match arm's
+/// temporaries would otherwise take their own stack slots there (about 1 KB per level).
+/// Inlined in release builds, where that does not happen.
+#[inline]
+fn put<T: Read>(cx: &mut Ctx, r: &mut Reader<'_>, slot: &mut T) -> Result<()> {
+    *slot = read(cx, r)?;
+    Ok(())
+}
+
 fn read_key(cx: &mut Ctx, r: &mut Reader<'_>, key: &str, s: &mut RawShape) -> Result<()> {
     match key {
-        "ty" => s.ty = read(cx, r)?,
-        "nm" => s.name = read(cx, r)?,
-        "mn" => s.match_name = read(cx, r)?,
-        "hd" => s.hidden = read(cx, r)?,
-        "bm" => s.blend_mode = read(cx, r)?,
+        "ty" => put(cx, r, &mut s.ty)?,
+        "nm" => put(cx, r, &mut s.name)?,
+        "mn" => put(cx, r, &mut s.match_name)?,
+        "hd" => put(cx, r, &mut s.hidden)?,
+        "bm" => put(cx, r, &mut s.blend_mode)?,
         "it" => {
             cx.enter()?;
             let list: Option<ShapeList> = read(cx, r)?;
             cx.leave();
             s.items = list.map(|l| l.0);
         }
-        "ks" => s.path = read(cx, r)?,
-        "closed" => s.closed = read(cx, r)?,
-        "d" => s.d = read(cx, r)?,
-        "p" => s.p = read(cx, r)?,
-        "s" => s.s = read(cx, r)?,
-        "e" => s.e = read(cx, r)?,
-        "c" => s.c = read(cx, r)?,
-        "a" => s.a = read(cx, r)?,
-        "r" => s.r = read(cx, r)?,
-        "or" => s.or = read(cx, r)?,
-        "o" => s.o = read(cx, r)?,
-        "w" => s.w = read(cx, r)?,
-        "h" => s.h = read(cx, r)?,
-        "os" => s.os = read(cx, r)?,
-        "ir" => s.ir = read(cx, r)?,
-        "is" => s.is = read(cx, r)?,
-        "pt" => s.pt = read(cx, r)?,
-        "sk" => s.sk = read(cx, r)?,
-        "sa" => s.sa = read(cx, r)?,
-        "rx" => s.rx = read(cx, r)?,
-        "ry" => s.ry = read(cx, r)?,
-        "rz" => s.rz = read(cx, r)?,
-        "sy" => s.sy = read(cx, r)?,
-        "lc" => s.lc = read(cx, r)?,
-        "lj" => s.lj = read(cx, r)?,
-        "m" => s.m = read(cx, r)?,
-        "mm" => s.mm = read(cx, r)?,
-        "t" => s.t = read(cx, r)?,
-        "ml" => s.ml = read(cx, r)?,
-        "ml2" => s.ml2 = read(cx, r)?,
-        "g" => s.g = read(cx, r)?,
-        "tr" => s.tr = read(cx, r)?,
+        "ks" => put(cx, r, &mut s.path)?,
+        "closed" => put(cx, r, &mut s.closed)?,
+        "d" => put(cx, r, &mut s.d)?,
+        "p" => put(cx, r, &mut s.p)?,
+        "s" => put(cx, r, &mut s.s)?,
+        "e" => put(cx, r, &mut s.e)?,
+        "c" => put(cx, r, &mut s.c)?,
+        "a" => put(cx, r, &mut s.a)?,
+        "r" => put(cx, r, &mut s.r)?,
+        "or" => put(cx, r, &mut s.or)?,
+        "o" => put(cx, r, &mut s.o)?,
+        "w" => put(cx, r, &mut s.w)?,
+        "h" => put(cx, r, &mut s.h)?,
+        "os" => put(cx, r, &mut s.os)?,
+        "ir" => put(cx, r, &mut s.ir)?,
+        "is" => put(cx, r, &mut s.is)?,
+        "pt" => put(cx, r, &mut s.pt)?,
+        "sk" => put(cx, r, &mut s.sk)?,
+        "sa" => put(cx, r, &mut s.sa)?,
+        "rx" => put(cx, r, &mut s.rx)?,
+        "ry" => put(cx, r, &mut s.ry)?,
+        "rz" => put(cx, r, &mut s.rz)?,
+        "sy" => put(cx, r, &mut s.sy)?,
+        "lc" => put(cx, r, &mut s.lc)?,
+        "lj" => put(cx, r, &mut s.lj)?,
+        "m" => put(cx, r, &mut s.m)?,
+        "mm" => put(cx, r, &mut s.mm)?,
+        "t" => put(cx, r, &mut s.t)?,
+        "ml" => put(cx, r, &mut s.ml)?,
+        "ml2" => put(cx, r, &mut s.ml2)?,
+        "g" => put(cx, r, &mut s.g)?,
+        "tr" => put(cx, r, &mut s.tr)?,
         _ => r.skip()?,
     }
     Ok(())

@@ -10,11 +10,17 @@ use core::fmt;
 
 use serde::de;
 
-/// Most nested arrays and objects a skipped value may have (as serde_json's limit).
-const MAX_SKIP_DEPTH: usize = 128;
+/// Arrays and objects the parser descends into may nest 127 deep; the 128th is an error, as
+/// serde_json's recursion limit. It keeps the parser's recursion off the end of the stack.
+/// Skipped values are walked without recursion and have no depth limit (as serde_json's
+/// `ignore_value`).
+const MAX_DEPTH: u32 = 128;
 
 /// Plain bytes read one at a time before a string counts as long (see `plain_run`).
 const LONG_STRING: usize = 16;
+
+/// serde_json's wording for a control character in a string (the reader keeps its messages).
+const CONTROL: &str = "control character (\\u0000-\\u001F) found while parsing a string";
 
 /// Bytes that end a plain run inside a string: `"`, `\` and control characters. (Indexing
 /// here runs at compile time, where a bad index is a build error, not a panic.)
@@ -63,10 +69,13 @@ pub(crate) enum ReadError {
         offset: usize,
         message: &'static str,
     },
-    /// A value of the wrong type, at a byte offset.
+    /// A value of the wrong type, at the byte offset where it starts.
     Type {
         offset: usize,
         message: &'static str,
+        /// What was found instead. (A `Kind`, not a string, keeps `ReadError` at 32 bytes:
+        /// every `Result` in the reader carries it.)
+        found: Kind,
     },
     /// The error is stored in the parse context (`Ctx::fail`).
     Stored,
@@ -75,9 +84,12 @@ pub(crate) enum ReadError {
 impl fmt::Display for ReadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Syntax { offset, message } | Self::Type { offset, message } => {
-                write!(f, "{message} at byte {offset}")
-            }
+            Self::Syntax { offset, message } => write!(f, "{message} at byte {offset}"),
+            Self::Type {
+                offset,
+                message,
+                found,
+            } => write!(f, "{message}, found {} at byte {offset}", found.name()),
             Self::Stored => f.write_str("lottier error"),
         }
     }
@@ -113,25 +125,45 @@ pub(crate) enum Kind {
     Null,
 }
 
+impl Kind {
+    /// For messages: "expected X, found a string".
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Object => "an object",
+            Self::Array => "an array",
+            Self::String => "a string",
+            Self::Number => "a number",
+            Self::Bool => "a boolean",
+            Self::Null => "null",
+        }
+    }
+}
+
 pub(crate) struct Reader<'a> {
     text: &'a str,
     pos: usize,
+    /// Arrays and objects entered with `begin_array` / `begin_object` and not yet closed.
+    depth: u32,
 }
 
 impl<'a> Reader<'a> {
     pub fn new(text: &'a str) -> Self {
-        Self { text, pos: 0 }
+        Self {
+            text,
+            pos: 0,
+            depth: 0,
+        }
     }
 
     fn bytes(&self) -> &'a [u8] {
         self.text.as_bytes()
     }
 
-    #[allow(dead_code)] // for error offsets once the whole parser uses the reader
     pub fn offset(&self) -> usize {
         self.pos
     }
 
+    #[cold]
     pub fn syntax(&self, message: &'static str) -> ReadError {
         ReadError::Syntax {
             offset: self.pos,
@@ -139,17 +171,61 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// A wrong-type error for the value the reader is at (callers have peeked it). A scalar
+    /// that is not even valid JSON (`tru`, `1.`, an unterminated string) is a syntax error
+    /// instead, as serde_json reads a scalar before judging its type. Containers are judged
+    /// by their first byte, as serde_json does, without looking inside.
+    #[cold]
     pub fn wrong_type(&self, message: &'static str) -> ReadError {
+        if !matches!(self.byte(), Some(b'{' | b'[')) {
+            let mut probe = Reader {
+                text: self.text,
+                pos: self.pos,
+                depth: 0,
+            };
+            // Numbers through `number`, which also rejects values too large for an `f64`.
+            let checked = if matches!(self.byte(), Some(b'-' | b'0'..=b'9')) {
+                probe.number().map(|_| ())
+            } else {
+                probe.skip()
+            };
+            if let Err(e @ ReadError::Syntax { .. }) = checked {
+                return e;
+            }
+        }
+        let found = match self.byte() {
+            Some(b'{') => Kind::Object,
+            Some(b'[') => Kind::Array,
+            Some(b'"') => Kind::String,
+            Some(b'-' | b'0'..=b'9') => Kind::Number,
+            Some(b't' | b'f') => Kind::Bool,
+            _ => Kind::Null,
+        };
         ReadError::Type {
             offset: self.pos,
             message,
+            found,
         }
     }
 
+    /// Goes back to `pos`, an earlier position at the same nesting depth (from `value_start`).
+    pub fn rewind(&mut self, pos: usize) {
+        self.pos = pos;
+    }
+
+    /// Where the next value starts (after whitespace).
+    #[inline]
+    pub fn value_start(&mut self) -> usize {
+        self.skip_ws();
+        self.pos
+    }
+
+    #[inline]
     fn byte(&self) -> Option<u8> {
         self.bytes().get(self.pos).copied()
     }
 
+    #[inline]
     fn skip_ws(&mut self) {
         while let Some(b' ' | b'\n' | b'\r' | b'\t') = self.byte() {
             self.pos += 1;
@@ -157,12 +233,14 @@ impl<'a> Reader<'a> {
     }
 
     /// Skips whitespace and returns the next byte without consuming it.
+    #[inline]
     pub fn peek(&mut self) -> Option<u8> {
         self.skip_ws();
         self.byte()
     }
 
     /// The kind of the next value.
+    #[inline]
     pub fn kind(&mut self) -> Result<Kind> {
         match self.peek() {
             Some(b'{') => Ok(Kind::Object),
@@ -171,8 +249,24 @@ impl<'a> Reader<'a> {
             Some(b'-' | b'0'..=b'9') => Ok(Kind::Number),
             Some(b't' | b'f') => Ok(Kind::Bool),
             Some(b'n') => Ok(Kind::Null),
-            Some(_) => Err(self.syntax("expected value")),
+            Some(_) => Err(self.not_a_value()),
             None => Err(self.syntax("EOF while parsing a value")),
+        }
+    }
+
+    /// No value starts here: "trailing comma" for `,]` and `,}` (which `next_element` lets
+    /// through to here), otherwise "expected value".
+    #[cold]
+    fn not_a_value(&self) -> ReadError {
+        let before = self.bytes().get(..self.pos).unwrap_or_default();
+        let prev = before
+            .iter()
+            .rev()
+            .find(|b| !matches!(b, b' ' | b'\n' | b'\r' | b'\t'));
+        if matches!(self.byte(), Some(b']' | b'}')) && prev == Some(&b',') {
+            self.syntax("trailing comma")
+        } else {
+            self.syntax("expected value")
         }
     }
 
@@ -189,10 +283,17 @@ impl<'a> Reader<'a> {
         let end = self.pos.saturating_add(word.len());
         if self.bytes().get(self.pos..end) == Some(word) {
             self.pos = end;
-            Ok(())
-        } else {
-            Err(self.syntax("expected ident"))
+            return Ok(());
         }
+        // Point at the first byte that differs, as serde_json does.
+        for &want in word {
+            match self.byte() {
+                Some(b) if b == want => self.pos += 1,
+                Some(_) => return Err(self.syntax("expected ident")),
+                None => return Err(self.syntax("EOF while parsing a value")),
+            }
+        }
+        Err(self.syntax("expected ident"))
     }
 
     pub fn null(&mut self) -> Result<()> {
@@ -208,49 +309,103 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Starts an object; read its keys with [`Reader::next_key`].
-    pub fn begin_object(&mut self) -> Result<()> {
-        self.expect(b'{', "expected `{`")
+    /// Counts one more open container; fails at the depth limit, at its opening bracket.
+    #[inline]
+    fn descend(&mut self) -> Result<()> {
+        if self.depth + 1 >= MAX_DEPTH {
+            return Err(self.syntax("recursion limit exceeded"));
+        }
+        self.depth += 1;
+        Ok(())
     }
 
-    /// The next key of an object, or `None` at its end. `first` must start `true`.
+    /// Starts an object; read its keys with [`Reader::next_key`].
+    #[inline]
+    pub fn begin_object(&mut self) -> Result<()> {
+        if self.peek() != Some(b'{') {
+            return Err(self.syntax("expected `{`"));
+        }
+        self.descend()?;
+        self.pos += 1;
+        Ok(())
+    }
+
+    /// The next key of an object and its `:`, or `None` at its end. `first` must start `true`.
     pub fn next_key(&mut self, first: &mut bool) -> Result<Option<Cow<'a, str>>> {
+        let key = self.next_key_only(first)?;
+        if key.is_some() {
+            self.colon()?;
+        }
+        Ok(key)
+    }
+
+    /// As [`Reader::next_key`] but leaves the `:` to [`Reader::colon`], so the caller can put
+    /// the key on the JSON path first (a missing `:` then reports the key, as serde_json does).
+    #[inline]
+    pub fn next_key_only(&mut self, first: &mut bool) -> Result<Option<Cow<'a, str>>> {
+        // Same checks and messages as serde_json's `MapAccess`.
         match self.peek() {
             Some(b'}') => {
                 self.pos += 1;
+                self.depth = self.depth.saturating_sub(1);
                 return Ok(None);
             }
             Some(b',') if !*first => {
                 self.pos += 1;
-                self.skip_ws();
+                match self.peek() {
+                    Some(b'"') => {}
+                    Some(b'}') => return Err(self.syntax("trailing comma")),
+                    Some(_) => return Err(self.syntax("key must be a string")),
+                    None => return Err(self.syntax("EOF while parsing a value")),
+                }
             }
-            _ if *first => {}
-            _ => return Err(self.syntax("expected `,` or `}`")),
+            Some(b'"') if *first => {}
+            Some(_) if *first => return Err(self.syntax("key must be a string")),
+            Some(_) => return Err(self.syntax("expected `,` or `}`")),
+            None => return Err(self.syntax("EOF while parsing an object")),
         }
         *first = false;
-        if self.byte() != Some(b'"') {
-            return Err(self.syntax("key must be a string"));
+        self.string().map(Some)
+    }
+
+    /// The `:` after a key read with [`Reader::next_key_only`]; returns where the value starts.
+    #[inline]
+    pub fn colon(&mut self) -> Result<usize> {
+        match self.peek() {
+            Some(b':') => {
+                self.pos += 1;
+                self.skip_ws();
+                Ok(self.pos)
+            }
+            Some(_) => Err(self.syntax("expected `:`")),
+            None => Err(self.syntax("EOF while parsing an object")),
         }
-        let key = self.string()?;
-        self.expect(b':', "expected `:`")?;
-        Ok(Some(key))
     }
 
     /// Starts an array; read its elements with [`Reader::next_element`].
+    #[inline]
     pub fn begin_array(&mut self) -> Result<()> {
-        self.expect(b'[', "expected `[`")
+        if self.peek() != Some(b'[') {
+            return Err(self.syntax("expected `[`"));
+        }
+        self.descend()?;
+        self.pos += 1;
+        Ok(())
     }
 
     /// Whether another element follows (the reader is then at it). `first` must start `true`.
+    #[inline]
     pub fn next_element(&mut self, first: &mut bool) -> Result<bool> {
         match self.peek() {
             Some(b']') => {
                 self.pos += 1;
+                self.depth = self.depth.saturating_sub(1);
                 Ok(false)
             }
+            // A `]` right after the `,` is reported by `kind` (as "trailing comma"), so the
+            // common path does not peek twice.
             Some(b',') if !*first => {
                 self.pos += 1;
-                *first = false;
                 Ok(true)
             }
             Some(_) if *first => {
@@ -277,7 +432,7 @@ impl<'a> Reader<'a> {
                     return Ok(Cow::Borrowed(s));
                 }
                 Some(b'\\') => return self.escaped_string(start).map(Cow::Owned),
-                Some(0..0x20) => return Err(self.syntax("control character in string")),
+                Some(0..0x20) => return Err(self.syntax(CONTROL)),
                 Some(_) => {
                     self.pos += 1;
                     if self.pos - start == LONG_STRING {
@@ -327,7 +482,7 @@ impl<'a> Reader<'a> {
                     self.pos += 1;
                     out.push(c);
                 }
-                Some(_) => return Err(self.syntax("control character in string")),
+                Some(_) => return Err(self.syntax(CONTROL)),
                 None => return Err(self.syntax("EOF while parsing a string")),
             }
         }
@@ -382,7 +537,14 @@ impl<'a> Reader<'a> {
             i += 1;
         }
         match b.get(i) {
-            Some(b'0') => i += 1,
+            Some(b'0') => {
+                i += 1;
+                // `01`: a leading zero followed by a digit (serde_json's "invalid number").
+                if let Some(b'0'..=b'9') = b.get(i) {
+                    self.pos = i;
+                    return Err(self.syntax("invalid number"));
+                }
+            }
             Some(b'1'..=b'9') => i = digits(i + 1),
             _ => {
                 self.pos = i;
@@ -395,7 +557,7 @@ impl<'a> Reader<'a> {
             let j = digits(i + 1);
             if j == i + 1 {
                 self.pos = j;
-                return Err(self.syntax("invalid number"));
+                return Err(self.no_digits());
             }
             i = j;
         }
@@ -408,7 +570,7 @@ impl<'a> Reader<'a> {
             let j = digits(i);
             if j == i {
                 self.pos = j;
-                return Err(self.syntax("invalid number"));
+                return Err(self.no_digits());
             }
             i = j;
         }
@@ -418,6 +580,15 @@ impl<'a> Reader<'a> {
             .get(start..i)
             .ok_or_else(|| self.syntax("invalid number"))?;
         Ok((text, integer))
+    }
+
+    /// No digit after `.` or the exponent: serde_json's message, which differs at the end.
+    fn no_digits(&self) -> ReadError {
+        if self.byte().is_none() {
+            self.syntax("EOF while parsing a value")
+        } else {
+            self.syntax("invalid number")
+        }
     }
 
     /// A number, read straight to its value in one pass over its digits.
@@ -435,7 +606,14 @@ impl<'a> Reader<'a> {
         let mut ndigits = 0u32;
         let mut scale = 0i32;
         match b.get(i) {
-            Some(b'0') => i += 1,
+            Some(b'0') => {
+                i += 1;
+                // `01`: a leading zero followed by a digit (serde_json's "invalid number").
+                if let Some(b'0'..=b'9') = b.get(i) {
+                    self.pos = i;
+                    return Err(self.syntax("invalid number"));
+                }
+            }
             Some(b'1'..=b'9') => {
                 while let Some(&c @ b'0'..=b'9') = b.get(i) {
                     if ndigits < 19 {
@@ -465,7 +643,7 @@ impl<'a> Reader<'a> {
             }
             if i == first {
                 self.pos = i;
-                return Err(self.syntax("invalid number"));
+                return Err(self.no_digits());
             }
         }
         let mut exp = 0i32;
@@ -490,7 +668,7 @@ impl<'a> Reader<'a> {
             }
             if i == first {
                 self.pos = i;
-                return Err(self.syntax("invalid number"));
+                return Err(self.no_digits());
             }
             if eneg {
                 exp = -exp;
@@ -544,7 +722,7 @@ impl<'a> Reader<'a> {
     /// and returns `None`.
     pub fn plain_pair(&mut self) -> Result<Option<(Num, Num)>> {
         let save = self.pos;
-        if self.peek() != Some(b'[') {
+        if self.peek() != Some(b'[') || self.depth + 1 >= MAX_DEPTH {
             return Ok(None);
         }
         self.pos += 1;
@@ -576,16 +754,13 @@ impl<'a> Reader<'a> {
     /// Skips one value of any kind, checking its syntax, without recursion.
     pub fn skip(&mut self) -> Result<()> {
         let mut depth = 0usize;
-        // `true` while inside an object (expecting keys), per open container: tracked as a bit
-        // set so skipping needs no allocation.
-        let mut in_object = [0u64; MAX_SKIP_DEPTH / 64 + 1];
+        // Per open container, whether it is an object (expecting keys).
+        let mut in_object = Frames::default();
         let mut first = true;
         loop {
             // Before a value (or a key inside an object).
             if depth > 0 {
-                let obj = in_object
-                    .get(depth / 64)
-                    .is_some_and(|w| w & (1 << (depth % 64)) != 0);
+                let obj = in_object.get(depth);
                 let close = if obj { b'}' } else { b']' };
                 match self.peek() {
                     Some(c) if c == close => {
@@ -599,17 +774,28 @@ impl<'a> Reader<'a> {
                     }
                     Some(b',') if !first => {
                         self.pos += 1;
+                        match self.peek() {
+                            Some(c) if c == close => return Err(self.syntax("trailing comma")),
+                            Some(b'"') => {}
+                            Some(_) if obj => return Err(self.syntax("key must be a string")),
+                            Some(_) => {}
+                            None => return Err(self.syntax("EOF while parsing a value")),
+                        }
                     }
-                    _ if first => {}
-                    _ => return Err(self.syntax("expected `,` or a closing bracket")),
+                    Some(_) if first => {
+                        if obj && self.byte() != Some(b'"') {
+                            return Err(self.syntax("key must be a string"));
+                        }
+                    }
+                    Some(_) if obj => return Err(self.syntax("expected `,` or `}`")),
+                    Some(_) => return Err(self.syntax("expected `,` or `]`")),
+                    None if obj => return Err(self.syntax("EOF while parsing an object")),
+                    None => return Err(self.syntax("EOF while parsing a list")),
                 }
                 first = false;
                 if obj {
-                    if self.peek() != Some(b'"') {
-                        return Err(self.syntax("key must be a string"));
-                    }
                     self.skip_string()?;
-                    self.expect(b':', "expected `:`")?;
+                    self.colon()?;
                 }
             }
             match self.kind()? {
@@ -617,16 +803,7 @@ impl<'a> Reader<'a> {
                     let obj = self.byte() == Some(b'{');
                     self.pos += 1;
                     depth += 1;
-                    if depth >= MAX_SKIP_DEPTH {
-                        return Err(self.syntax("recursion limit exceeded"));
-                    }
-                    if let Some(w) = in_object.get_mut(depth / 64) {
-                        if obj {
-                            *w |= 1 << (depth % 64);
-                        } else {
-                            *w &= !(1 << (depth % 64));
-                        }
-                    }
+                    in_object.set(depth, obj);
                     first = true;
                     continue;
                 }
@@ -677,7 +854,7 @@ impl<'a> Reader<'a> {
                         _ => return Err(self.syntax("invalid escape")),
                     }
                 }
-                Some(0..0x20) => return Err(self.syntax("control character in string")),
+                Some(0..0x20) => return Err(self.syntax(CONTROL)),
                 Some(_) => {
                     self.pos += 1;
                     if self.pos - start == LONG_STRING {
@@ -692,8 +869,52 @@ impl<'a> Reader<'a> {
     /// Fails unless only whitespace is left.
     pub fn end(&mut self) -> Result<()> {
         match self.peek() {
+            // A container the parser opened and never closed would be a bug in the parser; it
+            // surfaces as an error (and a differential-test failure), not a wrong depth count.
+            None if self.depth != 0 => Err(self.syntax("unbalanced containers")),
             None => Ok(()),
             Some(_) => Err(self.syntax("trailing characters")),
+        }
+    }
+}
+
+/// One bit per open container of a skipped value: kept inline for the first 128 levels, so
+/// skipping real files never allocates; deeper levels spill into a vector (one bit per byte of
+/// input at most, so bounded by the input size).
+#[derive(Default)]
+struct Frames {
+    inline: [u64; 2],
+    spill: alloc::vec::Vec<u64>,
+}
+
+impl Frames {
+    fn get(&self, depth: usize) -> bool {
+        let (word, bit) = (depth / 64, depth % 64);
+        let w = match self.inline.get(word) {
+            Some(w) => *w,
+            None => self.spill.get(word - 2).copied().unwrap_or(0),
+        };
+        w & (1 << bit) != 0
+    }
+
+    fn set(&mut self, depth: usize, on: bool) {
+        let (word, bit) = (depth / 64, depth % 64);
+        let w = match word {
+            0 | 1 => self.inline.get_mut(word),
+            _ => {
+                let i = word - 2;
+                if self.spill.len() <= i {
+                    self.spill.resize(i + 1, 0);
+                }
+                self.spill.get_mut(i)
+            }
+        };
+        if let Some(w) = w {
+            if on {
+                *w |= 1 << bit;
+            } else {
+                *w &= !(1 << bit);
+            }
         }
     }
 }
@@ -794,6 +1015,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn deep_values_are_skipped_but_descent_is_limited() {
+        let deep = |n: usize| alloc::format!("{}1{}", "[{\"a\":".repeat(n), "}]".repeat(n));
+        let text = deep(50_000);
+        let mut r = Reader::new(&text);
+        r.skip().unwrap();
+        r.end().unwrap();
+        let bad = alloc::format!("{}1{}", "[{\"a\":".repeat(5), "]}".repeat(5));
+        assert!(Reader::new(&bad).skip().is_err());
+
+        // 127 nested arrays read with `begin_array` are fine, the 128th is not.
+        for (n, ok) in [(127, true), (128, false)] {
+            let text = alloc::format!("{}{}", "[".repeat(n), "]".repeat(n));
+            let mut r = Reader::new(&text);
+            let mut res = Ok(());
+            for _ in 0..n {
+                res = r.begin_array();
+                if res.is_err() {
+                    break;
+                }
+            }
+            assert_eq!(res.is_ok(), ok, "{n}");
+            if !ok {
+                assert!(matches!(res, Err(ReadError::Syntax { offset: 127, .. })));
+            }
+        }
+    }
+
+    #[test]
+    fn read_error_stays_small() {
+        assert_eq!(core::mem::size_of::<ReadError>(), 32);
     }
 
     #[test]

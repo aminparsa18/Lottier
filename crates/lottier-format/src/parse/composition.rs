@@ -200,7 +200,10 @@ impl FromMap for Slots {
     fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
         let mut slots = Vec::new();
         while let Some(id) = map.next_key::<String>()? {
+            // The slot id is on the JSON path (`slots.<id>.p`).
+            cx.path.push(super::Seg::Key(super::Key::new(&id)));
             let value_json = map.next_value_seed(super::Seed::<SlotValue>::new(cx))?.0;
+            cx.path.pop();
             slots.push(Slot { id, value_json });
         }
         Ok(Self(slots))

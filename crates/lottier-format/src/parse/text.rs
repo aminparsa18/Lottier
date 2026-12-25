@@ -78,7 +78,13 @@ impl FromMap for Documents {
             match key {
                 "k" => keyframes = Some(value::<Vec<TextKeyframe>, _>(cx, map)?),
                 "x" | "sid" | "a" => skip(map)?,
-                _ => has_legacy |= document_key(cx, map, key, &mut legacy)?,
+                _ => {
+                    if document_key(cx, map, key, &mut legacy)? {
+                        has_legacy = true;
+                    } else {
+                        skip(map)?;
+                    }
+                }
             }
             Ok(())
         })?;

@@ -34,7 +34,13 @@ impl Read for Documents {
             match key {
                 "k" => keyframes = Some(read::<Vec<TextKeyframe>>(cx, r)?),
                 "x" | "sid" | "a" => r.skip()?,
-                _ => has_legacy |= read_document_key(cx, r, key, &mut legacy)?,
+                _ => {
+                    if read_document_key(cx, r, key, &mut legacy)? {
+                        has_legacy = true;
+                    } else {
+                        r.skip()?;
+                    }
+                }
             }
             Ok(())
         })?;

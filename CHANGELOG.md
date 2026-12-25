@@ -25,3 +25,8 @@ All notable changes to Lottier's public API are recorded here. The format follow
   inside strings; each invalid byte is read as `?` and reported as `WarningKind::InvalidUtf8`
   (lottie-web plays such files). Invalid bytes outside strings are still a syntax error at the
   same offset.
+- `lottier-format`: error paths inside `slots` now name the slot (`slots.<id>.p`).
+
+### Fixed
+- `lottier-format`: a legacy text document (`t.d` without `k`) with a key Lottier does not read
+  was rejected with a syntax error; the key is now skipped.

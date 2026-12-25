@@ -446,8 +446,9 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   median is 1.13x rlottie and 1.26x tlottie; the remaining cost is mostly per value through
   serde_json's visitor interface, so the tokenizer comparison is now the main open lever.
   Continued in [planning-parser.md](planning-parser.md): a hand-written reader prototype measured
-  12-20% faster on whole files, and the switch was decided after B1 (PD2 there); ADR 0008 and
-  this entry are updated when the swap lands (B4).
+  12-20% faster on whole files, and the switch was decided after B1 (PD2 there;
+  [ADR 0008](docs/adr/0008-hand-written-json-reader.md) supersedes ADR 0001). This entry is
+  rewritten when the swap lands (B4).
 - **D7. Static vs animated is decided from the shape of `k`, not from `a`** (decided 2026-12-24),
   as lottie-web does: a number, string, object or array of numbers is static; an array of objects
   is a keyframe list. Colours: 0-255 for exporter versions before 4.1.9 (lottie-web's rule), and

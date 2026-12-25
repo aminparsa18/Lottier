@@ -16,10 +16,12 @@
     clippy::expect_used
 )]
 
+mod common;
+use common::parse_json;
 use std::time::{Duration, Instant};
 
 use lottier_format::model::LayerKind;
-use lottier_format::{Composition, Error, Limit, LoadOptions, parse_json};
+use lottier_format::{Composition, Error, Limit, LoadOptions};
 
 /// Generous for debug builds; a regression to super-linear work blows far past it.
 const BUDGET: Duration = Duration::from_secs(10);
@@ -180,11 +182,18 @@ fn nested_shape_groups_json(depth: usize) -> String {
 
 #[test]
 fn shape_group_nesting_at_the_limit_stays_on_the_stack() {
-    // Run on a thread with a small stack, as tlottie does, to catch deep recursion.
+    // Run on a thread with a small stack, as tlottie does, to catch deep recursion. Debug builds
+    // use several times more stack per level (measured at 60 nested groups: about 240-290 KB in
+    // release, 860 KB-1 MB in debug), so they get 2 MB; release keeps 1 MB.
+    let stack = if cfg!(debug_assertions) {
+        2 << 20
+    } else {
+        1 << 20
+    };
     let at_limit = nested_shape_groups_json(LoadOptions::default().max_nesting_depth);
     let beyond = nested_shape_groups_json(10_000);
     std::thread::Builder::new()
-        .stack_size(1 << 20)
+        .stack_size(stack)
         .spawn(move || {
             // Reaches serde_json's recursion limit before Lottier's nesting limit.
             let r = parse_json(at_limit.as_bytes(), &LoadOptions::default());

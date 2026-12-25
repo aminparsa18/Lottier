@@ -38,7 +38,7 @@ pub use error::Error;
 #[doc(hidden)]
 pub mod __proto {
     pub use crate::parse::proto::{
-        AnyProp, FileResult, Outcome, Which, parse_all, parse_file, run,
+        AnyProp, FileResult, Outcome, Which, compare, parse_all, parse_file, run, value_offsets,
     };
 }
 pub use model::Composition;
