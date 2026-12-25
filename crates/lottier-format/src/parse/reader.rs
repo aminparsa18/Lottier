@@ -17,7 +17,10 @@
 
 use alloc::borrow::Cow;
 use alloc::string::String;
+use alloc::vec::Vec;
 use core::fmt;
+
+use crate::model::Vec2;
 
 /// Arrays and objects the parser descends into may nest 127 deep; the 128th is an error, as
 /// serde_json's recursion limit. It keeps the parser's recursion off the end of the stack.
@@ -763,85 +766,71 @@ impl<'a> Reader<'a> {
     /// and never within that error of halfway. (Test: `short_numbers_match_number`.)
     #[inline]
     pub fn short_f32(&mut self) -> Option<f32> {
+        let (v, end) = short_f32_at(self.bytes(), self.pos)?;
+        self.pos = end;
+        Some(v)
+    }
+
+    /// Reads points written as plain `[number, number]` pairs, with the commas between them, for as
+    /// long as they come and `out` holds fewer than `max`. The reader is inside an array of
+    /// points, with `first` as for [`Reader::next_element`]; it stops where `next_element` takes
+    /// over: at the end of the array, or before a point (and its comma) that is anything else,
+    /// malformed or too large for an `f32`.
+    ///
+    /// One loop over a local position, because paths are long runs of such pairs.
+    pub fn plain_points(&mut self, first: &mut bool, max: usize, out: &mut Vec<Vec2>) {
+        if self.depth + 1 >= MAX_DEPTH {
+            return;
+        }
         let b = self.bytes();
-        let mut i = self.pos;
-        let neg = b.get(i) == Some(&b'-');
-        if neg {
-            i += 1;
-        }
-        // May wrap on a long number, which the digit count below then rejects.
-        let mut mant = 0u32;
-        let first = i;
-        while let Some(&c @ b'0'..=b'9') = b.get(i) {
-            mant = mant.wrapping_mul(10).wrapping_add(u32::from(c - b'0'));
-            i += 1;
-        }
-        let whole = i - first;
-        if whole == 0 || (whole > 1 && b.get(first) == Some(&b'0')) {
-            return None;
-        }
-        let mut decimals = 0;
-        if b.get(i) == Some(&b'.') {
-            i += 1;
-            let first = i;
-            while let Some(&c @ b'0'..=b'9') = b.get(i) {
-                mant = mant.wrapping_mul(10).wrapping_add(u32::from(c - b'0'));
-                i += 1;
+        while out.len() < max {
+            let mut i = after_ws(b, self.pos);
+            if !*first {
+                if b.get(i) != Some(&b',') {
+                    return;
+                }
+                i = after_ws(b, i + 1);
             }
-            decimals = i - first;
-            if decimals == 0 {
-                return None;
-            }
+            let Some((point, end)) = self.plain_point(i) else {
+                return;
+            };
+            out.push(point);
+            self.pos = end;
+            *first = false;
         }
-        if whole + decimals > 9 || mant >= 1 << 24 || matches!(b.get(i), Some(b'e' | b'E')) {
-            return None;
-        }
-        let v = (f64::from(mant) * NEG_POW10.get(decimals)?) as f32;
-        self.pos = i;
-        Some(if neg { -v } else { v })
     }
 
-    /// Reads `[number, number]` if that is exactly what comes next and both fit an `f32`;
-    /// otherwise reads nothing and returns `None`.
-    pub fn plain_pair(&mut self) -> Option<(f32, f32)> {
-        let save = self.pos;
-        if self.peek() != Some(b'[') || self.depth + 1 >= MAX_DEPTH {
-            return None;
-        }
-        self.pos += 1;
-        let pair = (|| {
-            if !matches!(self.peek(), Some(b'-' | b'0'..=b'9')) {
-                return None;
-            }
-            let x = self.finite_f32()?;
-            if self.peek() != Some(b',') {
-                return None;
-            }
-            self.pos += 1;
-            if !matches!(self.peek(), Some(b'-' | b'0'..=b'9')) {
-                return None;
-            }
-            let y = self.finite_f32()?;
-            if self.peek() != Some(b']') {
-                return None;
-            }
-            self.pos += 1;
-            Some((x, y))
-        })();
-        if pair.is_none() {
-            self.pos = save;
-        }
-        pair
-    }
-
-    /// A number as an `f32`; `None` if it is malformed or does not fit.
+    /// The point `[number, number]` at `i`, and where it ends.
     #[inline]
-    fn finite_f32(&mut self) -> Option<f32> {
-        if let Some(v) = self.short_f32() {
-            return Some(v);
+    fn plain_point(&self, i: usize) -> Option<(Vec2, usize)> {
+        let b = self.bytes();
+        if b.get(i) != Some(&b'[') {
+            return None;
         }
-        let v = self.number().ok()?.to_f32();
-        v.is_finite().then_some(v)
+        let (x, i) = self.finite_f32(after_ws(b, i + 1))?;
+        let i = after_ws(b, i);
+        if b.get(i) != Some(&b',') {
+            return None;
+        }
+        let (y, i) = self.finite_f32(after_ws(b, i + 1))?;
+        let i = after_ws(b, i);
+        (b.get(i) == Some(&b']')).then_some((Vec2::new(x, y), i + 1))
+    }
+
+    /// The number at `i` as an `f32`, and where it ends; `None` if there is none, it is malformed
+    /// or it does not fit.
+    #[inline]
+    fn finite_f32(&self, i: usize) -> Option<(f32, usize)> {
+        if let Some(short) = short_f32_at(self.bytes(), i) {
+            return Some(short);
+        }
+        let mut r = Reader {
+            text: self.text,
+            pos: i,
+            depth: 0,
+        };
+        let v = r.number().ok()?.to_f32();
+        v.is_finite().then_some((v, r.pos))
     }
 
     /// Skips one value of any kind, checking its syntax, without recursion.
@@ -971,13 +960,60 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The position of the first byte from `i` on that is not whitespace.
+#[inline]
+fn after_ws(b: &[u8], mut i: usize) -> usize {
+    while let Some(b' ' | b'\n' | b'\r' | b'\t') = b.get(i) {
+        i += 1;
+    }
+    i
+}
+
+/// [`Reader::short_f32`] at `i`: the value and where the number ends.
+#[inline]
+fn short_f32_at(b: &[u8], mut i: usize) -> Option<(f32, usize)> {
+    let neg = b.get(i) == Some(&b'-');
+    if neg {
+        i += 1;
+    }
+    // May wrap on a long number, which the digit count below then rejects.
+    let mut mant = 0u32;
+    let first = i;
+    while let Some(&c @ b'0'..=b'9') = b.get(i) {
+        mant = mant.wrapping_mul(10).wrapping_add(u32::from(c - b'0'));
+        i += 1;
+    }
+    let whole = i - first;
+    if whole == 0 || (whole > 1 && b.get(first) == Some(&b'0')) {
+        return None;
+    }
+    let mut decimals = 0;
+    if b.get(i) == Some(&b'.') {
+        i += 1;
+        let first = i;
+        while let Some(&c @ b'0'..=b'9') = b.get(i) {
+            mant = mant.wrapping_mul(10).wrapping_add(u32::from(c - b'0'));
+            i += 1;
+        }
+        decimals = i - first;
+        if decimals == 0 {
+            return None;
+        }
+    }
+    if whole + decimals > 9 || mant >= 1 << 24 || matches!(b.get(i), Some(b'e' | b'E')) {
+        return None;
+    }
+    let v = (f64::from(mant) * NEG_POW10.get(decimals)?) as f32;
+    Some((if neg { -v } else { v }, i))
+}
+
 /// One bit per open container of a skipped value: kept inline for the first 128 levels, so
 /// skipping real files never allocates; deeper levels spill into a vector (one bit per byte of
 /// input at most, so bounded by the input size).
 #[derive(Default)]
 struct Frames {
     inline: [u64; 2],
-    spill: alloc::vec::Vec<u64>,
+    spill: Vec<u64>,
 }
 
 impl Frames {
@@ -1126,6 +1162,97 @@ mod tests {
         assert!(taken > 10_000, "{taken}");
     }
 
+    /// `plain_points` followed by element-wise reading gives what element-wise reading alone gives,
+    /// and it stops where `next_element` can take over.
+    #[test]
+    fn plain_points_match_single_elements() {
+        // The points up to the first that is not a plain pair, and the positions after each.
+        let slow = |text: &str| {
+            let mut r = Reader::new(text);
+            r.begin_array().unwrap();
+            let (mut first, mut out) = (true, Vec::new());
+            let mut end = (r.pos, true);
+            while let Ok(true) = r.next_element(&mut first) {
+                let mut pair = || -> Result<Vec2> {
+                    let mut inner = true;
+                    let mut n = [0.0; 2];
+                    r.begin_array()?;
+                    for v in &mut n {
+                        if !r.next_element(&mut inner)? {
+                            return Err(r.syntax("short"));
+                        }
+                        *v = r.number()?.to_f32();
+                        if !v.is_finite() {
+                            return Err(r.syntax("infinite"));
+                        }
+                    }
+                    if r.next_element(&mut inner)? {
+                        return Err(r.syntax("long"));
+                    }
+                    Ok(Vec2::new(n[0], n[1]))
+                };
+                let Ok(p) = pair() else { break };
+                out.push(p);
+                end = (r.pos, false);
+            }
+            (out, end)
+        };
+        let check = |text: &str| {
+            let (want, end) = slow(text);
+            for max in [0, 1, want.len(), usize::MAX] {
+                let mut r = Reader::new(text);
+                r.begin_array().unwrap();
+                let (mut first, mut out) = (true, Vec::new());
+                r.plain_points(&mut first, max, &mut out);
+                assert_eq!(out, want[..want.len().min(max)], "{text} max {max}");
+                if max >= want.len() {
+                    assert_eq!((r.pos, first), end, "{text}");
+                }
+            }
+            want.len()
+        };
+        for (text, n) in [
+            ("[]", 0),
+            ("[[1,2]]", 1),
+            (" [ [ 1 , -2.5 ] ,\n\t[3,4]\r] ", 2),
+            ("[[125.51641791044776,1e2],[0,0]]", 2),
+            ("[[1,2],[3]]", 1),
+            ("[[1,2],[3,4,5],[6,7]]", 1),
+            ("[[1,2],null]", 1),
+            ("[[1,2],[null,1]]", 1),
+            ("[[1,2],[1,1e39]]", 1),
+            ("[[1,2],[1,01]]", 1),
+            ("[[1,2],[1,2.]]", 1),
+            ("[[1,2],]", 1),
+            ("[[1,2][3,4]]", 1),
+            ("[,[1,2]]", 0),
+            ("[[1,2],,[3,4]]", 1),
+            ("[[1,2],[3,4", 1),
+            ("[[1,2],", 1),
+            ("[[1,2]", 1),
+            ("[[1 2]]", 0),
+            ("[[[1,2]]]", 0),
+        ] {
+            assert_eq!(check(text), n, "{text}");
+        }
+        // One byte of a list changed, removed or cut off, at every position.
+        let list = "[[1,2.5],[-0.25,3e1] , [ 4,123456789.125]]";
+        for i in 1..list.len() {
+            check(&list[..i]);
+            check(&alloc::format!("{}{}", &list[..i], &list[i + 1..]));
+            for c in "[],.-e0 {\"".chars() {
+                check(&alloc::format!("{}{c}{}", &list[..i], &list[i + 1..]));
+                check(&alloc::format!("{}{c}{}", &list[..i], &list[i..]));
+            }
+        }
+        // At the depth limit nothing is read, so that the element's `[` reports it.
+        let mut r = Reader::new("[1,2]");
+        r.depth = MAX_DEPTH - 1;
+        let mut out = Vec::new();
+        r.plain_points(&mut true, 9, &mut out);
+        assert!(out.is_empty() && r.pos == 0);
+    }
+
     #[test]
     fn numbers_match_the_full_algorithm() {
         for t in [
@@ -1237,7 +1364,7 @@ mod tests {
         let mut seed = 0x1234_5678_u32;
         for len in 0..100 {
             for _ in 0..60 {
-                let b: alloc::vec::Vec<u8> = (0..len)
+                let b: Vec<u8> = (0..len)
                     .map(|_| {
                         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
                         // Few stops, so that whole chunks are often plain.
@@ -1297,7 +1424,7 @@ mod tests {
         );
         r.begin_object().unwrap();
         let mut first = true;
-        let mut keys = alloc::vec::Vec::new();
+        let mut keys = Vec::new();
         while let Some(k) = r.next_key(&mut first).unwrap() {
             keys.push(k.into_owned());
             if keys.len() == 2 {
