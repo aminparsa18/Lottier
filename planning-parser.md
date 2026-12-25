@@ -273,13 +273,29 @@ model changes are approved. C8 and C1 touch only reader code and could start bef
 - **C4. Record moves:** `Shape` is 312 bytes and `Layer` 568, copied on each return. Box rarely
   used large variants. **Changes public model types: ask first.** Evidence: `memmove` is 6.5%
   of reader time.
-- **C5. Pre-size arenas** (shapes, points, layers) from the input size.
+- **C5. Pre-size arenas** (shapes, points, layers) from the input size. Evidence (C7): growing
+  the shape arena and the point buffer reallocates 46 MB per corpus pass, nearly half of all bytes
+  requested.
 - **C6. Strings in the model:** every `nm` and `mn` is its own `String` (about 74k per corpus
   pass). A shared string buffer with ranges, like points. **Public model change: ask first.**
-  Evidence: `Reader::string` is 6.7% of reader time, mostly names, and they are a large share of
-  the allocations (C7).
+  Evidence: `Reader::string` is 6.7% of reader time, mostly names, and they are nearly half of
+  the allocations (C7). Upper bound, measured in C7 by not storing shape and layer names at all:
+  about 5-6% (median and total) faster. A shared buffer still copies the text, so expect less.
 - **C7. Allocation count:** 159k allocations per corpus pass on main. Find what is left with the
   counting allocator. Evidence: `malloc` and `free` together are about 7.5% of reader time.
+  **✅ Done (2026-12-25):** one change kept, two reverted. main made 139,103 allocations and 31,564
+  reallocations per corpus pass (531 files). What is left, by source: names of shapes and layers
+  about 64,000 (C6); keyframe tracks (a box and three or four arrays each) most of the rest. By
+  bytes, growing the shape arena (27 MB) and the point buffer (19 MB) is nearly half of the 98 MB
+  (C5).
+  Kept: an expression (`x`) is checked for being blank without building the string
+  (`Reader::blank_string`), which matters because expressions are long and full of escapes. On the
+  32 files with expressions: median 0.956, faster; whole corpus: no measurable change. Same result
+  as main on 183,248 inputs; both fuzz targets clean for 60 s.
+  Reverted: (1) tracks read into reused buffers and copied out at their exact size. This removes
+  more than half of all reallocations and gains on the 92 files with more than 20 tracks (median
+  0.985, total 0.959), but the other 439 files got about 0.9% slower, small ones most, and those
+  decide the §1 medians. (2) Track arrays sized from the previous track's length: no gain.
 - **C8. Number parsing:** `Reader::number` is the largest single cost (19%). Most Lottie numbers
   are short decimals (`0.833`, `-12.5`): try a tighter loop for up to 8 significant digits, and
   converting straight to `f32` where the result is the same as through `f64` (every number ends
@@ -366,6 +382,11 @@ Every attempted change, kept or reverted. Ratios are new/old; below 1 is faster.
 | 2026-12-25 | C8: short numbers read straight to `f32` (`--ab main`, mains, load 2.2-2.5) | 0.960 (0.928-0.992) | 0.918 (0.875-0.960) | yes |
 | 2026-12-25 | C3: cheaper validation, layers and shapes without staging buffers; only the 201 files under 10 KB (`--ab main`, mains, 9 rounds, load 2.7-3.6) | 0.924 (0.905-0.943) | 0.934 (0.911-0.957) | yes |
 | 2026-12-25 | C3, whole corpus (3 rounds, load 2.7-4.0) | 0.960 (0.933-0.986) | 0.979 (noise) | yes |
+| 2026-12-25 | C7: blank expressions found without building the string; only the 32 files with expressions (`--ab main`, mains, 9 rounds, load 2.5-2.7) | 0.956 (0.922-0.989) | 0.976 (noise) | yes |
+| 2026-12-25 | C7: the same, whole corpus (separate alternating script, 4 rounds, 8 ms per file, load 3-4) | 0.995 (no interval) | 0.993 | yes: see the row above |
+| 2026-12-25 | C7: keyframe tracks through reused buffers after a file's first four (with the row above; `--ab main`, 3 rounds, load 3) | 1.006 (0.991-1.021) | 0.946 (noise) | no |
+| 2026-12-25 | C7: the same, only the 92 files with more than 20 tracks (9 rounds, load 2.5-3.0) | 0.985 (0.970-0.999) | 0.959 (0.933-0.986) | no: about 1.009 on the other 439 files |
+| 2026-12-25 | C7: track arrays sized from the previous track's length (alternating script, 3 rounds, load 5-10) | 1.006 | 0.974 (noise) | no |
 
 Don't retry the reverted ones without a new reason: allocation and path bookkeeping are not
 where the time goes.
