@@ -32,37 +32,25 @@ const LONG_STRING: usize = 16;
 /// messages, PD3).
 const CONTROL: &str = "control character (\\u0000-\\u001F) found while parsing a string";
 
-/// Bytes that end a plain run inside a string: `"`, `\` and control characters. (Indexing
-/// here runs at compile time, where a bad index is a build error, not a panic.)
-#[allow(clippy::indexing_slicing)]
-static STRING_STOP: [bool; 256] = {
-    let mut t = [false; 256];
-    let mut i = 0;
-    while i < 0x20 {
-        t[i] = true;
-        i += 1;
-    }
-    t[b'"' as usize] = true;
-    t[b'\\' as usize] = true;
-    t
-};
-
+/// Whether a byte ends a plain run inside a string: `"`, `\` and control characters.
+#[inline]
 fn string_stop(b: u8) -> bool {
-    STRING_STOP.get(usize::from(b)).copied().unwrap_or(true)
+    (b == b'"') | (b == b'\\') | (b < 0x20)
 }
 
 /// Where the plain run of string bytes starting at `i` ends: the index of the first `"`, `\`
-/// or control character, or the end of the input. Checks 8 bytes per step with a table, as
-/// gjson.rs does (MIT, see THIRD_PARTY.md), but on safe chunks. Called only for long strings
-/// (base64 images, expressions): short keys and names stay in the callers' byte loops.
+/// or control character, or the end of the input. Checks 32 bytes per step without an early exit
+/// inside the step, which the compiler turns into SIMD compares. (Checking a chunk at a time comes
+/// from gjson.rs, MIT, see THIRD_PARTY.md.) Called only for long strings (base64 images,
+/// expressions): short keys and names stay in the callers' byte loops.
 fn plain_run(b: &[u8], i: usize) -> usize {
     let rest = b.get(i..).unwrap_or_default();
     let mut at = i;
-    for chunk in rest.as_chunks::<8>().0 {
-        if chunk.iter().any(|&c| string_stop(c)) {
+    for chunk in rest.as_chunks::<32>().0 {
+        if chunk.iter().fold(false, |stop, &c| stop | string_stop(c)) {
             break;
         }
-        at += 8;
+        at += 32;
     }
     let tail = b.get(at..).unwrap_or_default();
     at + tail
@@ -1004,12 +992,13 @@ mod tests {
                 .unwrap_or(b.len())
         };
         let mut seed = 0x1234_5678_u32;
-        for len in 0..40 {
-            for _ in 0..200 {
+        for len in 0..100 {
+            for _ in 0..60 {
                 let b: alloc::vec::Vec<u8> = (0..len)
                     .map(|_| {
                         seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
-                        match (seed >> 16) % 16 {
+                        // Few stops, so that whole chunks are often plain.
+                        match (seed >> 16) % 64 {
                             0 => b'"',
                             1 => b'\\',
                             2 => (seed >> 8) as u8 % 0x20,

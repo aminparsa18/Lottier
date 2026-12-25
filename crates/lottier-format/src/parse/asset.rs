@@ -1,8 +1,10 @@
 //! Assets: precompositions, images, sounds and data sources.
 
+use alloc::borrow::Cow;
 use alloc::string::String;
 
 use super::layer::LayerList;
+use super::prim::borrowed_string;
 use super::reader::{Reader, Result};
 use super::{Ctx, Read, base64, expect_object, fields, read};
 use crate::model::{Asset, AssetKind, AssetSource, LayerRange};
@@ -24,7 +26,7 @@ impl Read for RawAsset {
                 "w" => f.w = read(cx, r)?,
                 "h" => f.h = read(cx, r)?,
                 "u" => f.dir = read(cx, r)?,
-                "p" => f.file = read(cx, r)?,
+                "p" => f.file = borrowed_string(r)?,
                 // `e` (embedded) is not trusted: only a `data:` URL counts as embedded.
                 "t" => f.ty = read(cx, r)?,
                 _ => r.skip()?,
@@ -37,7 +39,7 @@ impl Read for RawAsset {
 
 /// The keys of an asset, as read.
 #[derive(Default)]
-struct AssetFields {
+struct AssetFields<'a> {
     id: Option<String>,
     name: Option<String>,
     layers: Option<LayerRange>,
@@ -45,11 +47,11 @@ struct AssetFields {
     w: Option<f32>,
     h: Option<f32>,
     dir: Option<String>,
-    file: Option<String>,
+    file: Option<Cow<'a, str>>,
     ty: Option<String>,
 }
 
-fn build(cx: &mut Ctx, f: AssetFields) -> RawAsset {
+fn build(cx: &mut Ctx, f: AssetFields<'_>) -> RawAsset {
     let AssetFields {
         id,
         name,
@@ -75,7 +77,7 @@ fn build(cx: &mut Ctx, f: AssetFields) -> RawAsset {
         } else {
             AssetSource::External {
                 dir: dir.unwrap_or_default(),
-                file: file.clone(),
+                file: file.clone().into_owned(),
             }
         };
         let mime = match &source {

@@ -59,7 +59,8 @@ Per-file timing, Intel Core i5-1038NG7, macOS. Details in [docs/benchmarks.md](d
   differential fuzz target (`fuzz/fuzz_targets/differential.rs`) has run 1.02 million inputs
   clean after one fix. The 16-byte string fast path from gjson.rs is in.
 - **Known weak spots:** small files (median 0.90 on the reader, versus 0.75 over 1 MB); files with
-  long base64 strings (`issue_1403.json`, 145 embedded JPEGs, is 1.08x slower on the reader);
+  long base64 strings (`issue_1403.json`, 145 embedded JPEGs, was 1.08x slower on the reader;
+  fixed by C1);
   text files, which aren't measured yet and were the worst against tlottie (up to 6.5x).
 
 ---
@@ -242,6 +243,17 @@ model changes are approved. C8 and C1 touch only reader code and could start bef
   Evidence: `base64::decode` is 5.4% of reader time; files with embedded images are the worst
   against tlottie (up to 5.5x; tlottie does not read images), and `issue_1403.json` is now 1.14x
   slower on the reader than on serde_json.
+  **✅ Done (2026-12-25):** all three options kept. Strings are scanned 32 bytes per step with
+  compares the compiler vectorizes (3x the 8-byte table scan); base64 is decoded in blocks of 32
+  characters through four tables of already shifted sextets (about 1.4x); an asset's `p` is
+  borrowed from the input. `issue_1403.json`: 0.65x main and 0.67x serde_json (12.1 -> 8.1 ms).
+  The 21 files with embedded images: median 0.762, total 0.679, none slower; whole corpus: median
+  unchanged. Same result as main on 194,325 inputs (corpus, fixtures, 150 or fewer malformed
+  variants of each, aimed at `data:` URLs, and the saved fuzz corpora); both fuzz targets clean
+  for 60 s. rust-base64 and rbase64 were checked first: not used. Their scalar loop (eight
+  characters into a `u64`, one table) measured slower than the shifted tables (2.3-2.8 against
+  2.9-3.1 GB/s), rust-base64 rejects whitespace, which `data:` URLs may have, and rbase64 gets its
+  speed from threads and depends on mimalloc.
 - **C2. Fast paths outside properties:** key dispatch (compare bytes, maybe switch on first byte
   and length), plain values in layer, shape and transform objects.
 - **C3. Fixed cost per file:** profile files under 10 KB only: `Ctx::new`, `validate::finish`,
@@ -329,6 +341,8 @@ Every attempted change, kept or reverted. Ratios are new/old; below 1 is faster.
 | 2026-12-25 | B2 first version (depth limit, value-start offsets, `found` in `ReadError`), reader B2/B1 | 1.063 | 1.062 | no, tuned below |
 | 2026-12-25 | B2 tuned: `ReadError` back to 32 bytes, no closures on keyframe paths, small reader methods `#[inline]` (`kind` had stopped inlining), reader B2/B1 | 1.020 (serde drift 1.008) | 1.001 (serde 1.005) | yes: about 1% on the median for the stack-depth fix and exact offsets; +1.2% instructions retired |
 | 2026-12-25 | B4: swap, `parse_json` on the reader, serde_json removed (`--ab main`, battery, load 3.5-3.9) | 0.875 (0.825-0.926) | 0.786 | yes |
+| 2026-12-25 | C1: 32-byte string scan, base64 through shifted tables, `p` borrowed (`--ab main`, mains, load 3-4) | 0.997 (0.988-1.006) | 0.976 (noise) | yes: see the next row |
+| 2026-12-25 | C1, only the 21 files with embedded images (9 rounds, load 2.8) | 0.762 (0.663-0.861) | 0.679 (0.588-0.770) | yes |
 
 Don't retry the reverted ones without a new reason: allocation and path bookkeeping are not
 where the time goes.
