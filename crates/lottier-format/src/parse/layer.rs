@@ -1,5 +1,6 @@
 //! Layers, transforms, masks, effects and layer styles.
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -75,9 +76,9 @@ impl RawTransform {
             opacity: self.o.unwrap_or(d.opacity),
             skew: self.sk.unwrap_or(d.skew),
             skew_axis: self.sa.unwrap_or(d.skew_axis),
-            rotation_x: self.rx,
-            rotation_y: self.ry,
-            orientation: self.or,
+            rotation_x: self.rx.map(Box::new),
+            rotation_y: self.ry.map(Box::new),
+            orientation: self.or.map(Box::new),
         };
         (t, self.so, self.eo)
     }
@@ -379,7 +380,7 @@ fn build(cx: &mut Ctx, r: RawLayer) -> Result<LayerWithLinks> {
         }
         5 => {
             cx.feature(Feature::TextLayer);
-            LayerKind::Text(r.text.map(|t| t.build(cx)).unwrap_or_default())
+            LayerKind::Text(Box::new(r.text.map(|t| t.build(cx)).unwrap_or_default()))
         }
         6 => {
             cx.feature(Feature::AudioLayer);

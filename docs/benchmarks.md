@@ -539,6 +539,15 @@ The 500 files all three load:
 
 Still slower than 1.5x tlottie: 78 files (112 after C6), up to 4.88x.
 
+### Smaller records (2026-12-25, C4)
+
+Rare large records in the model are boxed, so `Shape` is 176 bytes instead of 280 and `Layer` 384
+instead of 552. `cargo xtask bench-compare --ab main` (main includes C2), 6 rounds, load average
+2.3-2.6. Report: `out/bench-compare/20261225-231029/`, not committed. All 530 files: per-file median
+0.986 (0.984-0.989), total 104.3 → 101.2 ms (0.970, 0.953-0.987), faster in every round. By size:
+under 10 KB 0.992, 10-100 KB 0.984, 100 KB-1 MB 0.976, 1 MB and over 0.958. Not yet timed again
+against rlottie and tlottie.
+
 ### What a full switch would take (done: B1-B4)
 
 1. ✅ Done (B1, section above). Port the rest: text documents, animators and selectors (`text.rs`, about 380 lines of

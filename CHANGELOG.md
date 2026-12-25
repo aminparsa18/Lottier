@@ -12,7 +12,8 @@ All notable changes to Lottier's public API are recorded here. The format follow
   track mattes, assets, markers, fonts, glyphs and slots; `Property<T>` (static or keyframe
   `Track<T>`), bezier points and gradient stops in shared buffers. Names (`nm`, `mn`) of layers,
   shapes, effects, masks and assets are `Name` ranges into `Composition::names`; read one with
-  `Composition::name_text`.
+  `Composition::name_text`. Rare large records are boxed: `ShapeKind::Repeater` and
+  `GradientStroke`, `LayerKind::Text`, and the 3D fields of `Transform`.
 - `lottier-format`: `LoadOptions` limits with safe defaults, the `Limit` enum, and a single
   `Error` enum with byte offset and JSON path.
 - `lottier-format`: `FeatureReport`: features used (`Feature`), features v1 cannot render, and

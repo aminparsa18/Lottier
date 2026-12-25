@@ -1,5 +1,6 @@
 //! Layers, transforms, masks, track mattes and effects.
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -96,7 +97,7 @@ pub enum LayerKind {
         shapes: ShapeRange,
     },
     /// `ty: 5`: text.
-    Text(TextData),
+    Text(Box<TextData>),
     /// `ty: 6`: plays a sound asset (never rendered).
     Audio {
         /// `refId`, resolved.
@@ -156,11 +157,11 @@ pub struct Transform {
     /// `sa`: skew axis in degrees.
     pub skew_axis: Property<f32>,
     /// `rx`: rotation around X (3D only, not rendered).
-    pub rotation_x: Option<Property<f32>>,
+    pub rotation_x: Option<Box<Property<f32>>>,
     /// `ry`: rotation around Y (3D only, not rendered).
-    pub rotation_y: Option<Property<f32>>,
+    pub rotation_y: Option<Box<Property<f32>>>,
     /// `or`: 3D orientation (not rendered).
-    pub orientation: Option<Property<Vector>>,
+    pub orientation: Option<Box<Property<Vector>>>,
 }
 
 impl Default for Transform {
