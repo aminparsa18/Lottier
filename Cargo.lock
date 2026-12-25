@@ -202,8 +202,7 @@ name = "lottier-format"
 version = "0.0.0"
 dependencies = [
  "divan",
- "serde",
- "serde_json",
+ "lottier-format",
  "toml",
 ]
 

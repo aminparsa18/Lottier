@@ -2,16 +2,14 @@
 //! files use (a number given as a one-element array, a boolean given as 0 or 1…).
 
 use alloc::string::{String, ToString};
-use core::fmt;
 
-use serde::de::{self, Deserializer, IgnoredAny, SeqAccess, Visitor};
-
-use super::{Ctx, Key, Parse};
+use super::reader::{Kind, Num, Reader, Result};
+use super::{Ctx, Key, Read};
 use crate::model::Color;
 use crate::report::WarningKind;
 
 /// Converts a JSON number to `f32`, rejecting values that do not fit (infinity).
-pub(crate) fn finite<E: de::Error>(cx: &mut Ctx, v: f64) -> Result<f32, E> {
+pub(crate) fn finite(cx: &mut Ctx, v: f64) -> Result<f32> {
     let f = v as f32;
     if f.is_finite() {
         Ok(f)
@@ -20,126 +18,105 @@ pub(crate) fn finite<E: de::Error>(cx: &mut Ctx, v: f64) -> Result<f32, E> {
     }
 }
 
+/// A JSON number as an `f32`.
+pub(crate) fn num_f32(cx: &mut Ctx, n: Num) -> Result<f32> {
+    match n {
+        Num::Int(v) => Ok(v as f32),
+        Num::UInt(v) => Ok(v as f32),
+        Num::Float(v) => finite(cx, v),
+    }
+}
+
+/// A number written out, where a string is expected.
+fn num_string(n: Num) -> String {
+    match n {
+        Num::Int(v) => v.to_string(),
+        Num::UInt(v) => v.to_string(),
+        Num::Float(v) => v.to_string(),
+    }
+}
+
 /// A number. Also accepts a boolean (0 or 1) and an array (its first element), which some
 /// exporters write for scalar values.
-impl Parse for f32 {
-    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V<'a>(&'a mut Ctx);
-        impl<'de> Visitor<'de> for V<'_> {
-            type Value = f32;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a number")
-            }
-            fn visit_f64<E: de::Error>(self, v: f64) -> Result<f32, E> {
-                finite(self.0, v)
-            }
-            fn visit_i64<E: de::Error>(self, v: i64) -> Result<f32, E> {
-                Ok(v as f32)
-            }
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<f32, E> {
-                Ok(v as f32)
-            }
-            fn visit_bool<E: de::Error>(self, v: bool) -> Result<f32, E> {
-                Ok(if v { 1.0 } else { 0.0 })
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<f32, A::Error> {
-                let mut numbers = Numbers::default();
-                numbers.read_rest(self.0, &mut seq)?;
-                if numbers.len == 0 {
-                    self.0.warn(WarningKind::EmptyValue);
-                }
-                Ok(numbers.get(0))
-            }
+pub(crate) fn f32_value(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<f32> {
+    match r.kind()? {
+        Kind::Number => {
+            let n = r.number()?;
+            num_f32(cx, n)
         }
-        d.deserialize_any(V(cx))
+        Kind::Bool => Ok(if r.bool()? { 1.0 } else { 0.0 }),
+        Kind::Array => {
+            r.begin_array()?;
+            let mut n = Numbers::default();
+            n.read_rest(cx, r, true)?;
+            if n.len == 0 {
+                cx.warn(WarningKind::EmptyValue);
+            }
+            Ok(n.get(0))
+        }
+        _ => Err(r.wrong_type("expected a number")),
+    }
+}
+
+/// [`f32_value`], or `None` for `null`.
+pub(crate) fn opt_f32(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Option<f32>> {
+    if r.kind()? == Kind::Null {
+        r.null()?;
+        return Ok(None);
+    }
+    f32_value(cx, r).map(Some)
+}
+
+/// A boolean, or a number (non-zero is true), or null (false).
+pub(crate) fn bool_value(r: &mut Reader<'_>) -> Result<bool> {
+    match r.kind()? {
+        Kind::Bool => r.bool(),
+        Kind::Number => Ok(match r.number()? {
+            Num::Int(v) => v != 0,
+            Num::UInt(v) => v != 0,
+            Num::Float(v) => v != 0.0,
+        }),
+        Kind::Null => r.null().map(|()| false),
+        _ => Err(r.wrong_type("expected a boolean or 0/1")),
+    }
+}
+
+impl Read for f32 {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        f32_value(cx, r)
     }
 }
 
 /// An integer. Floats are rounded toward zero (and saturate); booleans are 0 or 1.
-impl Parse for i64 {
-    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V<'a>(&'a mut Ctx);
-        impl<'de> Visitor<'de> for V<'_> {
-            type Value = i64;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("an integer")
-            }
-            fn visit_f64<E: de::Error>(self, v: f64) -> Result<i64, E> {
-                if v.is_finite() {
-                    Ok(v as i64)
-                } else {
-                    Err(self.0.invalid("number out of range"))
-                }
-            }
-            fn visit_i64<E: de::Error>(self, v: i64) -> Result<i64, E> {
-                Ok(v)
-            }
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<i64, E> {
-                Ok(i64::try_from(v).unwrap_or(i64::MAX))
-            }
-            fn visit_bool<E: de::Error>(self, v: bool) -> Result<i64, E> {
-                Ok(i64::from(v))
-            }
+impl Read for i64 {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::Number => match r.number()? {
+                Num::Int(v) => Ok(v),
+                Num::UInt(v) => Ok(i64::try_from(v).unwrap_or(i64::MAX)),
+                Num::Float(v) if v.is_finite() => Ok(v as i64),
+                Num::Float(_) => Err(cx.invalid("number out of range")),
+            },
+            Kind::Bool => Ok(i64::from(r.bool()?)),
+            _ => Err(r.wrong_type("expected an integer")),
         }
-        d.deserialize_any(V(cx))
     }
 }
 
-/// A boolean, or a number (non-zero is true).
-impl Parse for bool {
-    fn parse<'de, D: Deserializer<'de>>(_cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl Visitor<'_> for V {
-            type Value = bool;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a boolean or 0/1")
-            }
-            fn visit_bool<E: de::Error>(self, v: bool) -> Result<bool, E> {
-                Ok(v)
-            }
-            fn visit_f64<E: de::Error>(self, v: f64) -> Result<bool, E> {
-                Ok(v != 0.0)
-            }
-            fn visit_i64<E: de::Error>(self, v: i64) -> Result<bool, E> {
-                Ok(v != 0)
-            }
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<bool, E> {
-                Ok(v != 0)
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<bool, E> {
-                Ok(false)
-            }
-        }
-        d.deserialize_any(V)
+impl Read for bool {
+    fn read(_cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        bool_value(r)
     }
 }
 
 /// A string. Numbers are accepted and written out (some files use numeric ids).
-impl Parse for String {
-    fn parse<'de, D: Deserializer<'de>>(_cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl Visitor<'_> for V {
-            type Value = String;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a string")
-            }
-            fn visit_str<E: de::Error>(self, v: &str) -> Result<String, E> {
-                Ok(v.into())
-            }
-            fn visit_string<E: de::Error>(self, v: String) -> Result<String, E> {
-                Ok(v)
-            }
-            fn visit_i64<E: de::Error>(self, v: i64) -> Result<String, E> {
-                Ok(v.to_string())
-            }
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<String, E> {
-                Ok(v.to_string())
-            }
-            fn visit_f64<E: de::Error>(self, v: f64) -> Result<String, E> {
-                Ok(v.to_string())
-            }
+impl Read for String {
+    fn read(_cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::String => Ok(r.string()?.into_owned()),
+            Kind::Number => Ok(num_string(r.number()?)),
+            _ => Err(r.wrong_type("expected a string")),
         }
-        d.deserialize_any(V)
     }
 }
 
@@ -167,28 +144,13 @@ impl Word {
     }
 }
 
-impl Parse for Word {
-    fn parse<'de, D: Deserializer<'de>>(_cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl Visitor<'_> for V {
-            type Value = Word;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a string")
-            }
-            fn visit_str<E: de::Error>(self, v: &str) -> Result<Word, E> {
-                Ok(Word::new(v))
-            }
-            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Word, E> {
-                Ok(Word::new(&v.to_string()))
-            }
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Word, E> {
-                Ok(Word::new(&v.to_string()))
-            }
-            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Word, E> {
-                Ok(Word::new(&v.to_string()))
-            }
+impl Read for Word {
+    fn read(_cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::String => Ok(Word::new(&r.string()?)),
+            Kind::Number => Ok(Word::new(&num_string(r.number()?))),
+            _ => Err(r.wrong_type("expected a string")),
         }
-        d.deserialize_any(V)
     }
 }
 
@@ -223,55 +185,76 @@ impl Numbers {
         }
     }
 
-    /// Reads the remaining elements of an array of numbers.
-    pub fn read_rest<'de, A: SeqAccess<'de>>(
-        &mut self,
-        cx: &mut Ctx,
-        seq: &mut A,
-    ) -> Result<(), A::Error> {
+    /// Reads the remaining elements of an array of numbers (the reader is inside the array;
+    /// `first` says whether no element has been read yet).
+    pub fn read_rest(&mut self, cx: &mut Ctx, r: &mut Reader<'_>, mut first: bool) -> Result<()> {
         let mut i = self.len;
         loop {
-            cx.push_index(i);
-            let next = if self.len < 4 {
-                seq.next_element_seed(super::Seed::<f32>::new(cx))?
-                    .map(|v| self.push(v))
-            } else {
-                seq.next_element::<IgnoredAny>()?.map(|_| ())
-            };
-            cx.pop();
-            if next.is_none() {
+            if !r.next_element(&mut first)? {
                 return Ok(());
             }
+            // Fast path: a plain number needs no path step unless it is out of range.
+            let next = r.peek();
+            let start = r.offset();
+            if self.len < 4 && matches!(next, Some(b'-' | b'0'..=b'9')) {
+                let num = match r.number() {
+                    Ok(num) => num,
+                    Err(e) => {
+                        // Off the fast path: the error names the element.
+                        cx.push_index(i);
+                        return Err(e);
+                    }
+                };
+                let v = match num {
+                    Num::Int(v) => v as f32,
+                    Num::UInt(v) => v as f32,
+                    Num::Float(v) if (v as f32).is_finite() => v as f32,
+                    Num::Float(v) => {
+                        cx.push_index(i);
+                        at!(cx, start, finite(cx, v))
+                    }
+                };
+                self.push(v);
+                i += 1;
+                continue;
+            }
+            cx.push_index(i);
+            if self.len < 4 {
+                let v = at!(cx, start, f32_value(cx, r));
+                self.push(v);
+            } else {
+                r.skip()?;
+            }
+            cx.pop();
             i += 1;
         }
     }
 }
 
-impl Parse for Numbers {
-    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V<'a>(&'a mut Ctx);
-        impl<'de> Visitor<'de> for V<'_> {
-            type Value = Numbers;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a number or an array of numbers")
-            }
-            fn visit_f64<E: de::Error>(self, v: f64) -> Result<Numbers, E> {
-                Ok(Numbers::one(finite(self.0, v)?))
-            }
-            fn visit_i64<E: de::Error>(self, v: i64) -> Result<Numbers, E> {
-                Ok(Numbers::one(v as f32))
-            }
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Numbers, E> {
-                Ok(Numbers::one(v as f32))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Numbers, A::Error> {
-                let mut n = Numbers::default();
-                n.read_rest(self.0, &mut seq)?;
-                Ok(n)
-            }
+/// A number or an array of numbers.
+pub(crate) fn numbers(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Numbers> {
+    match r.kind()? {
+        Kind::Number => {
+            let n = r.number()?;
+            Ok(Numbers::one(num_f32(cx, n)?))
         }
-        d.deserialize_any(V(cx))
+        Kind::Array => {
+            r.begin_array()?;
+            let mut n = Numbers::default();
+            n.read_rest(cx, r, true)?;
+            Ok(n)
+        }
+        _ => Err(r.wrong_type("expected a number or an array of numbers")),
     }
+}
+
+/// [`numbers`], or `None` for `null`.
+pub(crate) fn opt_numbers(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Option<Numbers>> {
+    if r.kind()? == Kind::Null {
+        r.null()?;
+        return Ok(None);
+    }
+    numbers(cx, r).map(Some)
 }
 
 /// Parses `#rgb`, `#rrggbb` or `#rrggbbaa`.
@@ -335,44 +318,24 @@ pub(crate) fn color_from(cx: &mut Ctx, n: &[f32]) -> Color {
 /// value gives `None`.
 pub(crate) struct LooseInt(pub Option<i64>);
 
-impl Parse for LooseInt {
-    fn parse<'de, D: Deserializer<'de>>(_cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = LooseInt;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("an integer")
+impl Read for LooseInt {
+    fn read(_cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        Ok(LooseInt(match r.kind()? {
+            Kind::Number => match r.number()? {
+                Num::Int(v) => Some(v),
+                Num::UInt(v) => i64::try_from(v).ok(),
+                Num::Float(v) => v.is_finite().then_some(v as i64),
+            },
+            Kind::Bool => Some(i64::from(r.bool()?)),
+            Kind::String => r.string()?.trim().parse().ok(),
+            Kind::Null => {
+                r.null()?;
+                None
             }
-            fn visit_f64<E: de::Error>(self, v: f64) -> Result<LooseInt, E> {
-                Ok(LooseInt(v.is_finite().then_some(v as i64)))
+            Kind::Array | Kind::Object => {
+                r.skip()?;
+                None
             }
-            fn visit_i64<E: de::Error>(self, v: i64) -> Result<LooseInt, E> {
-                Ok(LooseInt(Some(v)))
-            }
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<LooseInt, E> {
-                Ok(LooseInt(i64::try_from(v).ok()))
-            }
-            fn visit_bool<E: de::Error>(self, v: bool) -> Result<LooseInt, E> {
-                Ok(LooseInt(Some(i64::from(v))))
-            }
-            fn visit_str<E: de::Error>(self, v: &str) -> Result<LooseInt, E> {
-                Ok(LooseInt(v.trim().parse().ok()))
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<LooseInt, E> {
-                Ok(LooseInt(None))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<LooseInt, A::Error> {
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(LooseInt(None))
-            }
-            fn visit_map<A: serde::de::MapAccess<'de>>(
-                self,
-                mut map: A,
-            ) -> Result<LooseInt, A::Error> {
-                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-                Ok(LooseInt(None))
-            }
-        }
-        d.deserialize_any(V)
+        }))
     }
 }

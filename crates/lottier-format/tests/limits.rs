@@ -211,7 +211,7 @@ fn nesting_depth() {
 #[test]
 fn deep_json_nesting_never_overflows_the_stack() {
     let deep = format!("{}1{}", "[".repeat(100_000), "]".repeat(100_000));
-    // Where the parser descends, serde_json's recursion limit (128) stops it.
+    // Where the parser descends, the reader's depth limit (127 levels) stops it.
     let json = format!(r#"{{"fr":{deep},"ip":0,"op":60,"w":1,"h":1,"layers":[]}}"#);
     let e = parse_json(json.as_bytes(), &LoadOptions::default()).unwrap_err();
     assert!(

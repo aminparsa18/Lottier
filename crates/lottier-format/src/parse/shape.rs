@@ -9,14 +9,12 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
-
-use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 
 use super::layer::RawTransform;
-use super::prim::Word;
-use super::property::{GradientData, convert};
-use super::{Ctx, FromMap, Parse, elements, fields, skip, value};
+use super::prim::{Word, num_f32};
+use super::property::{GradientData, convert, property};
+use super::reader::{Kind, Num, Reader, Result};
+use super::{Ctx, Read, elements, expect_object, fields, read};
 use crate::model::{
     Bezier, BlendMode, Color, Dash, DashKind, Direction, Fill, FillRule, Gradient, GradientFill,
     GradientKind, GradientStroke, LineCap, LineJoin, MergeMode, Polystar, Position, Property,
@@ -29,29 +27,24 @@ use crate::report::{Feature, WarningKind};
 /// A list of shape items (`shapes`, `it`), stored contiguously in `Ctx::shapes`.
 pub(crate) struct ShapeList(pub ShapeRange);
 
-impl Parse for ShapeList {
-    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V<'a>(&'a mut Ctx);
-        impl<'de> Visitor<'de> for V<'_> {
-            type Value = ShapeList;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("an array of shape items")
+impl Read for ShapeList {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::Null => {
+                r.null()?;
+                return Ok(ShapeList(ShapeRange::default()));
             }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<ShapeList, A::Error> {
-                let mut items = self.0.shape_lists.pop().unwrap_or_default();
-                elements::<Option<Shape>, A>(self.0, &mut seq, |_, s| {
-                    items.extend(s);
-                    Ok(())
-                })?;
-                let range = append(self.0, &mut items);
-                self.0.shape_lists.push(items);
-                Ok(ShapeList(range))
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<ShapeList, E> {
-                Ok(ShapeList(ShapeRange::default()))
-            }
+            Kind::Array => {}
+            _ => return Err(r.wrong_type("expected an array of shape items")),
         }
-        d.deserialize_any(V(cx))
+        let mut items = cx.shape_lists.pop().unwrap_or_default();
+        elements(cx, r, |cx, r| {
+            items.extend(read::<Option<Shape>>(cx, r)?);
+            Ok(())
+        })?;
+        let range = append(cx, &mut items);
+        cx.shape_lists.push(items);
+        Ok(ShapeList(range))
     }
 }
 
@@ -69,33 +62,16 @@ enum NumOrProp {
     Prop(Property<Vector>),
 }
 
-impl Parse for NumOrProp {
-    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V<'a>(&'a mut Ctx);
-        impl<'de> Visitor<'de> for V<'_> {
-            type Value = NumOrProp;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a number or a property")
+impl Read for NumOrProp {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::Number => {
+                let n = r.number()?;
+                Ok(NumOrProp::Num(num_f32(cx, n)?))
             }
-            fn visit_f64<E: de::Error>(self, v: f64) -> Result<NumOrProp, E> {
-                super::prim::finite(self.0, v).map(NumOrProp::Num)
-            }
-            fn visit_i64<E: de::Error>(self, v: i64) -> Result<NumOrProp, E> {
-                Ok(NumOrProp::Num(v as f32))
-            }
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<NumOrProp, E> {
-                Ok(NumOrProp::Num(v as f32))
-            }
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<NumOrProp, A::Error> {
-                Property::<Vector>::parse(self.0, de::value::MapAccessDeserializer::new(map))
-                    .map(NumOrProp::Prop)
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<NumOrProp, A::Error> {
-                Property::<Vector>::parse(self.0, de::value::SeqAccessDeserializer::new(seq))
-                    .map(NumOrProp::Prop)
-            }
+            Kind::Object | Kind::Array => property::<Vector>(cx, r).map(NumOrProp::Prop),
+            _ => Err(r.wrong_type("expected a number or a property")),
         }
-        d.deserialize_any(V(cx))
     }
 }
 
@@ -121,29 +97,20 @@ enum DirOrDashes {
     Dashes(Vec<Dash>),
 }
 
-impl Parse for DirOrDashes {
-    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V<'a>(&'a mut Ctx);
-        impl<'de> Visitor<'de> for V<'_> {
-            type Value = DirOrDashes;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a direction or a dash list")
-            }
-            fn visit_f64<E: de::Error>(self, v: f64) -> Result<DirOrDashes, E> {
-                Ok(DirOrDashes::Dir(if v.is_finite() { v as i64 } else { 1 }))
-            }
-            fn visit_i64<E: de::Error>(self, v: i64) -> Result<DirOrDashes, E> {
-                Ok(DirOrDashes::Dir(v))
-            }
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<DirOrDashes, E> {
-                Ok(DirOrDashes::Dir(i64::try_from(v).unwrap_or(1)))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<DirOrDashes, A::Error> {
-                let cx = self.0;
+impl Read for DirOrDashes {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::Number => Ok(DirOrDashes::Dir(match r.number()? {
+                Num::Int(v) => v,
+                Num::UInt(v) => i64::try_from(v).unwrap_or(1),
+                Num::Float(v) if v.is_finite() => v as i64,
+                Num::Float(_) => 1,
+            })),
+            Kind::Array => {
                 let max = cx.opts.max_dash_segments;
                 let mut dashes = Vec::new();
-                elements::<Option<Dash>, A>(cx, &mut seq, |cx, dash| {
-                    if let Some(dash) = dash {
+                elements(cx, r, |cx, r| {
+                    if let Some(dash) = read::<Option<Dash>>(cx, r)? {
                         if dashes.len() >= max {
                             return Err(cx.limit(Limit::DashSegments));
                         }
@@ -153,20 +120,20 @@ impl Parse for DirOrDashes {
                 })?;
                 Ok(DirOrDashes::Dashes(dashes))
             }
+            _ => Err(r.wrong_type("expected a direction or a dash list")),
         }
-        d.deserialize_any(V(cx))
     }
 }
 
-impl FromMap for Dash {
-    const EXPECTING: &'static str = "a dash entry";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for Dash {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a dash entry")?;
         let mut kind = DashKind::Dash;
         let mut length = Property::Static(0.0);
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
                 "n" => {
-                    let n: Option<Word> = value(cx, map)?;
+                    let n: Option<Word> = read(cx, r)?;
                     kind = match n.as_ref().map(Word::as_str) {
                         Some("d") | None => DashKind::Dash,
                         Some("g") => DashKind::Gap,
@@ -177,16 +144,14 @@ impl FromMap for Dash {
                         }
                     };
                 }
-                "v" => length = value(cx, map)?,
-                _ => skip(map)?,
+                "v" => length = read(cx, r)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
         Ok(Self { kind, length })
     }
 }
-
-super::parse_map!(Dash);
 
 /// Every key any shape item can have.
 #[derive(Default)]
@@ -231,77 +196,72 @@ struct RawShape {
     tr: Option<RawTransform>,
 }
 
-impl Parse for Shape {
-    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V<'a>(&'a mut Ctx);
-        impl<'de> Visitor<'de> for V<'_> {
-            type Value = Shape;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a shape item")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Shape, A::Error> {
-                let cx = self.0;
-                cx.count(Limit::Shapes, 1)?;
-                let mut r = RawShape::default();
-                fields(cx, &mut map, |cx, map, key| read_key(cx, map, key, &mut r))?;
-                build(cx, r)
-            }
-        }
-        d.deserialize_map(V(cx))
+impl Read for Shape {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a shape item")?;
+        cx.count(Limit::Shapes, 1)?;
+        let mut s = RawShape::default();
+        fields(cx, r, |cx, r, key| read_key(cx, r, key, &mut s))?;
+        build(cx, s)
     }
 }
 
-fn read_key<'de, A: MapAccess<'de>>(
-    cx: &mut Ctx,
-    map: &mut A,
-    key: &str,
-    r: &mut RawShape,
-) -> Result<(), A::Error> {
+/// Reads a value into `slot`. Its temporaries live in this small frame, not in `read_key`'s,
+/// which is on every level of shape-group recursion: in debug builds each match arm's
+/// temporaries would otherwise take their own stack slots there (about 1 KB per level).
+/// Inlined in release builds, where that does not happen.
+#[inline]
+fn put<T: Read>(cx: &mut Ctx, r: &mut Reader<'_>, slot: &mut T) -> Result<()> {
+    *slot = read(cx, r)?;
+    Ok(())
+}
+
+fn read_key(cx: &mut Ctx, r: &mut Reader<'_>, key: &str, s: &mut RawShape) -> Result<()> {
     match key {
-        "ty" => r.ty = value(cx, map)?,
-        "nm" => r.name = value(cx, map)?,
-        "mn" => r.match_name = value(cx, map)?,
-        "hd" => r.hidden = value(cx, map)?,
-        "bm" => r.blend_mode = value(cx, map)?,
+        "ty" => put(cx, r, &mut s.ty)?,
+        "nm" => put(cx, r, &mut s.name)?,
+        "mn" => put(cx, r, &mut s.match_name)?,
+        "hd" => put(cx, r, &mut s.hidden)?,
+        "bm" => put(cx, r, &mut s.blend_mode)?,
         "it" => {
             cx.enter()?;
-            let list: Option<ShapeList> = value(cx, map)?;
+            let list: Option<ShapeList> = read(cx, r)?;
             cx.leave();
-            r.items = list.map(|l| l.0);
+            s.items = list.map(|l| l.0);
         }
-        "ks" => r.path = value(cx, map)?,
-        "closed" => r.closed = value(cx, map)?,
-        "d" => r.d = value(cx, map)?,
-        "p" => r.p = value(cx, map)?,
-        "s" => r.s = value(cx, map)?,
-        "e" => r.e = value(cx, map)?,
-        "c" => r.c = value(cx, map)?,
-        "a" => r.a = value(cx, map)?,
-        "r" => r.r = value(cx, map)?,
-        "or" => r.or = value(cx, map)?,
-        "o" => r.o = value(cx, map)?,
-        "w" => r.w = value(cx, map)?,
-        "h" => r.h = value(cx, map)?,
-        "os" => r.os = value(cx, map)?,
-        "ir" => r.ir = value(cx, map)?,
-        "is" => r.is = value(cx, map)?,
-        "pt" => r.pt = value(cx, map)?,
-        "sk" => r.sk = value(cx, map)?,
-        "sa" => r.sa = value(cx, map)?,
-        "rx" => r.rx = value(cx, map)?,
-        "ry" => r.ry = value(cx, map)?,
-        "rz" => r.rz = value(cx, map)?,
-        "sy" => r.sy = value(cx, map)?,
-        "lc" => r.lc = value(cx, map)?,
-        "lj" => r.lj = value(cx, map)?,
-        "m" => r.m = value(cx, map)?,
-        "mm" => r.mm = value(cx, map)?,
-        "t" => r.t = value(cx, map)?,
-        "ml" => r.ml = value(cx, map)?,
-        "ml2" => r.ml2 = value(cx, map)?,
-        "g" => r.g = value(cx, map)?,
-        "tr" => r.tr = value(cx, map)?,
-        _ => skip(map)?,
+        "ks" => put(cx, r, &mut s.path)?,
+        "closed" => put(cx, r, &mut s.closed)?,
+        "d" => put(cx, r, &mut s.d)?,
+        "p" => put(cx, r, &mut s.p)?,
+        "s" => put(cx, r, &mut s.s)?,
+        "e" => put(cx, r, &mut s.e)?,
+        "c" => put(cx, r, &mut s.c)?,
+        "a" => put(cx, r, &mut s.a)?,
+        "r" => put(cx, r, &mut s.r)?,
+        "or" => put(cx, r, &mut s.or)?,
+        "o" => put(cx, r, &mut s.o)?,
+        "w" => put(cx, r, &mut s.w)?,
+        "h" => put(cx, r, &mut s.h)?,
+        "os" => put(cx, r, &mut s.os)?,
+        "ir" => put(cx, r, &mut s.ir)?,
+        "is" => put(cx, r, &mut s.is)?,
+        "pt" => put(cx, r, &mut s.pt)?,
+        "sk" => put(cx, r, &mut s.sk)?,
+        "sa" => put(cx, r, &mut s.sa)?,
+        "rx" => put(cx, r, &mut s.rx)?,
+        "ry" => put(cx, r, &mut s.ry)?,
+        "rz" => put(cx, r, &mut s.rz)?,
+        "sy" => put(cx, r, &mut s.sy)?,
+        "lc" => put(cx, r, &mut s.lc)?,
+        "lj" => put(cx, r, &mut s.lj)?,
+        "m" => put(cx, r, &mut s.m)?,
+        "mm" => put(cx, r, &mut s.mm)?,
+        "t" => put(cx, r, &mut s.t)?,
+        "ml" => put(cx, r, &mut s.ml)?,
+        "ml2" => put(cx, r, &mut s.ml2)?,
+        "g" => put(cx, r, &mut s.g)?,
+        "tr" => put(cx, r, &mut s.tr)?,
+        _ => r.skip()?,
     }
     Ok(())
 }
@@ -477,7 +437,7 @@ fn shape_transform(cx: &mut Ctx, r: &mut RawShape) -> Transform {
     t.build(cx).0
 }
 
-fn build<E: de::Error>(cx: &mut Ctx, mut r: RawShape) -> Result<Shape, E> {
+fn build(cx: &mut Ctx, mut r: RawShape) -> Result<Shape> {
     let ty = r.ty.take();
     let ty = ty.as_ref().map_or("", Word::as_str);
     let kind = match ty {
@@ -694,7 +654,3 @@ fn color(cx: &mut Ctx, p: Option<Property<Vector>>) -> Property<Color> {
         None => Property::Static(Color::BLACK),
     }
 }
-
-#[cfg(feature = "bench-internals")]
-#[path = "proto_shape.rs"]
-mod rd;

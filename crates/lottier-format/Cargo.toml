@@ -9,31 +9,21 @@ repository.workspace = true
 [features]
 default = ["std"]
 std = []
-# Prototype JSON reader, exposed only to its benchmark (`cargo bench --features bench-internals`).
-bench-internals = []
+# Error-offset checks for this crate's integration tests and the fuzz targets
+# (`__test_support`); not part of the API.
+test-support = []
 
 [lints]
 workspace = true
 
-[dependencies]
-serde = { version = "1", default-features = false, features = ["alloc"] }
-serde_json = { version = "1.0.157", default-features = false, features = ["alloc", "raw_value"] }
-
 [dev-dependencies]
+# Itself with `test-support`, so every integration test can check error offsets (tests/common).
+lottier-format = { path = ".", features = ["test-support"] }
 # Benchmark harness (planning.md §5).
 divan = "0.1.21"
 # Reads corpus/manifest.toml in the parse benchmark (already used by xtask).
 toml = "1"
 
-[[test]]
-name = "reader_equivalence"
-required-features = ["bench-internals"]
-
 [[bench]]
 name = "parse"
 harness = false
-
-[[bench]]
-name = "reader_proto"
-harness = false
-required-features = ["bench-internals"]

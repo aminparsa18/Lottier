@@ -195,7 +195,7 @@ fn shape_group_nesting_at_the_limit_stays_on_the_stack() {
     std::thread::Builder::new()
         .stack_size(stack)
         .spawn(move || {
-            // Reaches serde_json's recursion limit before Lottier's nesting limit.
+            // Reaches the reader's JSON depth limit (127) before Lottier's nesting limit.
             let r = parse_json(at_limit.as_bytes(), &LoadOptions::default());
             assert!(
                 r.is_ok()

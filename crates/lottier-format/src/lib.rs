@@ -32,14 +32,12 @@ mod validate;
 
 pub use error::Error;
 
-/// Prototype of a hand-written JSON reader, for the `reader_proto` benchmark only. Not part of
-/// the API.
-#[cfg(feature = "bench-internals")]
+/// Checks on error offsets for this crate's tests and the fuzz targets (feature
+/// `test-support`). Not part of the API.
+#[cfg(feature = "test-support")]
 #[doc(hidden)]
-pub mod __proto {
-    pub use crate::parse::proto::{
-        AnyProp, FileResult, Outcome, Which, compare, parse_all, parse_file, run, value_offsets,
-    };
+pub mod __test_support {
+    pub use crate::parse::check::{check_offsets, value_offsets};
 }
 pub use model::Composition;
 pub use options::{Limit, LoadOptions};

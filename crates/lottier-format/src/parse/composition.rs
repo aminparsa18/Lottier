@@ -2,15 +2,12 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
-
-use serde::de::{self, Deserializer, IgnoredAny, MapAccess, Visitor};
-use serde_json::value::RawValue;
 
 use super::asset::RawAsset;
 use super::layer::LayerList;
+use super::reader::{Kind, Num, Reader, Result};
 use super::text::FontList;
-use super::{Ctx, FromMap, Parse, fields, skip, value};
+use super::{Ctx, Read, at, expect_object, fields, read};
 use crate::model::{Glyph, LayerRange, Marker, Metadata, Slot};
 use crate::options::Limit;
 use crate::report::{Feature, WarningKind};
@@ -45,20 +42,20 @@ fn is_legacy_color_version(v: &str) -> bool {
     version < (4, 1, 9)
 }
 
-impl FromMap for RawRoot {
-    const EXPECTING: &'static str = "a Lottie animation object";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
-        let mut r = Self::default();
+impl Read for RawRoot {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a Lottie animation object")?;
+        let mut root = Self::default();
         let mut has_op = false;
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
                 "v" => {
-                    r.version = value(cx, map)?;
-                    cx.legacy_colors = r.version.as_deref().is_some_and(is_legacy_color_version);
+                    root.version = read(cx, r)?;
+                    cx.legacy_colors = root.version.as_deref().is_some_and(is_legacy_color_version);
                 }
-                "nm" => r.name = value(cx, map)?,
+                "nm" => root.name = read(cx, r)?,
                 "w" | "h" => {
-                    let v: f32 = value(cx, map)?;
+                    let v: f32 = read(cx, r)?;
                     if v < 0.0 {
                         return Err(cx.invalid("negative canvas size"));
                     }
@@ -67,52 +64,53 @@ impl FromMap for RawRoot {
                     }
                     let v = v as u32;
                     if key == "w" {
-                        r.width = Some(v);
+                        root.width = Some(v);
                     } else {
-                        r.height = Some(v);
+                        root.height = Some(v);
                     }
                 }
                 "fr" => {
-                    let fr: f32 = value(cx, map)?;
+                    let fr: f32 = read(cx, r)?;
                     if fr <= 0.0 {
                         return Err(cx.invalid("frame rate must be positive"));
                     }
-                    r.frame_rate = Some(fr);
+                    root.frame_rate = Some(fr);
                 }
-                "ip" => r.in_point = value(cx, map)?,
+                "ip" => root.in_point = read(cx, r)?,
                 "op" => {
-                    r.out_point = Some(value(cx, map)?);
+                    root.out_point = Some(read(cx, r)?);
                     has_op = true;
                 }
-                "ddd" => r.three_d = value(cx, map)?,
+                "ddd" => root.three_d = read(cx, r)?,
                 "layers" => {
-                    r.layers = Some(
-                        value::<Option<LayerList>, _>(cx, map)?
-                            .map_or_else(LayerRange::default, |l| l.0),
+                    root.layers = Some(
+                        read::<Option<LayerList>>(cx, r)?.map_or_else(LayerRange::default, |l| l.0),
                     );
                 }
+                // Read straight into `Ctx::assets`.
                 "assets" => {
-                    map.next_value_seed(super::Seed::<Assets>::new(cx))?;
+                    let list: Vec<RawAsset> = read(cx, r)?;
+                    cx.assets.extend(list.into_iter().map(|a| a.0));
                 }
-                "markers" => r.markers = value(cx, map)?,
+                "markers" => root.markers = read(cx, r)?,
                 "fonts" => {
-                    r.fonts = value::<Option<FontList>, _>(cx, map)?
+                    root.fonts = read::<Option<FontList>>(cx, r)?
                         .map(|f| f.0)
                         .unwrap_or_default();
                 }
-                "chars" => r.glyphs = value(cx, map)?,
-                "slots" => r.slots = value::<Option<Slots>, _>(cx, map)?.unwrap_or_default().0,
-                "meta" => r.metadata = value::<Option<Metadata>, _>(cx, map)?.unwrap_or_default(),
-                _ => skip(map)?,
+                "chars" => root.glyphs = read(cx, r)?,
+                "slots" => root.slots = read::<Option<Slots>>(cx, r)?.unwrap_or_default().0,
+                "meta" => root.metadata = read::<Option<Metadata>>(cx, r)?.unwrap_or_default(),
+                _ => r.skip()?,
             }
             Ok(())
         })?;
-        check(cx, r, has_op)
+        check(cx, root, has_op)
     }
 }
 
 /// The checks after the root's keys are read.
-fn check<E: de::Error>(cx: &mut Ctx, r: RawRoot, has_op: bool) -> Result<RawRoot, E> {
+fn check(cx: &mut Ctx, r: RawRoot, has_op: bool) -> Result<RawRoot> {
     let missing = [
         ("w", r.width.is_none()),
         ("h", r.height.is_none()),
@@ -146,27 +144,16 @@ fn check<E: de::Error>(cx: &mut Ctx, r: RawRoot, has_op: bool) -> Result<RawRoot
     Ok(r)
 }
 
-/// `assets`, read straight into `Ctx::assets`.
-struct Assets;
-
-impl Parse for Assets {
-    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        let list: Vec<RawAsset> = Vec::parse(cx, d)?;
-        cx.assets.extend(list.into_iter().map(|a| a.0));
-        Ok(Assets)
-    }
-}
-
-impl FromMap for Marker {
-    const EXPECTING: &'static str = "a marker";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for Marker {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a marker")?;
         let mut m = Marker::default();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "cm" => m.name = value::<LooseString, _>(cx, map)?.0.unwrap_or_default(),
-                "tm" => m.time = value(cx, map)?,
-                "dr" => m.duration = value(cx, map)?,
-                _ => skip(map)?,
+                "cm" => m.name = read::<LooseString>(cx, r)?.0.unwrap_or_default(),
+                "tm" => m.time = read(cx, r)?,
+                "dr" => m.duration = read(cx, r)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
@@ -174,16 +161,16 @@ impl FromMap for Marker {
     }
 }
 
-impl FromMap for Metadata {
-    const EXPECTING: &'static str = "metadata";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for Metadata {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected metadata")?;
         let mut m = Metadata::default();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "g" => m.generator = value::<LooseString, _>(cx, map)?.0,
-                "a" => m.author = value::<LooseString, _>(cx, map)?.0,
-                "d" => m.description = value::<LooseString, _>(cx, map)?.0,
-                _ => skip(map)?,
+                "g" => m.generator = read::<LooseString>(cx, r)?.0,
+                "a" => m.author = read::<LooseString>(cx, r)?.0,
+                "d" => m.description = read::<LooseString>(cx, r)?.0,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
@@ -195,16 +182,23 @@ impl FromMap for Metadata {
 #[derive(Default)]
 struct Slots(Vec<Slot>);
 
-impl FromMap for Slots {
-    const EXPECTING: &'static str = "slots";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for Slots {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected slots")?;
         let mut slots = Vec::new();
-        while let Some(id) = map.next_key::<String>()? {
-            // The slot id is on the JSON path (`slots.<id>.p`).
-            cx.path.push(super::Seg::Key(super::Key::new(&id)));
-            let value_json = map.next_value_seed(super::Seed::<SlotValue>::new(cx))?.0;
-            cx.path.pop();
-            slots.push(Slot { id, value_json });
+        // The slot id is on the JSON path (`slots.<id>.p`). Not through `fields`, which hands
+        // out long keys cut short: the id is kept whole.
+        r.begin_object()?;
+        let mut first = true;
+        while let Some(id) = r.next_key_only(&mut first)? {
+            cx.push_key(&id);
+            let start = r.colon()?;
+            let value_json = at(cx, start, |cx| read::<SlotValue>(cx, r))?.0;
+            cx.pop();
+            slots.push(Slot {
+                id: id.into_owned(),
+                value_json,
+            });
         }
         Ok(Self(slots))
     }
@@ -212,19 +206,14 @@ impl FromMap for Slots {
 
 struct SlotValue(String);
 
-impl FromMap for SlotValue {
-    const EXPECTING: &'static str = "a slot";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for SlotValue {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a slot")?;
         let mut json = String::new();
-        fields(cx, &mut map, |_, map, key| {
+        fields(cx, r, |_, r, key| {
             match key {
-                "p" => {
-                    json = map
-                        .next_value::<alloc::boxed::Box<RawValue>>()?
-                        .get()
-                        .into()
-                }
-                _ => skip(map)?,
+                "p" => json = r.raw()?.into(),
+                _ => r.skip()?,
             }
             Ok(())
         })?;
@@ -235,53 +224,27 @@ impl FromMap for SlotValue {
 /// A string where one is expected but not required: other types are skipped.
 struct LooseString(Option<String>);
 
-impl Parse for LooseString {
-    fn parse<'de, D: Deserializer<'de>>(_cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V;
-        impl<'de> Visitor<'de> for V {
-            type Value = LooseString;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("any value")
+impl Read for LooseString {
+    fn read(_cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        Ok(LooseString(match r.kind()? {
+            Kind::String => Some(r.string()?.into_owned()),
+            Kind::Number => Some(match r.number()? {
+                Num::Int(v) => alloc::format!("{v}"),
+                Num::UInt(v) => alloc::format!("{v}"),
+                Num::Float(v) => alloc::format!("{v}"),
+            }),
+            Kind::Bool => {
+                r.bool()?;
+                None
             }
-            fn visit_str<E: de::Error>(self, v: &str) -> Result<LooseString, E> {
-                Ok(LooseString(Some(v.into())))
+            Kind::Null => {
+                r.null()?;
+                None
             }
-            fn visit_bool<E: de::Error>(self, _: bool) -> Result<LooseString, E> {
-                Ok(LooseString(None))
+            Kind::Array | Kind::Object => {
+                r.skip()?;
+                None
             }
-            fn visit_i64<E: de::Error>(self, v: i64) -> Result<LooseString, E> {
-                Ok(LooseString(Some(alloc::format!("{v}"))))
-            }
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<LooseString, E> {
-                Ok(LooseString(Some(alloc::format!("{v}"))))
-            }
-            fn visit_f64<E: de::Error>(self, v: f64) -> Result<LooseString, E> {
-                Ok(LooseString(Some(alloc::format!("{v}"))))
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<LooseString, E> {
-                Ok(LooseString(None))
-            }
-            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<LooseString, A::Error> {
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(LooseString(None))
-            }
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<LooseString, A::Error> {
-                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
-                Ok(LooseString(None))
-            }
-        }
-        d.deserialize_any(V)
-    }
-}
-
-super::parse_map!(RawRoot, Marker, Metadata, Slots, SlotValue);
-
-#[cfg(feature = "bench-internals")]
-#[path = "proto_root.rs"]
-mod rd;
-
-impl Parse for IgnoredAny {
-    fn parse<'de, D: Deserializer<'de>>(_cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        serde::Deserialize::deserialize(d)
+        }))
     }
 }

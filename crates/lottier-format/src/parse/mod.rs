@@ -1,43 +1,57 @@
-//! The JSON parser: hand-written serde visitors that build the model in one pass.
+//! The JSON parser: a hand-written pull reader ([`reader`]) and one reader per object that
+//! builds the model in one pass (ADR 0008).
 //!
-//! Every visitor takes a `&mut Ctx`, which holds the arenas being filled (layers, shapes,
-//! points…), the limit counters, the feature report and the JSON path of the value being read.
-//! Values never go through `serde_json::Value`. Errors found by the visitors are stored in the
-//! context with their JSON path and surface as one opaque serde error; [`parse`] then adds the
-//! byte offset from serde_json's line and column.
+//! Every object implements [`Read`], which takes a `&mut Ctx`: the arenas being filled (layers,
+//! shapes, points…), the limit counters, the feature report and the JSON path of the value being
+//! read. Values never go through a generic JSON tree. Errors found while building the model are
+//! stored in the context with their JSON path ([`ReadError::Stored`]) and get their byte offset
+//! from the innermost value being read as they leave it, so every error offset follows one rule
+//! (planning-parser.md, PD3): a syntax error points at the first byte where the input stops
+//! being valid JSON, any other error at where the value its path names starts.
+
+/// `at!(cx, start, expr)` evaluates `expr` (a `Result`), gives a stored error the offset `start`
+/// (see [`place`]) and returns it, or gives the value. A plain `match` rather than a closure, so
+/// hot paths (keyframes, number arrays) pay nothing for it.
+macro_rules! at {
+    ($cx:expr, $start:expr, $e:expr) => {
+        match $e {
+            Ok(v) => v,
+            Err(e) => {
+                $crate::parse::place($cx, &e, $start);
+                return Err(e);
+            }
+        }
+    };
+}
 
 mod asset;
 mod base64;
+#[cfg(feature = "test-support")]
+pub(crate) mod check;
 mod composition;
-#[cfg(feature = "bench-internals")]
+#[cfg(any(test, feature = "test-support"))]
 mod json_check;
 mod layer;
 mod prim;
 mod property;
-#[cfg(feature = "bench-internals")]
-pub(crate) mod proto;
-#[cfg(feature = "bench-internals")]
 mod reader;
 mod shape;
 mod text;
 
-use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt::{self, Write as _};
-use core::marker::PhantomData;
-
-use serde::de::{self, DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 
 use crate::error::Error;
 use crate::model::{Asset, Composition, Layer, Shape, SlotRef, Vec2};
 use crate::options::{Limit, LoadOptions};
 use crate::report::{Feature, FeatureReport, WarningKind};
+use reader::{Kind, ReadError, Reader, Result};
 
 pub(crate) use composition::RawRoot;
 
 /// Parses and validates a JSON Lottie file.
-pub fn parse(input: &[u8], options: &LoadOptions) -> Result<Composition, Error> {
+pub fn parse(input: &[u8], options: &LoadOptions) -> core::result::Result<Composition, Error> {
     if input.len() > options.max_input_bytes {
         return Err(Error::LimitExceeded {
             limit: Limit::InputBytes,
@@ -46,16 +60,12 @@ pub fn parse(input: &[u8], options: &LoadOptions) -> Result<Composition, Error> 
             path: String::new(),
         });
     }
-    // A UTF-8 byte order mark is not JSON, but some exporters write one.
-    let (body, skipped) = match input.strip_prefix(b"\xEF\xBB\xBF") {
-        Some(rest) => (rest, 3),
-        None => (input, 0),
-    };
+    let (body, skipped) = strip_bom(input);
     let mut cx = Ctx::new(*options);
-    // The whole input is checked for UTF-8 once, so serde_json's `&str` reader does not check
-    // every string again. Invalid bytes are replaced with `?` (one byte for one, so offsets in
-    // errors stay exact) and reported, as browsers decode such files with replacement
-    // characters and lottie-web plays them.
+    // The whole input is checked for UTF-8 once, so the reader can hand out string slices
+    // without checking each again. Invalid bytes are replaced with `?` (one byte for one, so
+    // offsets in errors stay exact) and reported, as browsers decode such files with
+    // replacement characters and lottie-web plays them.
     let repaired;
     let text = match core::str::from_utf8(body) {
         Ok(text) => text,
@@ -72,22 +82,65 @@ pub fn parse(input: &[u8], options: &LoadOptions) -> Result<Composition, Error> 
             })?
         }
     };
-    let mut de = serde_json::Deserializer::from_str(text);
-    let result = Seed::<RawRoot>::new(&mut cx)
-        .deserialize(&mut de)
-        .and_then(|root| {
-            de.end()?;
-            Ok(root)
-        });
+    let mut r = Reader::new(text);
+    let root_start = r.value_start();
+    let result = at(&mut cx, root_start, |cx| read::<RawRoot>(cx, &mut r)).and_then(|root| {
+        r.end()?;
+        Ok(root)
+    });
     match result {
         Ok(root) => crate::validate::finish(cx, root),
-        Err(e) => Err(cx.into_error(&e, body, skipped)),
+        Err(e) => Err(error(&mut cx, e, root_start, r.offset(), skipped)),
+    }
+}
+
+/// The [`Error`] for a failed read. `skipped` is the length of a byte order mark taken off the
+/// front of the input, which every offset counts.
+#[cold]
+fn error(cx: &mut Ctx, e: ReadError, root_start: usize, at: usize, skipped: usize) -> Error {
+    match e {
+        ReadError::Stored => match cx.error.take() {
+            Some(mut e) => {
+                let at = e.offset().unwrap_or(root_start).saturating_add(skipped);
+                e.set_offset(at);
+                e
+            }
+            // Every `Stored` comes from `Ctx::fail`; this would be a parser bug.
+            None => Error::Syntax {
+                offset: at.saturating_add(skipped),
+                path: cx.path_string(),
+                message: "lottier error".into(),
+            },
+        },
+        ReadError::Syntax { offset, message } => Error::Syntax {
+            offset: offset.saturating_add(skipped),
+            path: cx.path_string(),
+            message: message.into(),
+        },
+        ReadError::Type {
+            offset,
+            message,
+            found,
+        } => Error::Invalid {
+            offset: Some(offset.saturating_add(skipped)),
+            path: cx.path_string(),
+            message: alloc::format!("{message}, found {}", found.name()),
+        },
+    }
+}
+
+/// The input without a UTF-8 byte order mark, and the number of bytes taken off. A BOM is not
+/// JSON, but some exporters write one.
+pub(crate) fn strip_bom(input: &[u8]) -> (&[u8], usize) {
+    match input.strip_prefix(b"\xEF\xBB\xBF") {
+        Some(rest) => (rest, 3),
+        None => (input, 0),
     }
 }
 
 /// Copies `bytes` with every byte that is not part of valid UTF-8 replaced by `?`; also returns
 /// the number of invalid sequences.
-fn repair_utf8(bytes: &[u8]) -> (Vec<u8>, usize) {
+pub(crate) fn repair_utf8(bytes: &[u8]) -> (Vec<u8>, usize) {
     let mut out = Vec::with_capacity(bytes.len());
     let mut rest = bytes;
     let mut bad = 0;
@@ -122,7 +175,7 @@ pub(crate) struct LayerLinks {
     pub path: String,
 }
 
-/// State shared by every visitor during one parse.
+/// State shared by every reader during one parse.
 pub(crate) struct Ctx {
     pub opts: LoadOptions,
     pub layers: Vec<Layer>,
@@ -138,6 +191,7 @@ pub(crate) struct Ctx {
     /// Current shape group / effect group nesting.
     pub depth: usize,
     path: Vec<Seg>,
+    /// The error behind a [`ReadError::Stored`].
     error: Option<Error>,
     n_layers: usize,
     n_shapes: usize,
@@ -179,13 +233,14 @@ impl Ctx {
         }
     }
 
-    /// Records a structured error and returns the serde error that carries it out.
-    pub fn fail<E: de::Error>(&mut self, error: Error) -> E {
+    /// Records a structured error (without an offset: the value being read gives it one as
+    /// the error leaves it, see [`place`]) and returns the [`ReadError`] that carries it out.
+    pub fn fail(&mut self, error: Error) -> ReadError {
         self.error = Some(error);
-        E::custom("lottier error")
+        ReadError::Stored
     }
 
-    pub fn invalid<E: de::Error>(&mut self, message: impl Into<String>) -> E {
+    pub fn invalid(&mut self, message: impl Into<String>) -> ReadError {
         let path = self.path_string();
         self.fail(Error::Invalid {
             offset: None,
@@ -194,7 +249,7 @@ impl Ctx {
         })
     }
 
-    pub fn limit<E: de::Error>(&mut self, limit: Limit) -> E {
+    pub fn limit(&mut self, limit: Limit) -> ReadError {
         let path = self.path_string();
         let max = limit.max(&self.opts);
         self.fail(Error::LimitExceeded {
@@ -206,7 +261,7 @@ impl Ctx {
     }
 
     /// Adds `n` to the counter of `limit` and fails if it goes over.
-    pub fn count<E: de::Error>(&mut self, limit: Limit, n: usize) -> Result<(), E> {
+    pub fn count(&mut self, limit: Limit, n: usize) -> Result<()> {
         let (counter, max) = match limit {
             Limit::Layers => (&mut self.n_layers, self.opts.max_layers),
             Limit::Shapes => (&mut self.n_shapes, self.opts.max_shapes),
@@ -238,8 +293,18 @@ impl Ctx {
         self.report.used.insert(f);
     }
 
+    /// Counts a non-empty expression (`x`).
+    pub fn expression(&mut self) {
+        self.feature(Feature::Expressions);
+        self.report.expression_count = self.report.expression_count.saturating_add(1);
+    }
+
     pub fn path_string(&self) -> String {
         format_path(&self.path)
+    }
+
+    pub fn push_key(&mut self, key: &str) {
+        self.path.push(Seg::Key(Key::new(key)));
     }
 
     pub fn push_index(&mut self, i: usize) {
@@ -252,7 +317,7 @@ impl Ctx {
     }
 
     /// Enters a nested shape group or effect group.
-    pub fn enter<E: de::Error>(&mut self) -> Result<(), E> {
+    pub fn enter(&mut self) -> Result<()> {
         self.depth += 1;
         if self.depth > self.opts.max_nesting_depth {
             return Err(self.limit(Limit::NestingDepth));
@@ -263,51 +328,6 @@ impl Ctx {
     pub fn leave(&mut self) {
         self.depth = self.depth.saturating_sub(1);
     }
-
-    fn into_error(mut self, e: &serde_json::Error, body: &[u8], skipped: usize) -> Error {
-        let offset = byte_offset(body, e.line(), e.column()).saturating_add(skipped);
-        if let Some(mut error) = self.error.take() {
-            error.set_offset(offset);
-            return error;
-        }
-        let mut message = format!("{e}");
-        if let Some(at) = message.find(" at line ") {
-            message.truncate(at);
-        }
-        let path = self.path_string();
-        match e.classify() {
-            serde_json::error::Category::Data => Error::Invalid {
-                offset: Some(offset),
-                path,
-                message,
-            },
-            _ => Error::Syntax {
-                offset,
-                path,
-                message,
-            },
-        }
-    }
-}
-
-/// Converts serde_json's 1-based line and byte column into a byte offset.
-fn byte_offset(body: &[u8], line: usize, column: usize) -> usize {
-    let mut start = 0;
-    let mut remaining = line.saturating_sub(1);
-    if remaining > 0 {
-        for (i, &b) in body.iter().enumerate() {
-            if b == b'\n' {
-                remaining -= 1;
-                if remaining == 0 {
-                    start = i + 1;
-                    break;
-                }
-            }
-        }
-    }
-    start
-        .saturating_add(column.saturating_sub(1))
-        .min(body.len())
 }
 
 /// One step of a JSON path.
@@ -335,7 +355,7 @@ fn format_path(path: &[Seg]) -> String {
     s
 }
 
-/// An object key, copied into a small inline buffer so reading keys never allocates.
+/// An object key, copied into a small inline buffer so the JSON path never allocates.
 #[derive(Clone, Copy)]
 pub(crate) struct Key {
     buf: [u8; 23],
@@ -343,7 +363,7 @@ pub(crate) struct Key {
 }
 
 impl Key {
-    const CAP: usize = 23;
+    pub const CAP: usize = 23;
 
     fn new(s: &str) -> Self {
         let mut buf = [0; Self::CAP];
@@ -388,252 +408,170 @@ impl fmt::Display for Key {
     }
 }
 
-/// Reads an object key: a copy for the JSON path, and the key itself when the input lends it
-/// (serde_json does for keys without escapes), which saves checking the copy is UTF-8 again.
-struct KeySeed;
+/// Something the parser reads from a JSON value, with access to the context.
+pub(crate) trait Read: Sized {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self>;
+}
 
-impl<'de> DeserializeSeed<'de> for KeySeed {
-    type Value = (Key, Option<&'de str>);
-    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Self::Value, D::Error> {
-        d.deserialize_str(self)
+/// Reads a `T`.
+pub(crate) fn read<T: Read>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<T> {
+    T::read(cx, r)
+}
+
+/// Gives a stored error the offset `start`, where the value being read starts, unless a value
+/// inside it already did (PD3). Syntax and wrong-type errors carry their own offsets.
+#[cold]
+pub(crate) fn place(cx: &mut Ctx, e: &ReadError, start: usize) {
+    if let ReadError::Stored = e
+        && let Some(err) = cx.error.as_mut()
+        && err.offset().is_none()
+    {
+        err.set_offset(start);
     }
 }
 
-impl<'de> Visitor<'de> for KeySeed {
-    type Value = (Key, Option<&'de str>);
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("an object key")
-    }
-    fn visit_borrowed_str<E: de::Error>(self, v: &'de str) -> Result<Self::Value, E> {
-        // A key longer than `Key::CAP` matches no known key, as `Key::as_str` would say.
-        let s = if v.len() > Key::CAP { "\u{1}" } else { v };
-        Ok((Key::new(v), Some(s)))
-    }
-    fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
-        Ok((Key::new(v), None))
-    }
-}
-
-/// Something the parser can read from a JSON value, with access to the context.
-pub(crate) trait Parse: Sized {
-    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error>;
-}
-
-/// Adapts a [`Parse`] type to serde's `DeserializeSeed`.
-pub(crate) struct Seed<'a, T>(&'a mut Ctx, PhantomData<fn() -> T>);
-
-impl<'a, T> Seed<'a, T> {
-    pub fn new(cx: &'a mut Ctx) -> Self {
-        Self(cx, PhantomData)
-    }
-}
-
-impl<'de, T: Parse> DeserializeSeed<'de> for Seed<'_, T> {
-    type Value = T;
-    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<T, D::Error> {
-        T::parse(self.0, d)
-    }
-}
-
-/// Objects read key by key. `Parse` is implemented for them with [`parse_map!`].
-pub(crate) trait FromMap: Sized {
-    const EXPECTING: &'static str;
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, map: A) -> Result<Self, A::Error>;
-}
-
-pub(crate) struct MapVisitor<'a, T>(&'a mut Ctx, PhantomData<fn() -> T>);
-
-impl<'a, T> MapVisitor<'a, T> {
-    pub fn new(cx: &'a mut Ctx) -> Self {
-        Self(cx, PhantomData)
-    }
-}
-
-impl<'de, T: FromMap> Visitor<'de> for MapVisitor<'_, T> {
-    type Value = T;
-    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(T::EXPECTING)
-    }
-    fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<T, A::Error> {
-        T::from_map(self.0, map)
-    }
-}
-
-macro_rules! parse_map {
-    ($($t:ty),* $(,)?) => {$(
-        impl $crate::parse::Parse for $t {
-            fn parse<'de, D: serde::Deserializer<'de>>(
-                cx: &mut $crate::parse::Ctx,
-                d: D,
-            ) -> Result<Self, D::Error> {
-                d.deserialize_map($crate::parse::MapVisitor::<$t>::new(cx))
-            }
-        }
-    )*};
-}
-pub(crate) use parse_map;
-
-/// Calls `f` for each key of an object, with the key pushed on the JSON path. `f` must consume
-/// the value (with [`value`] or [`skip`]).
-pub(crate) fn fields<'de, A: MapAccess<'de>>(
+/// Runs `f` on the value starting at `start`, placing a stored error at `start` (see [`place`];
+/// [`at!`] does the same without a closure).
+#[inline]
+pub(crate) fn at<T>(
     cx: &mut Ctx,
-    map: &mut A,
-    mut f: impl FnMut(&mut Ctx, &mut A, &str) -> Result<(), A::Error>,
-) -> Result<(), A::Error> {
-    while let Some((k, borrowed)) = map.next_key_seed(KeySeed)? {
-        cx.path.push(Seg::Key(k));
-        f(cx, map, borrowed.unwrap_or_else(|| k.as_str()))?;
+    start: usize,
+    f: impl FnOnce(&mut Ctx) -> Result<T>,
+) -> Result<T> {
+    f(cx).inspect_err(|e| place(cx, e, start))
+}
+
+/// Calls `f` for each key of an object (the reader is at it), with the key on the JSON path.
+/// `f` must read or skip the value. A key longer than [`Key::CAP`] is handed to `f` as `"\u{1}"`,
+/// which matches no known key.
+pub(crate) fn fields<'a>(
+    cx: &mut Ctx,
+    r: &mut Reader<'a>,
+    mut f: impl FnMut(&mut Ctx, &mut Reader<'a>, &str) -> Result<()>,
+) -> Result<()> {
+    r.begin_object()?;
+    let mut first = true;
+    while let Some(k) = r.next_key_only(&mut first)? {
+        let key: &str = if k.len() > Key::CAP { "\u{1}" } else { &k };
+        cx.path.push(Seg::Key(Key::new(&k)));
+        let start = r.colon()?;
+        // Not through `at`: this is on every level of recursion, so no extra stack frame.
+        if let Err(e) = f(cx, r, key) {
+            place(cx, &e, start);
+            return Err(e);
+        }
         cx.path.pop();
     }
     Ok(())
 }
 
-/// Reads the current value of an object.
-pub(crate) fn value<'de, T: Parse, A: MapAccess<'de>>(
+/// Calls `f` for each element of an array (the reader is at it), with its index on the JSON
+/// path.
+pub(crate) fn elements<'a>(
     cx: &mut Ctx,
-    map: &mut A,
-) -> Result<T, A::Error> {
-    map.next_value_seed(Seed::<T>::new(cx))
-}
-
-/// Skips the current value of an object.
-pub(crate) fn skip<'de, A: MapAccess<'de>>(map: &mut A) -> Result<(), A::Error> {
-    map.next_value::<IgnoredAny>().map(|_| ())
-}
-
-/// Reads every element of an array, with its index pushed on the JSON path.
-pub(crate) fn elements<'de, T: Parse, A: SeqAccess<'de>>(
-    cx: &mut Ctx,
-    seq: &mut A,
-    mut f: impl FnMut(&mut Ctx, T) -> Result<(), A::Error>,
-) -> Result<(), A::Error> {
+    r: &mut Reader<'a>,
+    mut f: impl FnMut(&mut Ctx, &mut Reader<'a>) -> Result<()>,
+) -> Result<()> {
+    r.begin_array()?;
+    let mut first = true;
     let mut i = 0;
     loop {
-        cx.push_index(i);
-        let Some(item) = seq.next_element_seed(Seed::<T>::new(cx))? else {
-            cx.pop();
+        if !r.next_element(&mut first)? {
             return Ok(());
-        };
-        f(cx, item)?;
+        }
+        cx.push_index(i);
+        let start = r.value_start();
+        if let Err(e) = f(cx, r) {
+            place(cx, &e, start);
+            return Err(e);
+        }
         cx.pop();
         i += 1;
     }
 }
 
-/// Arrays of `T`, skipping `null` elements.
-impl<T: Parse> Parse for Vec<T> {
-    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V<'a, T>(&'a mut Ctx, PhantomData<fn() -> T>);
-        impl<'de, T: Parse> Visitor<'de> for V<'_, T> {
-            type Value = Vec<T>;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("an array")
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
-                let mut out = Vec::new();
-                elements::<Option<T>, A>(self.0, &mut seq, |_, item| {
-                    if let Some(item) = item {
-                        out.push(item);
-                    }
-                    Ok(())
-                })?;
-                Ok(out)
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<Vec<T>, E> {
-                Ok(Vec::new())
-            }
-        }
-        d.deserialize_any(V(cx, PhantomData))
+/// Skips the remaining elements of an array the reader is inside.
+pub(crate) fn skip_rest(r: &mut Reader<'_>, mut first: bool) -> Result<()> {
+    while r.next_element(&mut first)? {
+        r.skip()?;
+    }
+    Ok(())
+}
+
+/// Fails with "`what`, found …" unless the next value is an object.
+pub(crate) fn expect_object(r: &mut Reader<'_>, what: &'static str) -> Result<()> {
+    if r.kind()? == Kind::Object {
+        Ok(())
+    } else {
+        Err(r.wrong_type(what))
     }
 }
 
 /// `null` reads as `None`.
-impl<T: Parse> Parse for Option<T> {
-    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V<'a, T>(&'a mut Ctx, PhantomData<fn() -> T>);
-        impl<'de, T: Parse> Visitor<'de> for V<'_, T> {
-            type Value = Option<T>;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a value or null")
-            }
-            fn visit_none<E: de::Error>(self) -> Result<Option<T>, E> {
-                Ok(None)
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<Option<T>, E> {
-                Ok(None)
-            }
-            fn visit_some<D: Deserializer<'de>>(self, d: D) -> Result<Option<T>, D::Error> {
-                T::parse(self.0, d).map(Some)
-            }
+impl<T: Read> Read for Option<T> {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        if r.kind()? == Kind::Null {
+            r.null()?;
+            return Ok(None);
         }
-        d.deserialize_option(V(cx, PhantomData))
+        T::read(cx, r).map(Some)
+    }
+}
+
+/// Arrays of `T`, skipping `null` elements; `null` is an empty array.
+impl<T: Read> Read for Vec<T> {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::Null => {
+                r.null()?;
+                return Ok(Vec::new());
+            }
+            Kind::Array => {}
+            _ => return Err(r.wrong_type("expected an array")),
+        }
+        let mut out = Vec::new();
+        elements(cx, r, |cx, r| {
+            if let Some(item) = read::<Option<T>>(cx, r)? {
+                out.push(item);
+            }
+            Ok(())
+        })?;
+        Ok(out)
     }
 }
 
 /// An object read as `T`; any other value is skipped (`None`).
 pub(crate) struct ObjectOrSkip<T>(pub Option<T>);
 
-impl<T: Parse> Parse for ObjectOrSkip<T> {
-    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V<'a, T>(&'a mut Ctx, PhantomData<fn() -> T>);
-        impl<'de, T: Parse> Visitor<'de> for V<'_, T> {
-            type Value = ObjectOrSkip<T>;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("any value")
-            }
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-                T::parse(self.0, de::value::MapAccessDeserializer::new(map))
-                    .map(|t| ObjectOrSkip(Some(t)))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
-                while seq.next_element::<IgnoredAny>()?.is_some() {}
-                Ok(ObjectOrSkip(None))
-            }
-            fn visit_str<E: de::Error>(self, _: &str) -> Result<Self::Value, E> {
-                Ok(ObjectOrSkip(None))
-            }
-            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Self::Value, E> {
-                Ok(ObjectOrSkip(None))
-            }
-            fn visit_f64<E: de::Error>(self, _: f64) -> Result<Self::Value, E> {
-                Ok(ObjectOrSkip(None))
-            }
-            fn visit_i64<E: de::Error>(self, _: i64) -> Result<Self::Value, E> {
-                Ok(ObjectOrSkip(None))
-            }
-            fn visit_u64<E: de::Error>(self, _: u64) -> Result<Self::Value, E> {
-                Ok(ObjectOrSkip(None))
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(ObjectOrSkip(None))
-            }
+impl<T: Read> Read for ObjectOrSkip<T> {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        if r.kind()? == Kind::Object {
+            return T::read(cx, r).map(|t| ObjectOrSkip(Some(t)));
         }
-        d.deserialize_any(V(cx, PhantomData))
+        r.skip()?;
+        Ok(ObjectOrSkip(None))
     }
 }
 
-/// One object or an array of them.
+/// One object or an array of them; `null` is an empty list.
 pub(crate) struct OneOrMany<T>(pub Vec<T>);
 
-impl<T: Parse> Parse for OneOrMany<T> {
-    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V<'a, T>(&'a mut Ctx, PhantomData<fn() -> T>);
-        impl<'de, T: Parse> Visitor<'de> for V<'_, T> {
-            type Value = OneOrMany<T>;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("an object or an array of objects")
+impl<T: Read> Read for OneOrMany<T> {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::Object => T::read(cx, r).map(|t| OneOrMany(alloc::vec![t])),
+            Kind::Array => {
+                let mut out = Vec::new();
+                elements(cx, r, |cx, r| {
+                    if let Some(item) = read::<Option<T>>(cx, r)? {
+                        out.push(item);
+                    }
+                    Ok(())
+                })?;
+                Ok(OneOrMany(out))
             }
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
-                T::parse(self.0, de::value::MapAccessDeserializer::new(map))
-                    .map(|t| OneOrMany(alloc::vec![t]))
-            }
-            fn visit_seq<A: SeqAccess<'de>>(self, seq: A) -> Result<Self::Value, A::Error> {
-                Vec::<T>::parse(self.0, de::value::SeqAccessDeserializer::new(seq)).map(OneOrMany)
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-                Ok(OneOrMany(Vec::new()))
-            }
+            Kind::Null => r.null().map(|()| OneOrMany(Vec::new())),
+            _ => Err(r.wrong_type("expected an object or an array of objects")),
         }
-        d.deserialize_any(V(cx, PhantomData))
     }
 }
