@@ -150,6 +150,8 @@ pub struct Versus {
     pub ci: Option<(Interval, Interval)>,
     /// Median ratio within each finished round, from that round's passes alone.
     pub round_medians: Vec<f64>,
+    /// Every per-file ratio, sorted.
+    pub ratios: Vec<f64>,
 }
 
 impl Versus {
@@ -304,6 +306,7 @@ pub fn summarize(state: &State, with_ci: bool) -> Summary {
             total,
             ci,
             round_medians,
+            ratios: r,
         });
     }
     let noisy = state
@@ -354,6 +357,89 @@ pub fn clock(d: Duration) -> String {
 fn ratio(r: f64) -> String {
     let colour = if r <= 1.0 { GREEN } else { RED };
     format!("{colour}{r:>7.3}{RESET}")
+}
+
+/// Upper edges of the histogram bins for per-file ratios; one more bin above the last edge.
+/// Finer near 1, where A/B results land.
+pub const HIST_EDGES: [f64; 14] = [
+    0.5, 0.67, 0.8, 0.9, 0.95, 0.98, 1.0, 1.02, 1.05, 1.1, 1.25, 1.5, 2.0, 3.0,
+];
+
+/// Files per bin (`HIST_EDGES.len() + 1` bins; a ratio equal to an edge goes in the bin above).
+pub fn histogram(ratios: &[f64]) -> Vec<usize> {
+    let mut bins = vec![0; HIST_EDGES.len() + 1];
+    for &r in ratios {
+        let i = HIST_EDGES.iter().take_while(|&&e| r >= e).count();
+        if let Some(b) = bins.get_mut(i) {
+            *b += 1;
+        }
+    }
+    bins
+}
+
+/// Label of bin `i`, for example `0.90-0.95`, `< 0.50` or `>= 3.00`.
+pub fn bin_label(i: usize) -> String {
+    match (
+        i.checked_sub(1).and_then(|j| HIST_EDGES.get(j)),
+        HIST_EDGES.get(i),
+    ) {
+        (None, Some(hi)) => format!("< {hi:.2}"),
+        (Some(lo), Some(hi)) => format!("{lo:.2}-{hi:.2}"),
+        (Some(lo), None) => format!(">= {lo:.2}"),
+        (None, None) => String::new(),
+    }
+}
+
+/// Width of one bin in the sparkline.
+const CELL: usize = 3;
+
+/// One line: a block per bin, height by count, green below 1 and red above.
+fn sparkline(ratios: &[f64]) -> String {
+    const LEVELS: [char; 9] = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let bins = histogram(ratios);
+    let max = bins.iter().copied().max().unwrap_or(0).max(1);
+    let below_one = HIST_EDGES.iter().take_while(|&&e| e <= 1.0).count();
+    let mut out = String::new();
+    for (i, &n) in bins.iter().enumerate() {
+        // Any file at all shows at least the lowest block.
+        let level = if n == 0 {
+            0
+        } else {
+            (n * 8).div_ceil(max).clamp(1, 8)
+        };
+        let ch = LEVELS.get(level).copied().unwrap_or(' ');
+        let colour = if i < below_one { GREEN } else { RED };
+        let _ = write!(
+            out,
+            "{colour}{}{RESET}",
+            ch.to_string().repeat(CELL - 1) + " "
+        );
+    }
+    out
+}
+
+/// The axis under the sparklines: a few bin edges at their positions.
+fn sparkline_axis() -> String {
+    let width = (HIST_EDGES.len() + 1) * CELL;
+    let mut line = vec![' '; width + 4];
+    for (i, e) in HIST_EDGES.iter().enumerate() {
+        if ![0.5, 0.8, 1.0, 1.25, 2.0].contains(e) {
+            continue;
+        }
+        // Edge i sits between bin i and bin i + 1.
+        let at = (i + 1) * CELL - 1;
+        let label = if *e == 1.0 {
+            "1".to_string()
+        } else {
+            format!("{e}")
+        };
+        for (k, ch) in label.chars().enumerate() {
+            if let Some(slot) = line.get_mut((at + k).saturating_sub(label.len() / 2)) {
+                *slot = ch;
+            }
+        }
+    }
+    line.into_iter().collect::<String>().trim_end().to_string()
 }
 
 fn verdict_cell(v: Option<Verdict>) -> String {
@@ -569,6 +655,13 @@ pub fn render(state: &State) -> String {
             .filter_map(|(c, t)| Some(format!("{} {}", state.columns.get(c)?, ms((*t)?))))
             .collect();
         let _ = writeln!(f, "   total  {}", totals.join(" · "));
+        // Distribution of per-file ratios, one line per comparison.
+        let _ = writeln!(f, "   {DIM}per-file ratios{RESET}");
+        for v in &s.versus {
+            let name = state.columns.get(v.col).map_or("", String::as_str);
+            let _ = writeln!(f, "   {:<12}{}", format!("vs {name}"), sparkline(&v.ratios));
+        }
+        let _ = writeln!(f, "   {:<12}{DIM}{}{RESET}", "", sparkline_axis());
         if let Some(v) = s.versus.last() {
             let name = state.columns.get(v.col).map_or("", String::as_str);
             let _ = writeln!(f, "   {DIM}highest {subject}/{name}:{RESET}");
@@ -784,5 +877,25 @@ pub fn watch(root: &Path) -> std::process::ExitCode {
         };
         draw(&strip_status(frame.as_deref().unwrap_or("")), &footer);
         std::thread::sleep(Duration::from_millis(500));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn histogram_bins_and_labels() {
+        let bins = histogram(&[0.1, 0.5, 0.99, 1.0, 1.01, 5.0]);
+        assert_eq!(bins.len(), HIST_EDGES.len() + 1);
+        assert_eq!(bins.iter().sum::<usize>(), 6);
+        assert_eq!(bins.first(), Some(&1)); // 0.1
+        assert_eq!(bins.get(1), Some(&1)); // 0.5 goes in the bin above its edge
+        assert_eq!(bins.get(6), Some(&1)); // 0.99: 0.98-1.00
+        assert_eq!(bins.get(7), Some(&2)); // 1.0 and 1.01: 1.00-1.02
+        assert_eq!(bins.last(), Some(&1)); // 5.0
+        assert_eq!(bin_label(0), "< 0.50");
+        assert_eq!(bin_label(7), "1.00-1.02");
+        assert_eq!(bin_label(HIST_EDGES.len()), ">= 3.00");
     }
 }

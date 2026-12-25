@@ -816,6 +816,7 @@ fn report(state: &State, meta: &Meta) -> String {
         );
     }
     significance(&mut r, state, &s);
+    ratio_histograms(&mut r, state, &s);
     let _ = write!(r, "\nMedian ratio by file size:\n\n| Size | Files |");
     for v in &s.versus {
         let _ = write!(r, " {subject} / {} |", col(v.col));
@@ -1065,5 +1066,24 @@ fn noisy_files(r: &mut String, state: &State, s: &live::Summary) {
                 state.short(p)
             );
         }
+    }
+}
+
+/// Per-file ratio distribution, one histogram per comparison.
+fn ratio_histograms(r: &mut String, state: &State, s: &live::Summary) {
+    let subject = state.columns.get(state.subject).map_or("", String::as_str);
+    for v in &s.versus {
+        let name = state.columns.get(v.col).map_or("", String::as_str);
+        let bins = live::histogram(&v.ratios);
+        let max = bins.iter().copied().max().unwrap_or(0).max(1);
+        let _ = writeln!(
+            r,
+            "\nPer-file {subject} / {name}, files per ratio range:\n\n```"
+        );
+        for (i, n) in bins.iter().enumerate() {
+            let bar = if *n == 0 { 0 } else { (n * 40).div_ceil(max) };
+            let _ = writeln!(r, "{:>11} │{:<40} {n}", live::bin_label(i), "█".repeat(bar));
+        }
+        let _ = writeln!(r, "```");
     }
 }

@@ -110,7 +110,8 @@ Do them roughly in order; A1 first, because every later task needs reproducible 
   a second from `out/bench-compare/live.txt`, chosen over a browser page or native app because it
   costs almost nothing while timing. The Python analysis and A/B script in
   `reference/parse-compare/` are replaced. Added the same day: 95% intervals with a verdict, and
-  noisy-file flagging (ideas from hyperfine's `welch_ttest.py` and outlier warnings). Calibrated
+  noisy-file flagging and a per-file ratio histogram (ideas from hyperfine's `welch_ttest.py`,
+  outlier warnings and `plot_histogram.py`). Calibrated
   on two identical builds: a files-only bootstrap gave 0.998-0.999, which would have called a
   no-op faster, so the interval also carries the spread between rounds.
 
