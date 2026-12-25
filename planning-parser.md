@@ -24,7 +24,8 @@ load (500 of 531 today), with the method in §3. The plan is done when all of th
 3. **Nothing lost:** same model for every corpus file (530 load, the same 1 intended rejection),
    all tests pass, limits enforced while reading, no `unsafe`, no panics on file data,
    `no_std + alloc`, error messages with byte offsets and JSON paths, the fuzz targets clean
-   (the differential target until its coverage stops growing before the switch, see B3).
+   (the differential target until its coverage stopped growing before the switch, B3; since
+   B4 `parse`, with generated documents and offset checks, and `parse_json`).
 4. **Stop rule:** the last profile shows no remaining cost above 5% of parse time that a change
    could plausibly cut, or the last three attempted changes each gained less than 2%. If target 1
    cannot be met against tlottie, docs/benchmarks.md must say why, with numbers.
@@ -68,12 +69,13 @@ Per-file timing, Intel Core i5-1038NG7, macOS. Details in [docs/benchmarks.md](d
   rounds, and keep the best time per file. Report the per-file median ratio and the total ratio.
   On this machine run-to-run noise is about ±1.5% on the median, more when the browser or editor
   is busy (load average 4-5). A change under 2% needs several runs to trust.
-- **Results must be identical:** the model, warnings and features, compared on every corpus file
-  (`reader_proto` does this), plus the differential fuzz target.
+- **Results must be identical:** the model, warnings, features and errors. Until B4 the serde
+  path was the reference (`reader_proto`, the differential fuzz target). Since B4 there is one
+  path: hash every result before and after a change (`Debug` of the `Composition` or `Error`)
+  on the corpus, the fixtures, their malformed variants and the saved fuzz corpus, as B4 did,
+  and run the tests, whose every parse checks error offsets against PD3 (`tests/common`).
 - **Tools:**
   - `cargo bench -p lottier-format --bench parse` (divan): self-tracking over time.
-  - `cargo bench -p lottier-format --features bench-internals --bench reader_proto` (on the
-    prototype branch): equivalence, then serde vs reader on snippets and whole files.
   - `cargo xtask bench-compare` (A1): the three-way timing (Lottier, rlottie, tlottie), best
     per file over 3 rounds, report with the §2 numbers, size buckets and the §1 exit criteria in
     `out/bench-compare/<time>/report.md`. `--ab <rev>` times the working tree against a commit,
@@ -314,8 +316,8 @@ where the time goes.
 
 ## 7. Starting a session
 
-Read CLAUDE.md, this file, planning.md §7 (D6, D9, D12, D13) and docs/benchmarks.md. Check out
-or rebase `json-reader-proto` for Phase B work. If `reference/` or `corpus/cache/` is missing,
+Read CLAUDE.md, this file, planning.md §7 (D6, D9, D12, D13) and docs/benchmarks.md. Branch
+from main (Phase B is merged there). If `reference/` or `corpus/cache/` is missing,
 re-clone the references (CLAUDE.md "Not a port") and run `cargo xtask corpus`. Pick the next
 open task in §4, measure as in §3, record the outcome in §4 and §6, and keep the rules from
 CLAUDE.md: state any new dependency first, `no_std + alloc`, no `unsafe` outside
