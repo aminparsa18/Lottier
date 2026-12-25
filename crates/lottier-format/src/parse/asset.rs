@@ -7,7 +7,7 @@ use super::layer::LayerList;
 use super::prim::borrowed_string;
 use super::reader::{Reader, Result};
 use super::{Ctx, Read, base64, expect_object, fields, read};
-use crate::model::{Asset, AssetKind, AssetSource, LayerRange};
+use crate::model::{Asset, AssetKind, AssetSource, LayerRange, Name};
 use crate::report::{Feature, WarningKind};
 
 /// An asset entry. Precomposition layers go straight into `Ctx::layers`.
@@ -41,7 +41,7 @@ impl Read for RawAsset {
 #[derive(Default)]
 struct AssetFields<'a> {
     id: Option<String>,
-    name: Option<String>,
+    name: Option<Name>,
     layers: Option<LayerRange>,
     frame_rate: Option<f32>,
     w: Option<f32>,

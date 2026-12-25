@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::LayerRange;
+use super::{LayerRange, Name};
 
 /// An entry of `assets`.
 #[derive(Clone, Debug, PartialEq)]
@@ -12,7 +12,7 @@ pub struct Asset {
     /// `id`: what layers' `refId` refers to.
     pub id: String,
     /// `nm`.
-    pub name: Option<String>,
+    pub name: Option<Name>,
     /// What the asset is.
     pub kind: AssetKind,
 }

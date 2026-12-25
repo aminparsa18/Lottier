@@ -3,19 +3,19 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::ShapeRange;
 use super::layer::{BlendMode, Transform};
 use super::property::Property;
 use super::value::{Bezier, Color, GradientStops, Vec2};
+use super::{Name, ShapeRange};
 
 /// A shape item of a shape layer or group.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Shape {
     /// `nm`.
-    pub name: Option<String>,
+    pub name: Option<Name>,
     /// `mn`: After Effects match name.
-    pub match_name: Option<String>,
+    pub match_name: Option<Name>,
     /// `hd`: hidden; the item has no effect.
     pub hidden: bool,
     /// `bm`: blend mode of a style item.

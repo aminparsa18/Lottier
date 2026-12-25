@@ -15,6 +15,7 @@ mod value;
 
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::num::NonZeroU32;
 
 pub use asset::{Asset, AssetKind, AssetSource};
 pub use layer::{
@@ -131,10 +132,41 @@ pub struct Composition {
     pub metadata: Metadata,
     /// Bezier points: see [`Bezier`].
     pub points: Vec<Vec2>,
+    /// The text of every [`Name`], one after another: see [`Composition::name_text`].
+    pub names: String,
     /// Gradient stop numbers: see [`GradientStops`].
     pub gradient_data: Vec<f32>,
     /// Features used, features v1 cannot render, and warnings.
     pub report: FeatureReport,
+}
+
+/// A name (`nm`) or match name (`mn`) of an object in the file, as a range of
+/// [`Composition::names`]; read it with [`Composition::name_text`]. Files hold thousands of names
+/// that rendering never looks at, so they share one buffer instead of allocating each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Name {
+    /// One more than the byte offset, so that `Option<Name>` takes no extra space.
+    start: NonZeroU32,
+    len: u32,
+}
+
+impl Name {
+    /// Appends `text` to `names`. A name past 4 GB of names cannot be addressed and reads as empty.
+    pub(crate) fn store(names: &mut String, text: &str) -> Self {
+        let start = u32::try_from(names.len())
+            .ok()
+            .and_then(|n| NonZeroU32::MIN.checked_add(n));
+        match (start, u32::try_from(text.len())) {
+            (Some(start), Ok(len)) => {
+                names.push_str(text);
+                Self { start, len }
+            }
+            _ => Self {
+                start: NonZeroU32::MIN,
+                len: 0,
+            },
+        }
+    }
 }
 
 impl Composition {
@@ -146,6 +178,14 @@ impl Composition {
     /// Duration in seconds.
     pub fn duration_seconds(&self) -> f32 {
         self.frame_count() / self.frame_rate
+    }
+
+    /// The text of a layer's, shape's, effect's, mask's or asset's name.
+    pub fn name_text(&self, name: Name) -> &str {
+        let start = name.start.get() as usize - 1;
+        self.names
+            .get(start..start.saturating_add(name.len as usize))
+            .unwrap_or("")
     }
 
     /// A layer by id.

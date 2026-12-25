@@ -3,6 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::Name;
 use super::property::Property;
 use super::value::{Color, Vec2};
 
@@ -88,7 +89,7 @@ pub struct TextPathOptions {
 #[non_exhaustive]
 pub struct TextAnimator {
     /// `nm`.
-    pub name: Option<String>,
+    pub name: Option<Name>,
     /// `s`: which characters are affected. Usually one selector; some files (and Skottie)
     /// use several, whose effects combine.
     pub selectors: Vec<TextSelector>,
