@@ -10,7 +10,9 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - `lottier-format`: `parse_json(bytes, &LoadOptions) -> Result<Composition, Error>` and the full
   data model in `lottier_format::model`: every layer type, every shape item, text, effects, masks,
   track mattes, assets, markers, fonts, glyphs and slots; `Property<T>` (static or keyframe
-  `Track<T>`), bezier points and gradient stops in shared buffers.
+  `Track<T>`), bezier points and gradient stops in shared buffers. Names (`nm`, `mn`) of layers,
+  shapes, effects, masks and assets are `Name` ranges into `Composition::names`; read one with
+  `Composition::name_text`.
 - `lottier-format`: `LoadOptions` limits with safe defaults, the `Limit` enum, and a single
   `Error` enum with byte offset and JSON path.
 - `lottier-format`: `FeatureReport`: features used (`Feature`), features v1 cannot render, and

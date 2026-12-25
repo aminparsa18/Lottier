@@ -827,7 +827,8 @@ fn effects_and_styles() {
     let color = e.values[2].value.as_ref().unwrap().static_value().unwrap();
     assert_eq!(color.as_slice(), &[1.0, 0.0, 0.0, 1.0]);
     assert!(e.values[3].value.as_ref().unwrap().is_animated());
-    assert_eq!(e.values[6].values[0].name.as_deref(), Some("Inner"));
+    let inner = e.values[6].values[0].name.unwrap();
+    assert_eq!(c.name_text(inner), "Inner");
 
     let c = load("layer-styles");
     assert_eq!(root(&c)[0].styles[0].ty, 1);
@@ -928,4 +929,37 @@ fn reference_warnings_name_the_first_place() {
             (WarningKind::ParentCycle, "layers[2]", 1),
         ]
     );
+}
+
+/// Names share one buffer; each resolves to its own text, whatever its spelling.
+#[test]
+fn names_resolve_to_their_text() {
+    let json = r#"{"v":"5.7.4","fr":30,"ip":0,"op":60,"w":100,"h":100,"layers":[
+        {"ty":4,"nm":"Layer \u00e9\n","ip":0,"op":60,"st":0,"ks":{},"shapes":[
+            {"ty":"gr","nm":"","mn":"ADBE Vector Group","it":[{"ty":"el","nm":7}]},
+            {"ty":"fl","nm":null}]}]}"#;
+    let c = parse_json(json.as_bytes(), &LoadOptions::default()).unwrap();
+    let text = |n: Option<Name>| n.map(|n| c.name_text(n));
+    assert_eq!(text(c.layers[0].name), Some("Layer \u{e9}\n"));
+    let shapes: Vec<_> = c
+        .shapes
+        .iter()
+        .map(|s| (text(s.name), text(s.match_name)))
+        .collect();
+    assert_eq!(
+        shapes,
+        [
+            (Some("7"), None),
+            (Some(""), Some("ADBE Vector Group")),
+            (None, None),
+        ]
+    );
+    assert_eq!(size_of::<Option<Name>>(), 8);
+    // A name of another file is out of range here at worst: no panic.
+    let other = parse_json(
+        br#"{"v":"5","fr":30,"ip":0,"op":1,"w":1,"h":1,"layers":[]}"#,
+        &LoadOptions::default(),
+    )
+    .unwrap();
+    assert_eq!(other.name_text(c.shapes[1].match_name.unwrap()), "");
 }

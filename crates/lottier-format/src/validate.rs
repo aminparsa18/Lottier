@@ -60,6 +60,7 @@ pub(crate) fn finish(mut cx: Ctx, root: RawRoot) -> Result<Composition, Error> {
         slot_refs: cx.slot_refs,
         metadata: root.metadata,
         points: cx.points,
+        names: cx.names,
         gradient_data: cx.gradient_data,
         report: cx.report,
     })

@@ -276,11 +276,25 @@ model changes are approved. C8 and C1 touch only reader code and could start bef
 - **C5. Pre-size arenas** (shapes, points, layers) from the input size. Evidence (C7): growing
   the shape arena and the point buffer reallocates 46 MB per corpus pass, nearly half of all bytes
   requested.
+  **✅ Done (2026-12-25), nothing kept.** Input size predicts the counts badly: 302 to 3,859 bytes
+  per shape and 28 to 1,471 per point (10th to 90th percentile of files). Room for points gained
+  nothing. Room for one shape per KB, from 64 KB of input up, took 3% off the cycles of files over
+  100 KB in a loop that also drops the model, but in `bench-compare`, which times the parse alone,
+  only 0.5% off their median, with the total within noise: too little for a tuned constant.
+  Layers were not tried.
 - **C6. Strings in the model:** every `nm` and `mn` is its own `String` (about 74k per corpus
   pass). A shared string buffer with ranges, like points. **Public model change: ask first.**
   Evidence: `Reader::string` is 6.7% of reader time, mostly names, and they are nearly half of
   the allocations (C7). Upper bound, measured in C7 by not storing shape and layer names at all:
   about 5-6% (median and total) faster. A shared buffer still copies the text, so expect less.
+  **✅ Done (2026-12-25), kept (PD4):** every `nm` and `mn` of a layer, shape, mask, effect, layer
+  style, text animator and asset is a `Name`, a range of `Composition::names`, read with
+  `Composition::name_text`. `Option<Name>` is 8 bytes (`Option<String>` is 24), so `Shape` went from
+  312 to 280 bytes. Whole corpus: per-file median 0.969, faster in every round (0.984 under 10 KB,
+  0.955 at 10-100 KB, 0.964 at 100 KB-1 MB). The 7 files of 1 MB and over: within noise. Two of them
+  (`navidad`, the same animation twice) measured 1.07-1.09 in `bench-compare`, but level or faster
+  when timed alone, and they hold 3.5 KB of names. Same result as main on 342,564 inputs, with
+  names resolved to their text; both fuzz targets clean for 60 s.
 - **C7. Allocation count:** 159k allocations per corpus pass on main. Find what is left with the
   counting allocator. Evidence: `malloc` and `free` together are about 7.5% of reader time.
   **✅ Done (2026-12-25):** one change kept, two reverted. main made 139,103 allocations and 31,564
@@ -357,11 +371,17 @@ model changes are approved. C8 and C1 touch only reader code and could start bef
   127 (serde_json's limit); skipped values are not limited. Checked by our own rules, not by
   agreement with serde_json, so the checks survive B4: `json_check.rs` for syntax offsets.
 
+- **PD4. Names share one buffer in the model** (decided 2026-12-25, confirmed by the user after C6
+  measured; settles the C6 half of P2). `nm` and `mn` are `Name` ranges into `Composition::names`,
+  as bezier points already are ranges into `points`. The cost, accepted: a name needs its
+  `Composition` to be read. Rendering never needs one, and nothing outside `lottier-format` read
+  these fields. Strings that occur once per file or are used as ids stay `String`.
+
 ## Open decisions
 
 | # | Question | Recommendation |
 |---|---|---|
-| P2 | Public model changes for speed (C4 boxed variants, C6 string buffer)? | Decide per change once it has measured. Nothing outside `lottier-format` uses the model yet, so now is the cheap time. |
+| P2 | Public model changes for speed (C4 boxed variants)? The C6 half is settled: PD4. | Decide per change once it has measured. Nothing outside `lottier-format` uses the model yet, so now is the cheap time. |
 
 ---
 
@@ -399,6 +419,12 @@ Every attempted change, kept or reverted. Ratios are new/old; below 1 is faster.
 | 2026-12-25 | C9: runs of points read in one loop; only the 125 files that are more than a quarter points (`--ab main`, mains, 15 rounds, load 1.8-3.5; a first run of 9 rounds gave 0.980 (0.958-1.001), noise) | 0.981 (0.976-0.986) | 0.949 (0.920-0.978) | yes |
 | 2026-12-25 | C9, whole corpus (6 rounds, load 2.0-3.3) | 0.998 (0.988-1.007) | 0.977 (noise) | yes: see the row above |
 | 2026-12-25 | C9: early return from the whitespace skip (cycles for fixed work, on top of the rows above) | | no gain | no |
+| 2026-12-25 | C5: shape arena pre-sized from 64 KB of input up; only the 73 files of 100 KB and over (`--ab main`, mains, 15 rounds, load 3.2-5.2) | 0.995 (0.991-1.000), rounds disagree | 0.991 (noise) | no: gain too small |
+| 2026-12-25 | C5, whole corpus (6 rounds, load 2.5-3.4) | 1.000 (0.996-1.003) | 1.006 (noise) | no |
+| 2026-12-25 | C5: point buffer pre-sized (cycles for fixed work, by file size) | | 1.001-1.010 | no |
+| 2026-12-25 | C6: names in one shared buffer (`--ab main`, mains, 6 rounds, load 2.5-3.1) | 0.969 (0.961-0.976) | 0.972 (noise) | yes |
+| 2026-12-25 | C6, only the 201 files under 10 KB (9 rounds, load 3.6-6.1) | 0.980 (0.967-0.993), rounds disagree | 0.969 (0.947-0.990) | yes |
+| 2026-12-25 | C6, only the 7 files of 1 MB and over (25 rounds, load 3.3-4.4) | 1.005 (0.962-1.048) | 1.013 (noise) | yes: see C6 |
 
 Don't retry the reverted ones without a new reason: allocation and path bookkeeping are not
 where the time goes.

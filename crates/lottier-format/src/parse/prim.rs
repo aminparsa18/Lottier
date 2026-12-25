@@ -6,7 +6,7 @@ use alloc::string::{String, ToString};
 
 use super::reader::{Kind, Num, Reader, Result};
 use super::{Ctx, Key, Read};
-use crate::model::Color;
+use crate::model::{Color, Name};
 use crate::report::WarningKind;
 
 /// Reads a number (the reader is at it) as an `f32`, rejecting one that does not fit.
@@ -108,6 +108,17 @@ impl Read for String {
         match r.kind()? {
             Kind::String => Ok(r.string()?.into_owned()),
             Kind::Number => Ok(num_string(r.number()?)),
+            _ => Err(r.wrong_type("expected a string")),
+        }
+    }
+}
+
+/// As [`String`], into the shared buffer.
+impl Read for Name {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::String => Ok(Name::store(&mut cx.names, &r.string()?)),
+            Kind::Number => Ok(Name::store(&mut cx.names, &num_string(r.number()?))),
             _ => Err(r.wrong_type("expected a string")),
         }
     }

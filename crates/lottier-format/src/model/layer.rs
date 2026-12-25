@@ -6,14 +6,14 @@ use alloc::vec::Vec;
 use super::property::Property;
 use super::text::TextData;
 use super::value::{Bezier, Color, Vec2, Vector};
-use super::{AssetId, LayerId, ShapeRange};
+use super::{AssetId, LayerId, Name, ShapeRange};
 
 /// A layer of a composition (the root composition or a precomposition asset).
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct Layer {
     /// `nm`: the name shown in After Effects; also used by key paths.
-    pub name: Option<String>,
+    pub name: Option<Name>,
     /// `ind`: the number other layers use to refer to this one (parent, `tp`).
     pub index: Option<i64>,
     /// `parent`, resolved. `None` when the layer has no parent or the parent could not be used
@@ -279,7 +279,7 @@ impl BlendMode {
 #[non_exhaustive]
 pub struct Mask {
     /// `nm`.
-    pub name: Option<String>,
+    pub name: Option<Name>,
     /// `mode`.
     pub mode: MaskMode,
     /// `inv`: use the outside of the path.
@@ -343,9 +343,9 @@ pub struct Effect {
     /// `ty`: the effect type number (for example 21 fill, 20 tint, 25 drop shadow, 29 blur).
     pub ty: i64,
     /// `nm`.
-    pub name: Option<String>,
+    pub name: Option<Name>,
     /// `mn`: After Effects match name.
-    pub match_name: Option<String>,
+    pub match_name: Option<Name>,
     /// `en`: enabled. Disabled effects are kept but should not be drawn.
     pub enabled: bool,
     /// `ef`: the parameters.
@@ -359,9 +359,9 @@ pub struct EffectValue {
     /// `ty`: 0 slider, 1 angle, 2 colour, 3 point, 4 checkbox, 6 none, 7 dropdown, 10 layer.
     pub ty: i64,
     /// `nm`.
-    pub name: Option<String>,
+    pub name: Option<Name>,
     /// `mn`.
-    pub match_name: Option<String>,
+    pub match_name: Option<Name>,
     /// `v`: the value, with as many components as the parameter needs. `None` when the
     /// parameter has no numeric value.
     pub value: Option<Property<Vector>>,
@@ -377,5 +377,5 @@ pub struct LayerStyle {
     /// emboss, 6 satin, 7 colour overlay, 8 gradient overlay.
     pub ty: i64,
     /// `nm`.
-    pub name: Option<String>,
+    pub name: Option<Name>,
 }

@@ -207,6 +207,8 @@ pub(crate) struct Ctx {
     pub assets: Vec<Asset>,
     pub points: Vec<Vec2>,
     pub gradient_data: Vec<f32>,
+    /// The text of every [`Name`](crate::model::Name).
+    pub names: String,
     pub slot_refs: Vec<SlotRef>,
     pub report: FeatureReport,
     /// Colours are stored as 0–255 (exporter versions before 4.1.9, as lottie-web assumes).
@@ -239,6 +241,7 @@ impl Ctx {
             assets: Vec::new(),
             points: Vec::new(),
             gradient_data: Vec::new(),
+            names: String::new(),
             slot_refs: Vec::new(),
             report: FeatureReport::default(),
             legacy_colors: false,

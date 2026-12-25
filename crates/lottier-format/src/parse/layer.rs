@@ -10,7 +10,7 @@ use super::text::RawText;
 use super::{Ctx, LayerLinks, ObjectOrSkip, Read, elements, expect_object, fields, read};
 use crate::model::{
     Bezier, Color, Effect, EffectValue, Layer, LayerKind, LayerRange, LayerStyle, Mask, MaskMode,
-    Position, Property, ShapeRange, Transform, Vec2, Vector,
+    Name, Position, Property, ShapeRange, Transform, Vec2, Vector,
 };
 use crate::options::Limit;
 use crate::report::{Feature, WarningKind};
@@ -215,7 +215,7 @@ impl Read for LayerStyle {
 #[derive(Default)]
 struct RawLayer {
     ty: Option<i64>,
-    name: Option<String>,
+    name: Option<Name>,
     links: LayerLinks,
     transform: Option<RawTransform>,
     ip: Option<f32>,

@@ -7,7 +7,6 @@
 //! (a [`Vector`] property, or a number-or-property) and converted once `ty` is known. Every
 //! value is read exactly once, whatever the key order.
 
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::layer::RawTransform;
@@ -17,7 +16,7 @@ use super::reader::{Kind, Num, Reader, Result};
 use super::{Ctx, Read, elements, expect_object, fields, read};
 use crate::model::{
     Bezier, BlendMode, Color, Dash, DashKind, Direction, Fill, FillRule, Gradient, GradientFill,
-    GradientKind, GradientStroke, LineCap, LineJoin, MergeMode, Polystar, Position, Property,
+    GradientKind, GradientStroke, LineCap, LineJoin, MergeMode, Name, Polystar, Position, Property,
     Repeater, RepeaterComposite, Shape, ShapeKind, ShapeRange, StarType, Stroke, StrokeLine,
     Transform, Trim, TrimMode, Vec2, Vector,
 };
@@ -156,8 +155,8 @@ impl Read for Dash {
 #[derive(Default)]
 struct RawShape {
     ty: Option<Word>,
-    name: Option<String>,
-    match_name: Option<String>,
+    name: Option<Name>,
+    match_name: Option<Name>,
     hidden: bool,
     blend_mode: Option<i64>,
     items: Option<ShapeRange>,
