@@ -49,6 +49,7 @@ Per-file timing, Intel Core i5-1038NG7, macOS. Details in [docs/benchmarks.md](d
 | Reader after B2, measured three-way (`bench-compare` with the timer on the reader, load 2-3) | 114.5 ms (rlottie 204.9, tlottie 153.3) | 0.988 | 1.135 |
 | After B4 (reader is `parse_json`; battery, load 2-2.5) | 118.3 ms (rlottie 208.8, tlottie 158.5) | 0.971 | 1.121 |
 | After C1, C3, C6-C9 (mains, load 2.3-2.7) | 95.9 ms (rlottie 211.2, tlottie 157.6) | 0.830 | 0.962 (0.899-1.025: within noise) |
+| After C2 (mains, load 2.1-2.4) | 84.2 ms (rlottie 214.0, tlottie 158.5) | 0.716 | 0.829 (0.789-0.869) |
 
 - **On main:** serde_json with hand-written visitors (D6), plus the first pass: base64 four
   characters at a time, borrowed keys, inline shape type strings, pooled shape lists, and the
@@ -257,6 +258,19 @@ model changes are approved. C8 and C1 touch only reader code and could start bef
   speed from threads and depends on mimalloc.
 - **C2. Fast paths outside properties:** key dispatch (compare bytes, maybe switch on first byte
   and length), plain values in layer, shape and transform objects.
+  **✅ Done (2026-12-25):** four changes kept, one reverted. (1) A static property of plain numbers
+  (`{"a":0,"k":[1,2],"ix":3}`, any key order and whitespace) and an easing handle (`{"x":..,"y":..}`)
+  are each read in one step, without a JSON-path step per key (`Reader::plain_property`,
+  `plain_handle`); anything else reads nothing there and goes key by key, so errors, warnings and
+  limits are unchanged. This is most of the gain. (2) Short keys are scanned in `next_key_only`.
+  (3) A key of up to 8 bytes goes onto the JSON path without a `memcpy` call. (4) A skipped short
+  number (`ix`, `ind`, `np`) is scanned directly.
+  Whole corpus: per-file median 0.872, total 0.883 against main, faster in every round and size
+  bucket. Same result as main on 316,376 inputs (corpus, fixtures, malformed variants aimed mostly at
+  keys, saved fuzz corpora, default and tight limits); both fuzz targets clean for 60 s.
+  Reverted: matching keys as byte strings instead of `str`. It gained about 1% before (1) and was
+  2-3% slower after it. In the profile after C2, no key-reading function stands out;
+  `memmove` (C4) and number reading lead.
 - **C3. Fixed cost per file:** profile files under 10 KB only: `Ctx::new`, `validate::finish`,
   `FeatureReport`, the first allocations of every arena. Evidence: the under 10 KB bucket is the
   only one slower than rlottie (1.09x; 1.28x tlottie) in the three-way preview.
@@ -426,6 +440,8 @@ Every attempted change, kept or reverted. Ratios are new/old; below 1 is faster.
 | 2026-12-25 | C6: names in one shared buffer (`--ab main`, mains, 6 rounds, load 2.5-3.1) | 0.969 (0.961-0.976) | 0.972 (noise) | yes |
 | 2026-12-25 | C6, only the 201 files under 10 KB (9 rounds, load 3.6-6.1) | 0.980 (0.967-0.993), rounds disagree | 0.969 (0.947-0.990) | yes |
 | 2026-12-25 | C6, only the 7 files of 1 MB and over (25 rounds, load 3.3-4.4) | 1.005 (0.962-1.048) | 1.013 (noise) | yes: see C6 |
+| 2026-12-25 | C2: plain properties and easing handles read in one step, short keys, short skipped numbers (`--ab main`, mains, 3 rounds, load 2.2-2.6) | 0.872 (0.847-0.896) | 0.883 (0.792-0.974) | yes |
+| 2026-12-25 | C2: keys matched as byte strings, not `str` (cycles for fixed work, on top of the row above; files under 10 KB / 10-100 KB) | | 1.03 / 1.02 | no |
 
 Don't retry the reverted ones without a new reason: allocation and path bookkeeping are not
 where the time goes.

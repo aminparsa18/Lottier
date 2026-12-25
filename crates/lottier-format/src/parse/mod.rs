@@ -392,9 +392,18 @@ pub(crate) struct Key {
 impl Key {
     pub const CAP: usize = 23;
 
+    #[inline]
     fn new(s: &str) -> Self {
         let mut buf = [0; Self::CAP];
         let n = s.len().min(Self::CAP);
+        // Most keys are one or two bytes: put together in a register, without a `memcpy` call.
+        if n <= 8 {
+            let word = s.bytes().rev().fold(0, |w, b| w << 8 | u64::from(b));
+            if let Some(dst) = buf.first_chunk_mut() {
+                *dst = word.to_le_bytes();
+            }
+            return Self { buf, len: n as u8 };
+        }
         if let (Some(dst), Some(src)) = (buf.get_mut(..n), s.as_bytes().get(..n)) {
             dst.copy_from_slice(src);
         }

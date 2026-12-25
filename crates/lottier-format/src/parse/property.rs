@@ -29,10 +29,17 @@ use crate::report::{Feature, WarningKind};
 pub(crate) trait PropValue: Sized + Clone {
     /// Whether values are bezier objects (`{"v": [...], "i": [...], "o": [...], "c": bool}`).
     const IS_BEZIER: bool = false;
+    /// Whether [`PropValue::from_plain`] gives a value.
+    const IS_PLAIN: bool = false;
     /// The value of a missing or empty property.
     fn fallback() -> Self;
     /// From a number (`"k": 5`).
     fn from_number(cx: &mut Ctx, v: f32) -> Option<Self>;
+    /// From the one to four numbers of a [`Reader::plain_property`]; `None` if this type is not
+    /// made of a few numbers. Must do what `from_number` and `read_seq` do.
+    fn from_plain(_cx: &mut Ctx, _n: &[f32]) -> Option<Self> {
+        None
+    }
     /// From an array whose first element `first` has been read (the reader is inside it).
     fn read_seq(cx: &mut Ctx, r: &mut Reader<'_>, first: f32) -> Result<Self>;
     /// From an object (the reader is at it).
@@ -115,6 +122,10 @@ fn numeric_seq<T: NumericValue>(cx: &mut Ctx, r: &mut Reader<'_>, first: f32) ->
 macro_rules! numeric_prop_value {
     ($($t:ty),*) => {$(
         impl PropValue for $t {
+            const IS_PLAIN: bool = true;
+            fn from_plain(cx: &mut Ctx, n: &[f32]) -> Option<Self> {
+                Some(<$t as NumericValue>::from_numbers(cx, n))
+            }
             fn fallback() -> Self {
                 <$t as NumericValue>::fallback()
             }
@@ -132,6 +143,10 @@ numeric_prop_value!(f32, Vec2);
 /// Generic values (effect parameters, keys whose meaning depends on the shape type) are read
 /// leniently: a `#rrggbb` string becomes a colour, and an object is skipped with a warning.
 impl PropValue for Vector {
+    const IS_PLAIN: bool = true;
+    fn from_plain(cx: &mut Ctx, n: &[f32]) -> Option<Self> {
+        Some(<Vector as NumericValue>::from_numbers(cx, n))
+    }
     fn fallback() -> Self {
         Vector::default()
     }
@@ -158,6 +173,10 @@ impl PropValue for Vector {
 }
 
 impl PropValue for Color {
+    const IS_PLAIN: bool = true;
+    fn from_plain(cx: &mut Ctx, n: &[f32]) -> Option<Self> {
+        Some(<Color as NumericValue>::from_numbers(cx, n))
+    }
     fn fallback() -> Self {
         Color::BLACK
     }
@@ -349,6 +368,9 @@ impl EaseHandle {
 fn ease_handle(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<EaseHandle> {
     if r.kind()? != Kind::Object {
         return Err(r.wrong_type("expected an easing handle"));
+    }
+    if let Some((x, y)) = r.plain_handle() {
+        return Ok(EaseHandle { x, y });
     }
     let mut h = EaseHandle::default();
     fields(cx, r, |cx, r, key| {
@@ -783,10 +805,28 @@ pub(crate) fn common_key(cx: &mut Ctx, r: &mut Reader<'_>, key: &str) -> Result<
     }
 }
 
+/// A static property of plain numbers, read in one step ([`Reader::plain_property`]); otherwise
+/// reads nothing.
+#[inline]
+fn plain_property<T: PropValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Option<T> {
+    if !T::IS_PLAIN {
+        return None;
+    }
+    let n = r.plain_property()?;
+    // On the path for the warning about a value with too few numbers.
+    cx.push_key("k");
+    let v = T::from_plain(cx, n.as_slice());
+    cx.pop();
+    v
+}
+
 /// A property object, or a bare value standing for a static property.
 pub(crate) fn property<T: PropValue>(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Property<T>> {
     if r.kind()? != Kind::Object {
         return k_value(cx, r);
+    }
+    if let Some(v) = plain_property(cx, r) {
+        return Ok(Property::Static(v));
     }
     let mut k = None;
     let mut slotted = false;
@@ -827,6 +867,9 @@ impl Read for Position {
             Kind::Array => return k_value::<Vec2>(cx, r).map(Position::Combined),
             Kind::Object => {}
             _ => return Err(r.wrong_type("expected a position property")),
+        }
+        if let Some(v) = plain_property(cx, r) {
+            return Ok(Position::Combined(Property::Static(v)));
         }
         let mut k: Option<Property<Vec2>> = None;
         let mut split = false;
@@ -945,5 +988,55 @@ impl GradientData {
             cx.warn(WarningKind::BadGradient);
         }
         (u32::try_from(count.max(0)).unwrap_or(u32::MAX), stops)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::format;
+
+    use crate::{LoadOptions, parse_json};
+
+    /// Static properties and easing handles read in one step give the same model and warnings as
+    /// key by key, which an unknown key (`zz`) forces.
+    #[test]
+    fn plain_objects_match_key_by_key() {
+        let parse = |value: &str, extra: &str| {
+            let p = format!(r#"{{"a":0,"k":{value}{extra}}}"#);
+            let ease = format!(r#"{{"x":{value},"y":{value}{extra}}}"#);
+            let text = format!(
+                r#"{{"v":"5.5.0","w":9,"h":9,"fr":30,"ip":0,"op":9,"layers":[{{"ty":4,
+                "ks":{{"a":{p},"p":{p},"s":{p},"o":{p},"or":{p},
+                    "r":{{"a":1,"k":[{{"t":0,"s":[0],"o":{ease},"i":{ease}}},{{"t":1,"s":[1]}}]}}}},
+                "shapes":[{{"ty":"fl","c":{p},"o":{p},"r":1}},{{"ty":"rc","p":{p},"s":{p},"r":{p}}},
+                    {{"ty":"st","c":{p},"o":{p},"w":{p}}}]}}]}}"#
+            );
+            parse_json(text.as_bytes(), &LoadOptions::default())
+        };
+        for value in [
+            "5",
+            "-0",
+            "0.5",
+            "[]",
+            "[7]",
+            "[1,2]",
+            "[0.1, 0.2, 0.3]",
+            "[1,2,3,4]",
+            "[300,2,3,4]",
+            "[1,2,3,4,5]",
+            "1e2",
+            "[1.23456789012]",
+            "null",
+            "[null]",
+            "true",
+            "1e39",
+        ] {
+            let plain = parse(value, "");
+            let slow = parse(value, r#","zz":0"#);
+            match (&plain, &slow) {
+                (Ok(_), Ok(_)) => assert_eq!(format!("{plain:?}"), format!("{slow:?}"), "{value}"),
+                _ => assert_eq!(plain.is_err(), slow.is_err(), "{value}"),
+            }
+        }
     }
 }

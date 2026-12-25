@@ -1,0 +1,75 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="842" viewBox="0 0 800 842" role="img" aria-labelledby="t d">
+<title id="t">Lottier parse speed vs rlottie and tlottie</title>
+<desc id="d">500 files: lottier 84.2 ms, tlottie 158.5 ms, rlottie 214.0 ms; under 10 KB: lottier 15 µs, tlottie 15 µs, rlottie 18 µs; 10-100 KB: lottier 83 µs, tlottie 93 µs, rlottie 118 µs; 100 KB-1 MB: lottier 320 µs, tlottie 620 µs, rlottie 761 µs; 1 MB and over: lottier 4.5 ms, tlottie 14.7 ms, rlottie 9.4 ms; Smallest: lottier 2.1 µs, tlottie 0.6 µs, rlottie 1.6 µs; Median size: lottier 26 µs, tlottie 32 µs, rlottie 33 µs; Largest: lottier 6.3 ms, tlottie 14.9 ms, rlottie 10.6 ms</desc>
+<style>
+  svg { --surface:#fcfcfb; --border:#e4e3df; --ink:#0b0b0b; --ink-2:#52514e; --ink-3:#6f6e69; --grid:#d9d8d3; --s1:#2a78d6; --s2:#eb6834; --s3:#12866a; }
+  @media (prefers-color-scheme: dark) { svg { --surface:#1a1a19; --border:#33332f; --ink:#f0efec; --ink-2:#c3c2b7; --ink-3:#9c9b92; --grid:#3a3a36; --s1:#3987e5; --s2:#d95926; --s3:#21a07f; } }
+  text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: var(--ink); }
+  .card { fill: var(--surface); stroke: var(--border); }
+  .title { font-size: 20px; font-weight: 650; }
+  .sub { font-size: 13px; fill: var(--ink-2); }
+  .legend { font-size: 13px; fill: var(--ink-2); }
+  .section { font-size: 14px; font-weight: 600; }
+  .label { font-size: 13.5px; font-weight: 500; }
+  .detail { font-size: 11.5px; fill: var(--ink-3); }
+  .value { font-size: 12.5px; fill: var(--ink-2); font-variant-numeric: tabular-nums; }
+  .ratio { font-weight: 600; fill: var(--ink); }
+  .ratio2 { font-weight: 500; }
+  .foot { font-size: 11px; fill: var(--ink-3); }
+  .rule { stroke: var(--grid); stroke-width: 1; }
+  .axis { stroke: var(--ink-3); stroke-width: 1; }
+  .s1 { fill: var(--s1); }
+  .s2 { fill: var(--s2); }
+  .s3 { fill: var(--s3); }
+</style>
+<rect class="card" x="0.5" y="0.5" width="799" height="841" rx="12"/>
+<text class="title" x="28" y="46">Lottier parse speed vs rlottie and tlottie</text>
+<text class="sub" x="28" y="68">500 Lottie files. Lower is better; bars and ratios are relative to rlottie.</text>
+<rect class="s1" x="28.0" y="84" width="12" height="12" rx="3"/><text class="legend" x="46.0" y="94">lottier</text>
+<rect class="s3" x="125.8" y="84" width="12" height="12" rx="3"/><text class="legend" x="143.8" y="94">tlottie</text>
+<rect class="s2" x="223.6" y="84" width="12" height="12" rx="3"/><text class="legend" x="241.6" y="94">rlottie</text>
+<line class="rule" x1="28" x2="772" y1="130" y2="130"/>
+<text class="section" x="28" y="154">Total parse time</text>
+<text class="label" x="28" y="184">500 files</text><text class="detail" x="28" y="201">all load, 30.9 MB</text>
+<g><title>500 files, lottier: 84.2 ms</title><path class="s1" d="M224,172H271.2Q275.2,172 275.2,176.0V182.0Q275.2,186.0 271.2,186.0H224Z"/><text class="value" x="283.2" y="183.5">84.2 ms<tspan class="ratio" dx="8">2.5× faster</tspan></text></g>
+<g><title>500 files, tlottie: 158.5 ms</title><path class="s3" d="M224,188H316.3Q320.3,188 320.3,192.0V198.0Q320.3,202.0 316.3,202.0H224Z"/><text class="value" x="328.3" y="199.5">158.5 ms<tspan class="ratio2" dx="8">1.3× faster</tspan></text></g>
+<g><title>500 files, rlottie: 214.0 ms</title><path class="s2" d="M224,204H350.0Q354.0,204 354.0,208.0V214.0Q354.0,218.0 350.0,218.0H224Z"/><text class="value" x="362.0" y="215.5">214.0 ms</text></g>
+<line class="axis" x1="224" x2="224" y1="167" y2="223"/>
+<line class="rule" x1="28" x2="772" y1="230" y2="230"/>
+<text class="section" x="28" y="254">Typical file, by size</text>
+<text class="label" x="28" y="284">under 10 KB</text><text class="detail" x="28" y="301">181 files, median file time</text>
+<g><title>under 10 KB, lottier: 15 µs</title><path class="s1" d="M224,272H326.8Q330.8,272 330.8,276.0V282.0Q330.8,286.0 326.8,286.0H224Z"/><text class="value" x="338.8" y="283.5">15 µs<tspan class="ratio" dx="8">1.2× faster</tspan></text></g>
+<g><title>under 10 KB, tlottie: 15 µs</title><path class="s3" d="M224,288H327.3Q331.3,288 331.3,292.0V298.0Q331.3,302.0 327.3,302.0H224Z"/><text class="value" x="339.3" y="299.5">15 µs<tspan class="ratio2" dx="8">1.2× faster</tspan></text></g>
+<g><title>under 10 KB, rlottie: 18 µs</title><path class="s2" d="M224,304H350.0Q354.0,304 354.0,308.0V314.0Q354.0,318.0 350.0,318.0H224Z"/><text class="value" x="362.0" y="315.5">18 µs</text></g>
+<text class="label" x="28" y="354">10-100 KB</text><text class="detail" x="28" y="371">248 files, median file time</text>
+<g><title>10-100 KB, lottier: 83 µs</title><path class="s1" d="M224,342H311.0Q315.0,342 315.0,346.0V352.0Q315.0,356.0 311.0,356.0H224Z"/><text class="value" x="323.0" y="353.5">83 µs<tspan class="ratio" dx="8">1.4× faster</tspan></text></g>
+<g><title>10-100 KB, tlottie: 93 µs</title><path class="s3" d="M224,358H322.8Q326.8,358 326.8,362.0V368.0Q326.8,372.0 322.8,372.0H224Z"/><text class="value" x="334.8" y="369.5">93 µs<tspan class="ratio2" dx="8">1.3× faster</tspan></text></g>
+<g><title>10-100 KB, rlottie: 118 µs</title><path class="s2" d="M224,374H350.0Q354.0,374 354.0,378.0V384.0Q354.0,388.0 350.0,388.0H224Z"/><text class="value" x="362.0" y="385.5">118 µs</text></g>
+<text class="label" x="28" y="424">100 KB-1 MB</text><text class="detail" x="28" y="441">66 files, median file time</text>
+<g><title>100 KB-1 MB, lottier: 320 µs</title><path class="s1" d="M224,412H274.7Q278.7,412 278.7,416.0V422.0Q278.7,426.0 274.7,426.0H224Z"/><text class="value" x="286.7" y="423.5">320 µs<tspan class="ratio" dx="8">2.4× faster</tspan></text></g>
+<g><title>100 KB-1 MB, tlottie: 620 µs</title><path class="s3" d="M224,428H325.9Q329.9,428 329.9,432.0V438.0Q329.9,442.0 325.9,442.0H224Z"/><text class="value" x="337.9" y="439.5">620 µs<tspan class="ratio2" dx="8">1.2× faster</tspan></text></g>
+<g><title>100 KB-1 MB, rlottie: 761 µs</title><path class="s2" d="M224,444H350.0Q354.0,444 354.0,448.0V454.0Q354.0,458.0 350.0,458.0H224Z"/><text class="value" x="362.0" y="455.5">761 µs</text></g>
+<text class="label" x="28" y="494">1 MB and over</text><text class="detail" x="28" y="511">5 files, median file time</text>
+<g><title>1 MB and over, lottier: 4.5 ms</title><path class="s1" d="M224,482H282.2Q286.2,482 286.2,486.0V492.0Q286.2,496.0 282.2,496.0H224Z"/><text class="value" x="294.2" y="493.5">4.5 ms<tspan class="ratio" dx="8">2.1× faster</tspan></text></g>
+<g><title>1 MB and over, tlottie: 14.7 ms</title><path class="s3" d="M224,498H423.6Q427.6,498 427.6,502.0V508.0Q427.6,512.0 423.6,512.0H224Z"/><text class="value" x="435.6" y="509.5">14.7 ms<tspan class="ratio2" dx="8">1.6× slower</tspan></text></g>
+<g><title>1 MB and over, rlottie: 9.4 ms</title><path class="s2" d="M224,514H350.0Q354.0,514 354.0,518.0V524.0Q354.0,528.0 350.0,528.0H224Z"/><text class="value" x="362.0" y="525.5">9.4 ms</text></g>
+<line class="axis" x1="224" x2="224" y1="267" y2="533"/>
+<line class="rule" x1="28" x2="772" y1="540" y2="540"/>
+<text class="section" x="28" y="564">Single files</text>
+<text class="label" x="28" y="594">Smallest</text><text class="detail" x="28" y="611">malformed-embedded-im…, 0.3 KB</text>
+<g><title>Smallest, lottier: 2.1 µs</title><path class="s1" d="M224,582H391.6Q395.6,582 395.6,586.0V592.0Q395.6,596.0 391.6,596.0H224Z"/><text class="value" x="403.6" y="593.5">2.1 µs<tspan class="ratio" dx="8">1.3× slower</tspan></text></g>
+<g><title>Smallest, tlottie: 0.6 µs</title><path class="s3" d="M224,598H269.9Q273.9,598 273.9,602.0V608.0Q273.9,612.0 269.9,612.0H224Z"/><text class="value" x="281.9" y="609.5">0.6 µs<tspan class="ratio2" dx="8">2.6× faster</tspan></text></g>
+<g><title>Smallest, rlottie: 1.6 µs</title><path class="s2" d="M224,614H350.0Q354.0,614 354.0,618.0V624.0Q354.0,628.0 350.0,628.0H224Z"/><text class="value" x="362.0" y="625.5">1.6 µs</text></g>
+<text class="label" x="28" y="664">Median size</text><text class="detail" x="28" y="681">skottie-matte-visible…, 18.4 KB</text>
+<g><title>Median size, lottier: 26 µs</title><path class="s1" d="M224,652H323.1Q327.1,652 327.1,656.0V662.0Q327.1,666.0 323.1,666.0H224Z"/><text class="value" x="335.1" y="663.5">26 µs<tspan class="ratio" dx="8">1.3× faster</tspan></text></g>
+<g><title>Median size, tlottie: 32 µs</title><path class="s3" d="M224,668H344.0Q348.0,668 348.0,672.0V678.0Q348.0,682.0 344.0,682.0H224Z"/><text class="value" x="356.0" y="679.5">32 µs<tspan class="ratio2" dx="8">5% faster</tspan></text></g>
+<g><title>Median size, rlottie: 33 µs</title><path class="s2" d="M224,684H350.0Q354.0,684 354.0,688.0V694.0Q354.0,698.0 350.0,698.0H224Z"/><text class="value" x="362.0" y="695.5">33 µs</text></g>
+<text class="label" x="28" y="734">Largest</text><text class="detail" x="28" y="751">data.json, 1959.2 KB</text>
+<g><title>Largest, lottier: 6.3 ms</title><path class="s1" d="M224,722H297.5Q301.5,722 301.5,726.0V732.0Q301.5,736.0 297.5,736.0H224Z"/><text class="value" x="309.5" y="733.5">6.3 ms<tspan class="ratio" dx="8">1.7× faster</tspan></text></g>
+<g><title>Largest, tlottie: 14.9 ms</title><path class="s3" d="M224,738H401.6Q405.6,738 405.6,742.0V748.0Q405.6,752.0 401.6,752.0H224Z"/><text class="value" x="413.6" y="749.5">14.9 ms<tspan class="ratio2" dx="8">1.4× slower</tspan></text></g>
+<g><title>Largest, rlottie: 10.6 ms</title><path class="s2" d="M224,754H350.0Q354.0,754 354.0,758.0V764.0Q354.0,768.0 350.0,768.0H224Z"/><text class="value" x="362.0" y="765.5">10.6 ms</text></g>
+<line class="axis" x1="224" x2="224" y1="577" y2="773"/>
+<line class="rule" x1="28" x2="772" y1="780" y2="780"/>
+<text class="foot" x="28" y="802">rlottie's time includes decoding embedded images and building its renderer tree; tlottie reads a smaller, shape-only model.</text>
+<text class="foot" x="28" y="820">Intel Core i5-1038NG7 2.00GHz, macOS 26.5.2 · c64a76927 + changes · best of 3 rounds · 2026-12-25</text>
+</svg>

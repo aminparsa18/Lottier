@@ -20,6 +20,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use core::fmt;
 
+use super::prim::Numbers;
 use crate::model::Vec2;
 
 /// Arrays and objects the parser descends into may nest 127 deep; the 128th is an error, as
@@ -30,6 +31,10 @@ const MAX_DEPTH: u32 = 128;
 
 /// Plain bytes read one at a time before a string counts as long (see `plain_run`).
 const LONG_STRING: usize = 16;
+
+/// How far [`Reader::next_key_only`] looks for the end of a key before leaving it to
+/// [`Reader::string`].
+const SHORT_KEY: usize = 16;
 
 /// serde_json's wording for a control character in a string (the reader keeps its syntax
 /// messages, PD3).
@@ -367,6 +372,17 @@ impl<'a> Reader<'a> {
             None => return Err(self.syntax("EOF while parsing an object")),
         }
         *first = false;
+        // Short plain keys, nearly all of them, are scanned here; `string` reads the rest and
+        // reports errors.
+        let start = self.pos + 1;
+        let rest = self.bytes().get(start..).unwrap_or_default();
+        if let Some(n) = rest.iter().take(SHORT_KEY).position(|&c| string_stop(c))
+            && rest.get(n) == Some(&b'"')
+            && let Some(key) = self.text.get(start..start + n)
+        {
+            self.pos = start + n + 1;
+            return Ok(Some(Cow::Borrowed(key)));
+        }
         self.string().map(Some)
     }
 
@@ -833,8 +849,133 @@ impl<'a> Reader<'a> {
         v.is_finite().then_some((v, r.pos))
     }
 
+    /// Reads a static property made of plain numbers in one step: an object with only `k` (a short
+    /// number, or an array of one to four), `a`, `ix` and `l` (short numbers). Nearly every static
+    /// property is written like this. Otherwise reads nothing and returns `None`.
+    ///
+    /// No key is put on the JSON path, which nothing needs because nothing can fail here.
+    #[inline]
+    pub fn plain_property(&mut self) -> Option<Numbers> {
+        let mut k = None;
+        let mut i = self.plain_object()?;
+        loop {
+            let (key, value) = self.plain_key(i)?;
+            i = match key {
+                b"k" if k.is_none() => {
+                    let (n, end) = self.plain_numbers(value)?;
+                    k = Some(n);
+                    end
+                }
+                b"a" | b"ix" | b"l" => short_f32_at(self.bytes(), value)?.1,
+                _ => return None,
+            };
+            let (more, end) = self.plain_next(i)?;
+            i = end;
+            if !more {
+                let k = k?;
+                self.pos = i;
+                return Some(k);
+            }
+        }
+    }
+
+    /// Reads an easing handle made of plain numbers, as [`Reader::plain_property`] does: `x` and
+    /// `y`, each a short number or an array of one to four.
+    #[inline]
+    pub fn plain_handle(&mut self) -> Option<(Numbers, Numbers)> {
+        let i = self.plain_object()?;
+        let (b"x", i) = self.plain_key(i)? else {
+            return None;
+        };
+        let (x, i) = self.plain_numbers(i)?;
+        let (true, i) = self.plain_next(i)? else {
+            return None;
+        };
+        let (b"y", i) = self.plain_key(i)? else {
+            return None;
+        };
+        let (y, i) = self.plain_numbers(i)?;
+        let (false, i) = self.plain_next(i)? else {
+            return None;
+        };
+        self.pos = i;
+        Some((x, y))
+    }
+
+    /// The position after the `{` the reader is at, if an object with an array in it is within the
+    /// depth limit (`descend` reports it otherwise).
+    #[inline]
+    fn plain_object(&self) -> Option<usize> {
+        (self.byte() == Some(b'{') && self.depth + 2 < MAX_DEPTH).then_some(self.pos + 1)
+    }
+
+    /// A key of one or two bytes at `i`, and where its value starts.
+    #[inline]
+    fn plain_key(&self, i: usize) -> Option<(&'a [u8], usize)> {
+        let b = self.bytes();
+        let i = after_ws(b, i);
+        if b.get(i) != Some(&b'"') {
+            return None;
+        }
+        let start = i + 1;
+        let end = if b.get(start + 1) == Some(&b'"') {
+            start + 1
+        } else if b.get(start + 2) == Some(&b'"') {
+            start + 2
+        } else {
+            return None;
+        };
+        let i = after_ws(b, end + 1);
+        if b.get(i) != Some(&b':') {
+            return None;
+        }
+        Some((b.get(start..end)?, after_ws(b, i + 1)))
+    }
+
+    /// Whether another key follows the value that ends at `i`, and the position after the `,` or
+    /// the `}`.
+    #[inline]
+    fn plain_next(&self, i: usize) -> Option<(bool, usize)> {
+        let b = self.bytes();
+        let i = after_ws(b, i);
+        match b.get(i) {
+            Some(b',') => Some((true, i + 1)),
+            Some(b'}') => Some((false, i + 1)),
+            _ => None,
+        }
+    }
+
+    /// A short number, or an array of one to four, at `i`; and where it ends.
+    #[inline]
+    fn plain_numbers(&self, i: usize) -> Option<(Numbers, usize)> {
+        let b = self.bytes();
+        if b.get(i) != Some(&b'[') {
+            let (v, end) = short_f32_at(b, i)?;
+            return Some((Numbers::one(v), end));
+        }
+        let mut n = Numbers::default();
+        let mut i = i + 1;
+        while n.len < 4 {
+            let (v, end) = short_f32_at(b, after_ws(b, i))?;
+            n.push(v);
+            let end = after_ws(b, end);
+            match b.get(end) {
+                Some(b',') => i = end + 1,
+                Some(b']') => return Some((n, end + 1)),
+                _ => return None,
+            }
+        }
+        None
+    }
+
     /// Skips one value of any kind, checking its syntax, without recursion.
     pub fn skip(&mut self) -> Result<()> {
+        // Most skipped values are small integers (`a`, `ix`, `cix`, `np`…).
+        self.skip_ws();
+        if let Some((_, end)) = short_f32_at(self.bytes(), self.pos) {
+            self.pos = end;
+            return Ok(());
+        }
         let mut depth = 0usize;
         // Per open container, whether it is an object (expecting keys).
         let mut in_object = Frames::default();
@@ -1409,6 +1550,92 @@ mod tests {
             if !ok {
                 assert!(matches!(res, Err(ReadError::Syntax { offset: 127, .. })));
             }
+        }
+    }
+
+    #[test]
+    fn plain_objects_are_read_whole_or_not_at_all() {
+        let property = |text: &str| {
+            let mut r = Reader::new(text);
+            let n = r.plain_property();
+            assert_eq!(
+                r.offset(),
+                if n.is_some() { text.len() } else { 0 },
+                "{text}"
+            );
+            n.map(|n| n.as_slice().to_vec())
+        };
+        for (text, want) in [
+            (r#"{"a":0,"k":5}"#, &[5.0][..]),
+            (r#"{"k":[1,-2.5]}"#, &[1.0, -2.5]),
+            (
+                r#"{"a":1,"k":[1,2,3,4],"ix":2,"l":2}"#,
+                &[1.0, 2.0, 3.0, 4.0],
+            ),
+            (
+                "{ \"ix\" : 1 ,\n\t\"k\" : [ 1 , 2 ] , \"a\":0 }",
+                &[1.0, 2.0],
+            ),
+        ] {
+            assert_eq!(property(text).as_deref(), Some(want), "{text}");
+        }
+        for text in [
+            "{}",
+            r#"{"a":0}"#,
+            r#"{"k":[]}"#,
+            r#"{"k":[1,2,3,4,5]}"#,
+            r#"{"k":[1,2,]}"#,
+            r#"{"k":[1 2]}"#,
+            r#"{"k":[[1]]}"#,
+            r#"{"k":1,}"#,
+            r#"{"k":1"#,
+            r#"{"k":1 "a":0}"#,
+            r#"{"k" 1}"#,
+            r#"{"k":1,"k":2}"#,
+            r#"{"k":1e2}"#,
+            r#"{"k":01}"#,
+            r#"{"k":1,"a":true}"#,
+            r#"{"k":1,"x":"wiggle()"}"#,
+            r#"{"k":1,"sid":"s"}"#,
+            r#"{"\u006b":1}"#,
+        ] {
+            assert_eq!(property(text), None, "{text}");
+        }
+
+        let handle = |text: &str| {
+            let mut r = Reader::new(text);
+            let h = r.plain_handle();
+            assert_eq!(
+                r.offset(),
+                if h.is_some() { text.len() } else { 0 },
+                "{text}"
+            );
+            h.map(|(x, y)| (x.as_slice().to_vec(), y.as_slice().to_vec()))
+        };
+        let want = Some((alloc::vec![0.5], alloc::vec![1.0, 2.0]));
+        assert_eq!(handle(r#"{"x":0.5,"y":[1,2]}"#), want);
+        assert_eq!(handle("{ \"x\": [0.5], \"y\": [1, 2] }"), want);
+        for text in [
+            r#"{"x":1}"#,
+            r#"{"x":1,"x":1}"#,
+            r#"{"x":1,"y":1,"z":1}"#,
+            r#"{"x":1,"y":null}"#,
+        ] {
+            assert_eq!(handle(text), None, "{text}");
+        }
+
+        // An object with an array in it must fit under the depth limit.
+        for (depth, ok) in [(MAX_DEPTH - 3, true), (MAX_DEPTH - 2, false)] {
+            let mut r = Reader::new(r#"{"k":[1]}"#);
+            r.depth = depth;
+            assert_eq!(r.plain_property().is_some(), ok);
+            let mut r = Reader::new(r#"{"k":[1]}"#);
+            r.depth = depth;
+            let slow = r.begin_object().and_then(|()| {
+                r.next_key(&mut true)?;
+                r.begin_array()
+            });
+            assert_eq!(slow.is_ok(), ok);
         }
     }
 

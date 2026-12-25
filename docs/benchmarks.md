@@ -1,7 +1,7 @@
 # Benchmarks
 
-**Latest parse comparison:** [after C1, C3 and C6-C9](#three-way-after-c1-c3-and-c6-c9-2026-12-25).
-Per-file median 0.830x rlottie and 0.962x tlottie. The sections below are in the order they were
+**Latest parse comparison:** [after C2](#three-way-after-c2-2026-12-25).
+Per-file median 0.716x rlottie and 0.829x tlottie. The sections below are in the order they were
 measured.
 
 ## Parse time against rlottie and tlottie (M1, 2026-12-24)
@@ -501,6 +501,43 @@ The six with shapes only are all under 5 KB: `unknown-layer.json` 2.64x (2.0 µs
 `pr_1536.json` 1.54x and `GeometryTransformTest.json` 1.51x (24.3 µs).
 
 What C6, C7 and C9 each gained against main is in the results log of planning-parser.md §6.
+
+### Three-way after C2 (2026-12-25)
+
+![Parse speed after C2: Lottier, rlottie and tlottie](images/parse-after-c2.svg)
+
+C2 reads a static property or an easing handle made of plain numbers in one step instead of key by
+key, and scans short keys and skipped numbers faster. Both runs: `cargo xtask bench-compare`,
+3 rounds, mains power, load average 2.1-2.6 (busy, so expect more noise than the ±1.5% of
+planning-parser.md §3). Reports, not committed: `out/bench-compare/20261225-224200/` (against main)
+and `20261225-224422/` (three-way).
+
+Against main at `c64a769`, all 530 files: per-file median 0.872 (0.847-0.896), total 118.2 → 104.4 ms
+(0.883). By size: under 10 KB 0.867, 10-100 KB 0.869, 100 KB-1 MB 0.914, 1 MB and over 0.877. Ten
+files measured 1.05-1.10x. Six of the slowest-looking files, timed again by CPU cycles for a fixed
+amount of work, gave 0.87-0.96x for five and 1.00x for `unknown-layer.json`.
+
+The 500 files all three load:
+
+| | Total | Throughput |
+|---|---:|---:|
+| Lottier | 84.2 ms | 367 MB/s |
+| rlottie | 214.0 ms | 144 MB/s |
+| tlottie | 158.5 ms | 195 MB/s |
+
+| Lottier / other | Per-file median (95% interval) | After C6 | Total ratio (95% interval) | Lottier slower on | Verdict |
+|---|---:|---:|---:|---:|---|
+| rlottie | 0.716 (0.670-0.761) | 0.830 | 0.394 (0.283-0.504) | 63 of 500 | faster |
+| tlottie | 0.829 (0.789-0.869) | 0.962 | 0.531 (0.453-0.609) | 184 of 500 | faster |
+
+| Size | Files | Median / rlottie | Median / tlottie |
+|---|---:|---:|---:|
+| under 10 KB | 181 | 0.795 | 0.955 |
+| 10-100 KB | 248 | 0.701 | 0.781 |
+| 100 KB-1 MB | 66 | 0.599 | 0.660 |
+| 1 MB and over | 5 | 0.522 | 0.395 |
+
+Still slower than 1.5x tlottie: 78 files (112 after C6), up to 4.88x.
 
 ### What a full switch would take (done: B1-B4)
 
