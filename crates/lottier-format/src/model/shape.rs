@@ -1,5 +1,6 @@
 //! Shape items: geometry, styles, groups and modifiers.
 
+use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
@@ -69,7 +70,7 @@ pub enum ShapeKind {
     /// `gf`: a gradient fill.
     GradientFill(GradientFill),
     /// `gs`: a gradient stroke.
-    GradientStroke(GradientStroke),
+    GradientStroke(Box<GradientStroke>),
     /// `tr`: the transform of the enclosing group.
     Transform(Transform),
     /// `tm`: trim paths.
@@ -80,7 +81,7 @@ pub enum ShapeKind {
         radius: Property<f32>,
     },
     /// `rp`: repeater.
-    Repeater(Repeater),
+    Repeater(Box<Repeater>),
     /// `mm`: merge paths.
     MergePaths {
         /// `mm`: the merge mode.

@@ -288,6 +288,15 @@ model changes are approved. C8 and C1 touch only reader code and could start bef
 - **C4. Record moves:** `Shape` is 280 bytes (312 before C6) and `Layer` 568, copied on each return. Box rarely
   used large variants. **Changes public model types: ask first.** Evidence: `memmove` is 6.5%
   of reader time.
+  **✅ Done (2026-12-25), kept (PD5):** the rare large records are boxed: `ShapeKind::Repeater` and
+  `GradientStroke` (78 of the corpus's 39,500 shapes), `LayerKind::Text` (382 of 7,600 layers), and
+  the 3D fields of `Transform` (`rotation_x`, `rotation_y`, `orientation`). `Shape` goes from 280 to
+  176 bytes, `Layer` from 552 to 384 and `Transform` from 184 to 152. Shapes are also no longer read
+  through `Option<Shape>`, which copied them once more. Whole corpus: per-file median 0.986, total
+  0.970, faster in all six rounds; larger files gain more (0.992 under 10 KB, 0.958 at 1 MB and
+  over). A first run of 3 rounds gave 0.989. Cycle counts for fixed work could not resolve so small a
+  gain, nor say how much each boxed type adds. Same result as main on 316,376 inputs; both fuzz
+  targets clean for 60 s. Reverted: also boxing a shape's `Transform` (22% of shapes), 3-7% slower.
 - **C5. Pre-size arenas** (shapes, points, layers) from the input size. Evidence (C7): growing
   the shape arena and the point buffer reallocates 46 MB per corpus pass, nearly half of all bytes
   requested.
@@ -392,11 +401,13 @@ model changes are approved. C8 and C1 touch only reader code and could start bef
   `Composition` to be read. Rendering never needs one, and nothing outside `lottier-format` read
   these fields. Strings that occur once per file or are used as ids stay `String`.
 
+- **PD5. Rare large model records are boxed** (decided 2026-12-25; the user asked for C4 to be kept
+  if it measured faster, and it did; closes P2). See C4 for the types. The cost, accepted: a
+  small speed gain for a `Box` in these public fields, which reading code mostly does not notice.
+
 ## Open decisions
 
-| # | Question | Recommendation |
-|---|---|---|
-| P2 | Public model changes for speed (C4 boxed variants)? The C6 half is settled: PD4. | Decide per change once it has measured. Nothing outside `lottier-format` uses the model yet, so now is the cheap time. |
+None.
 
 ---
 
@@ -442,6 +453,8 @@ Every attempted change, kept or reverted. Ratios are new/old; below 1 is faster.
 | 2026-12-25 | C6, only the 7 files of 1 MB and over (25 rounds, load 3.3-4.4) | 1.005 (0.962-1.048) | 1.013 (noise) | yes: see C6 |
 | 2026-12-25 | C2: plain properties and easing handles read in one step, short keys, short skipped numbers (`--ab main`, mains, 3 rounds, load 2.2-2.6) | 0.872 (0.847-0.896) | 0.883 (0.792-0.974) | yes |
 | 2026-12-25 | C2: keys matched as byte strings, not `str` (cycles for fixed work, on top of the row above; files under 10 KB / 10-100 KB) | | 1.03 / 1.02 | no |
+| 2026-12-25 | C4: rare large records boxed, shapes read without an `Option` copy (`--ab main`, 6 rounds, load 2.3-2.6; a first run of 3 rounds at load 2.7-4.3 gave 0.989 (0.981-0.997)) | 0.986 (0.984-0.989) | 0.970 (0.953-0.987) | yes |
+| 2026-12-25 | C4: a shape's `Transform` boxed too (cycles for fixed work, against main; files under 10 KB / 10-100 KB) | | 1.07 / 1.03 | no |
 
 Don't retry the reverted ones without a new reason: allocation and path bookkeeping are not
 where the time goes.

@@ -7,6 +7,7 @@
 //! (a [`Vector`] property, or a number-or-property) and converted once `ty` is known. Every
 //! value is read exactly once, whatever the key order.
 
+use alloc::boxed::Box;
 use alloc::vec::Vec;
 
 use super::layer::RawTransform;
@@ -38,9 +39,12 @@ impl Read for ShapeList {
         }
         let base = cx.shape_stack.len();
         elements(cx, r, |cx, r| {
-            if let Some(shape) = read(cx, r)? {
-                cx.shape_stack.push(shape);
+            // Not through `Option<Shape>`, which would copy the large record once more.
+            if r.kind()? == Kind::Null {
+                return r.null();
             }
+            let shape = read(cx, r)?;
+            cx.shape_stack.push(shape);
             Ok(())
         })?;
         Ok(ShapeList(finish_list(cx, base)))
@@ -529,11 +533,11 @@ fn build(cx: &mut Ctx, mut r: RawShape) -> Result<Shape> {
         }
         "gs" => {
             cx.feature(Feature::GradientStroke);
-            ShapeKind::GradientStroke(GradientStroke {
+            ShapeKind::GradientStroke(Box::new(GradientStroke {
                 gradient: gradient(cx, &mut r),
                 opacity: or_static(r.o.take(), 100.0),
                 line: line(cx, &mut r),
-            })
+            }))
         }
         "tr" => ShapeKind::Transform(shape_transform(cx, &mut r)),
         "tm" => {
@@ -566,14 +570,14 @@ fn build(cx: &mut Ctx, mut r: RawShape) -> Result<Shape> {
                 &[(1, RepeaterComposite::Above), (2, RepeaterComposite::Below)],
             );
             let (transform, start_opacity, end_opacity) = r.tr.take().unwrap_or_default().build(cx);
-            ShapeKind::Repeater(Repeater {
+            ShapeKind::Repeater(Box::new(Repeater {
                 copies: scalar(cx, r.c.take(), 1.0),
                 offset: or_static(r.o.take(), 0.0),
                 composite,
                 transform,
                 start_opacity: start_opacity.unwrap_or(Property::Static(100.0)),
                 end_opacity: end_opacity.unwrap_or(Property::Static(100.0)),
-            })
+            }))
         }
         "mm" => {
             cx.feature(Feature::MergePaths);
