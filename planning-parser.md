@@ -157,19 +157,47 @@ confirmed by the user after B1.
      mostly do not get past as syntax errors. This matters more than run time.
   2. Fuzz locally in 10-minute rounds on the saved corpus (`fuzz/corpus/differential`, so each
      round continues the last). Stop rule instead of a fixed time: stop when two rounds in a row
-     find nothing and add no new coverage (libFuzzer's `cov:`). Rounds can run in the background.
-     Coverage was still growing on 2026-12-25 (18,489, 19,000, then 21,710 over three runs).
+     find nothing and grow coverage (libFuzzer's `cov:`) by less than 0.5% (decided 2026-12-25:
+     coverage keeps creeping by tens of branches a round, so "no new coverage at all" might
+     never come). Rounds can run in the background. Coverage before B3: 21,710.
   3. No CI change. The differential target compares with serde_json, which B4 deletes; after B4
      the existing `parse` and `parse_json` jobs (60 s each) fuzz the reader. The repository is
      private, on GitHub's free tier (2,000 minutes a month; macOS runners count 10x, Windows 2x):
      a push costs about 21 billed minutes today, so a job that lives for days is not worth it.
      (ADR 0008 says B3 adds the target to CI; this replaces that plan.)
   4. Every crash or disagreement becomes a regression test.
+
+  **✅ Done (2026-12-25):** `fuzz/src/lottie_gen.rs` turns fuzzer bytes into a Lottie document
+  that follows the format (layer types with their keys, transforms, every shape type, static
+  and keyframed properties of the right kind, text with animators and selectors, fonts,
+  glyphs, assets, masks, effects, markers, slots), perturbs it rarely (a wrong type, a dropped,
+  repeated or unknown key, `ty` last), writes it with varied whitespace, escapes and number
+  spellings, and sometimes deletes or inserts one byte. On 5,000 random inputs about 65% of the
+  documents load, using nearly every feature. The differential target uses it when the first
+  byte is 0x80 or above, and reads the input as raw JSON otherwise, so the saved corpus still
+  works. Six rounds, about 2.9 million inputs:
+
+  | Round | Inputs | Coverage at end | Growth | Result |
+  |---:|---:|---:|---:|---|
+  | 1 | 766,000 | 25,323 | +1,697 | clean |
+  | 2 | 638,000 | 25,621 | +298 | clean |
+  | 3 | | | | find (below) |
+  | 4 | 475,000 | 26,136 | +135 (0.5%) | clean |
+  | 5 | 482,000 | 26,232 | +96 (0.4%) | clean |
+  | 6 | 494,000 | 26,315 | +83 (0.3%) | clean, stop rule met |
+
+  (Round 4 started at 26,001: the fuzz build changed after round 3.) Coverage ended about 20%
+  above where it stood before B3. The one find: a 45-digit number that serde_json, without its
+  `float_roundtrip` feature, reads one ulp off; the reader is correctly rounded. Fixed in the
+  reference, not the reader: the fuzz crate turns on `float_roundtrip` (fuzz build only); the
+  number is in the reader's number test; the gain is noted for B4's CHANGELOG entry. No CI change
+  (step 3).
 - **B4. Swap:** `parse_json` uses the reader. Delete the serde visitors and the
   `bench-internals` prototype scaffolding, and drop `serde` and `serde_json` from
   `lottier-format` (check the fuzz crate and xtask still build). Update D6 in planning.md to
   point at ADR 0008 (written 2026-12-25), and CHANGELOG.md for the changed error messages
-  (wrong-type wording, offsets; PD3).
+  (wrong-type wording, offsets; PD3) and for numbers: the reader is correctly rounded, where
+  serde_json (without `float_roundtrip`) can be one ulp off on long numbers (found in B3).
 
 ### Phase C: tuning on the reader
 

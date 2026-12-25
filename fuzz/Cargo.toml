@@ -11,7 +11,10 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 arbitrary = { version = "1", features = ["derive"] }
-serde_json = "1.0.157"
+# `float_roundtrip`: correctly rounded floats, so the serde_json path is an exact reference for
+# the reader in the `differential` target (without it serde_json can be one ulp off on long
+# numbers, where the reader is correct). Changes only the fuzz build.
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 # `bench-internals`: the reader prototype, for the `differential` target only.
 lottier-format = { path = "../crates/lottier-format", features = ["bench-internals"] }
 

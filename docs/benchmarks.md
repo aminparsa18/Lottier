@@ -276,6 +276,12 @@ where another type was expected was a type error on the reader and a syntax erro
 an out-of-range point on the `[x, y]` fast path had its parent's path); 3 minutes, 1.0 million
 inputs, clean, after the speed tuning.
 
+B3 (2026-12-25) added a structured generator (`fuzz/src/lottie_gen.rs`, used when an input's
+first byte is 0x80 or above): six 10-minute rounds, about 2.9 million inputs, coverage from
+21,710 to 26,315, rounds 5 and 6 under 0.5% growth (the stop rule). One find: serde_json without
+`float_roundtrip` reads a long number one ulp off, where the reader is correctly rounded; the
+fuzz build now turns that feature on so the reference is exact.
+
 Within seconds it found a disagreement the 132,246 snippets had missed: a keyframe that triggers
 a warning when added to its track got the warning path `ks.k[1]` on the reader and `ks.k` on the
 serde path (the reader added the keyframe before taking its index off the path). Fixed. A 3-minute
