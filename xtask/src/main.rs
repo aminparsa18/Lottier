@@ -8,6 +8,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+mod bench;
+mod live;
+
 const USAGE: &str = "\
 usage: cargo xtask <command>
 
@@ -17,7 +20,10 @@ commands:
                   and verify every file's SHA-256; --check then parses every file and
                   reports which load and which are rejected; --offline only verifies
   golden          compare renders against reference images (--update to regenerate)
-  bench-compare   speed table against rlottie and tlottie";
+  bench-compare [--ab <rev>] [--rounds n] [--engines list] [--files list] [--no-live]
+                  parse speed: Lottier vs rlottie vs tlottie, or the working tree vs <rev>;
+                  report in out/bench-compare/ (--help for details)
+  bench-watch     follow a running bench-compare live, from any terminal";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -34,9 +40,10 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        "golden" | "bench-compare" => {
-            let milestone = if command == "golden" { "M4" } else { "M6" };
-            eprintln!("xtask {command}: not implemented yet ({milestone})");
+        "bench-compare" => bench::run(rest),
+        "bench-watch" => live::watch(&workspace_root()),
+        "golden" => {
+            eprintln!("xtask golden: not implemented yet (M4)");
             ExitCode::FAILURE
         }
         "-h" | "--help" | "help" => {
@@ -87,6 +94,28 @@ fn local_path(root: &Path, source: &Source, file: &File) -> PathBuf {
         .join(dir)
         .join(&source.name)
         .join(&file.path)
+}
+
+/// Local paths of every corpus file, in manifest order.
+fn corpus_files(root: &Path) -> Result<Vec<String>, String> {
+    let text = std::fs::read_to_string(root.join("corpus/manifest.toml"))
+        .map_err(|e| format!("corpus/manifest.toml: {e}"))?;
+    let manifest: Manifest =
+        toml::from_str(&text).map_err(|e| format!("corpus/manifest.toml: {e}"))?;
+    let mut files = Vec::new();
+    for file in &manifest.file {
+        let source = manifest
+            .source
+            .iter()
+            .find(|s| s.name == file.source)
+            .ok_or(format!("{}: unknown source `{}`", file.path, file.source))?;
+        files.push(
+            local_path(root, source, file)
+                .to_string_lossy()
+                .into_owned(),
+        );
+    }
+    Ok(files)
 }
 
 fn sha256_hex(bytes: &[u8]) -> String {
