@@ -1,5 +1,8 @@
 //! Shared checks for the fuzz targets.
 
+mod lottie_gen;
+pub use lottie_gen::lottie;
+
 use lottier_format::model::{AssetKind, Composition, LayerKind, ShapeKind};
 use lottier_format::{Error, LoadOptions};
 

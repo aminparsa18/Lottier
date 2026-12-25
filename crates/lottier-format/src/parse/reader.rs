@@ -957,6 +957,9 @@ mod tests {
             "-105.00000762939453",
             "-1.366037849948043e-05",
             "-123456789012345678901234567890",
+            // Found by the differential target (B3): serde_json without `float_roundtrip`
+            // reads this one ulp off; the reader must be correctly rounded.
+            "0.00000000000000000000000000002100850124173776",
         ] {
             let Ok(Num::Float(v)) = Reader::new(t).number() else {
                 panic!("{t}: not a float");
