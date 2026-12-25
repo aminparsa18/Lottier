@@ -70,8 +70,6 @@ pub(crate) enum ReadError {
     },
     /// The error is stored in the parse context (`Ctx::fail`).
     Stored,
-    /// Input the whole-file prototype does not read yet (text, fonts, glyphs, slots).
-    Unsupported,
 }
 
 impl fmt::Display for ReadError {
@@ -81,7 +79,6 @@ impl fmt::Display for ReadError {
                 write!(f, "{message} at byte {offset}")
             }
             Self::Stored => f.write_str("lottier error"),
-            Self::Unsupported => f.write_str("not read by the prototype"),
         }
     }
 }
@@ -646,6 +643,16 @@ impl<'a> Reader<'a> {
                 return Ok(());
             }
         }
+    }
+
+    /// Skips one value and returns its text as written (as serde_json's `RawValue`).
+    pub fn raw(&mut self) -> Result<&'a str> {
+        self.skip_ws();
+        let start = self.pos;
+        self.skip()?;
+        self.text
+            .get(start..self.pos)
+            .ok_or_else(|| self.syntax("bad value"))
     }
 
     fn skip_string(&mut self) -> Result<()> {

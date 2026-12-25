@@ -265,7 +265,7 @@ Recommendation: don't adopt it.
 fails if they disagree on Ok vs Err, on the whole model when both succeed, or on which limit was
 hit. Error messages, paths and offsets of syntax errors are not compared yet (serde_json's wording
 and its line/column offsets differ from the reader's byte offsets; a switch would decide which to
-keep, then compare those too). Inputs with parts the reader does not read are skipped.
+keep, then compare those too). Since B1 no input is skipped.
 
 Within seconds it found a disagreement the 132,246 snippets had missed: a keyframe that triggers
 a warning when added to its track got the warning path `ks.k[1]` on the reader and `ks.k` on the
@@ -274,9 +274,37 @@ run after the fix (1.02 million inputs, seeded with `tests/fixtures` and `fuzz/s
 nothing more. Before a switch it should run for hours, with a structured generator as
 `parse_json` has, and in CI next to the other targets.
 
+### Every file: text, fonts, glyphs and slots ported (2026-12-25, B1)
+
+`parse/proto_text.rs` (text data, documents, animators, selectors, styles, fonts, glyphs) and
+slots in `proto_root.rs` (the reader hands out the raw slice of `p`, as serde_json's `RawValue`
+did) complete the port, so the reader now reads every corpus file and `FileResult::Unsupported`
+is gone. `tests/reader_equivalence.rs` compares both paths on every fixture and on 39 text, font,
+glyph and slot edge cases, with default and tight limits.
+
+**Result: all 530 files that load give an identical model on both paths** (the 1 intended
+rejection is rejected by both). Two runs, machine load 7 then 2.6; second run shown, the first
+was within 0.015 on every line:
+
+| | serde (real parser) | reader | reader / serde |
+|---|---:|---:|---:|
+| Total, 530 files | 212.6 ms | 170.8 ms | **0.80** |
+| Per-file median | | | **0.88** (p10 0.78, p90 0.94) |
+| under 10 KB (195 files), median | | | 0.88 |
+| 10-100 KB (260), median | | | 0.86 |
+| 100 KB-1 MB (68), median | | | 0.88 |
+| 1 MB and over (7), median | | | 0.73 |
+| text, fonts, glyphs or slots (98 files) | | | median 0.89, total 0.87, worst 1.03 |
+| none of those (432 files) | | | median 0.87, total 0.80 |
+| 145 embedded JPEGs (`issue_1403.json`) | 13,504 µs | 15,386 µs | 1.14 |
+
+Text files gain about as much as the rest: their time is mostly glyph shapes, which already used
+the ported shape reader. A 5-minute differential fuzz run (2.1 million inputs, seeded with
+`tests/fixtures` and `fuzz/seeds`), no longer skipping text inputs, found no disagreement.
+
 ### What a full switch would take
 
-1. Port the rest: text documents, animators and selectors (`text.rs`, about 380 lines of
+1. ✅ Done (B1, section above). Port the rest: text documents, animators and selectors (`text.rs`, about 380 lines of
    visitors), fonts, glyphs (`chars`, whose shapes reuse the shape reader) and slots (the reader
    can hand out the raw slice for `p`, so `RawValue` is not needed). About one session.
 2. Errors: decide messages and offsets (the reader has exact byte offsets, so the line/column

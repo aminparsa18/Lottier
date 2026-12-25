@@ -5,8 +5,8 @@
 //! The whole-file prototype ([`parse_reader`]) also reads the root, assets, layers, masks,
 //! effects and shapes; their readers are child modules of the serde visitors' files
 //! (`proto_root.rs`, `proto_asset.rs`, `proto_layer.rs`, `proto_shape.rs`) so they build the
-//! same raw records and share the same `build` functions. Text, fonts, glyphs and slots are
-//! not read: such files give [`FileResult::Unsupported`].
+//! same raw records and share the same `build` functions; text, fonts and glyphs likewise
+//! (`proto_text.rs`).
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -17,9 +17,11 @@ use super::property::{
     number_value, store_bezier, str_value,
 };
 use super::reader::{Kind, Num, ReadError, Reader, Result};
-use super::{Ctx, Key, ObjectOrSkip, Parse, Seg};
+use super::{Ctx, Key, ObjectOrSkip, OneOrMany, Parse, Seg};
 use crate::error::Error;
-use crate::model::{Bezier, Composition, DataRange, Position, Property, SlotRef, Vec2, Vector};
+use crate::model::{
+    Bezier, Color, Composition, DataRange, Position, Property, SlotRef, Vec2, Vector,
+};
 use crate::options::{Limit, LoadOptions};
 use crate::report::{Feature, Warning, WarningKind};
 
@@ -250,6 +252,12 @@ impl ReadValue for f32 {
 }
 
 impl ReadValue for Vec2 {
+    fn read_seq(cx: &mut Ctx, r: &mut Reader<'_>, first: f32) -> Result<Self> {
+        numeric_seq(cx, r, first)
+    }
+}
+
+impl ReadValue for Color {
     fn read_seq(cx: &mut Ctx, r: &mut Reader<'_>, first: f32) -> Result<Self> {
         numeric_seq(cx, r, first)
     }
@@ -719,6 +727,27 @@ impl<T: Read> Read for ObjectOrSkip<T> {
     }
 }
 
+/// One object or an array of them; `null` is an empty list.
+impl<T: Read> Read for OneOrMany<T> {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::Object => T::read(cx, r).map(|t| OneOrMany(alloc::vec![t])),
+            Kind::Array => {
+                let mut out = Vec::new();
+                elements(cx, r, |cx, r| {
+                    if let Some(item) = read::<Option<T>>(cx, r)? {
+                        out.push(item);
+                    }
+                    Ok(())
+                })?;
+                Ok(OneOrMany(out))
+            }
+            Kind::Null => r.null().map(|()| OneOrMany(Vec::new())),
+            _ => Err(r.wrong_type("expected an object or an array of objects")),
+        }
+    }
+}
+
 impl<T: ReadValue> Read for Property<T> {
     fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
         property(cx, r)
@@ -894,7 +923,6 @@ fn parse_reader(input: &[u8], options: &LoadOptions) -> FileResult {
             Ok(c) => FileResult::Ok(c),
             Err(e) => FileResult::Err(e),
         },
-        Err(ReadError::Unsupported) => FileResult::Unsupported,
         Err(ReadError::Stored) => match cx.error.take() {
             Some(mut e) => {
                 e.set_offset(offset);
@@ -927,8 +955,6 @@ pub enum FileResult {
     Ok(Composition),
     /// Rejected.
     Err(Error),
-    /// The prototype reader does not read something in the file (text, fonts, glyphs, slots).
-    Unsupported,
 }
 
 /// Parses a whole file with serde_json (`reader == false`, the real parser) or the prototype

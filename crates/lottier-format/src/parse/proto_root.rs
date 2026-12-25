@@ -1,10 +1,9 @@
 //! Prototype (feature `bench-internals`): the root object read with the hand-written reader,
-//! mirroring `composition.rs`. A child module of it, so it shares `check`. Fonts, glyphs and
-//! slots are not ported: such files give `ReadError::Unsupported`.
+//! mirroring `composition.rs`. A child module of it, so it shares `check`.
 
 use super::*;
 use crate::parse::proto::{Read, expect_object, fields, read};
-use crate::parse::reader::{Kind, Num, ReadError, Reader, Result};
+use crate::parse::reader::{Kind, Num, Reader, Result};
 
 impl Read for RawRoot {
     fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
@@ -57,8 +56,13 @@ impl Read for RawRoot {
                 }
                 "markers" => root.markers = read(cx, r)?,
                 "meta" => root.metadata = read::<Option<Metadata>>(cx, r)?.unwrap_or_default(),
-                // Not ported to the prototype.
-                "fonts" | "chars" | "slots" => return Err(ReadError::Unsupported),
+                "fonts" => {
+                    root.fonts = read::<Option<FontList>>(cx, r)?
+                        .map(|f| f.0)
+                        .unwrap_or_default();
+                }
+                "chars" => root.glyphs = read(cx, r)?,
+                "slots" => root.slots = read::<Option<Slots>>(cx, r)?.unwrap_or_default().0,
                 _ => r.skip()?,
             }
             Ok(())
@@ -123,5 +127,38 @@ impl Read for LooseString {
                 None
             }
         }))
+    }
+}
+
+impl Read for Slots {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected slots")?;
+        let mut slots = Vec::new();
+        // As the serde path: slot ids are not put on the JSON path.
+        r.begin_object()?;
+        let mut first = true;
+        while let Some(id) = r.next_key(&mut first)? {
+            let value_json = read::<SlotValue>(cx, r)?.0;
+            slots.push(Slot {
+                id: id.into_owned(),
+                value_json,
+            });
+        }
+        Ok(Self(slots))
+    }
+}
+
+impl Read for SlotValue {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a slot")?;
+        let mut json = String::new();
+        fields(cx, r, |_, r, key| {
+            match key {
+                "p" => json = r.raw()?.into(),
+                _ => r.skip()?,
+            }
+            Ok(())
+        })?;
+        Ok(Self(json))
     }
 }

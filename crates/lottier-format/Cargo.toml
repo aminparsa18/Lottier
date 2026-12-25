@@ -25,6 +25,10 @@ divan = "0.1.21"
 # Reads corpus/manifest.toml in the parse benchmark (already used by xtask).
 toml = "1"
 
+[[test]]
+name = "reader_equivalence"
+required-features = ["bench-internals"]
+
 [[bench]]
 name = "parse"
 harness = false

@@ -10,7 +10,7 @@
 //! Then whole files: every file listed in `reference/parse-compare/files.txt` (one path per
 //! line) is parsed with the real parser (serde_json) and with the prototype reader
 //! (`parse_file`); the results must be identical (same `Composition`, report included, or both
-//! rejected). Files the prototype does not read (text, fonts, glyphs, slots) are left out. The
+//! rejected). The
 //! two paths are then timed per file, alternately, keeping the best time of each.
 //! `PROTO_ONLY=files` skips the snippets, `PROTO_ONLY=snippets` the files. Results:
 //! docs/benchmarks.md.
@@ -27,6 +27,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use lottier_format::__proto::{FileResult, Which, parse_all, parse_file, run};
+use lottier_format::Feature;
 
 fn best_of(rounds: usize, mut f: impl FnMut()) -> Duration {
     let mut best = Duration::MAX;
@@ -161,16 +162,25 @@ fn files(root: &std::path::Path) -> bool {
 
     let opts = lottier_format::LoadOptions::default();
     // 1. Same result on every file the prototype reads.
-    let (mut unsupported, mut same_ok, mut same_err, mut differ) = (0, 0, 0, 0);
-    let mut timed: Vec<&(String, Vec<u8>)> = Vec::new();
+    let (mut same_ok, mut same_err, mut differ) = (0, 0, 0);
+    // Files read by the prototype only since B1 (text, fonts, glyphs or slots), timed apart too.
+    let mut timed: Vec<(&(String, Vec<u8>), bool)> = Vec::new();
     for f in &files {
         let a = parse_file(&f.1, &opts, false);
         let b = parse_file(&f.1, &opts, true);
         match (&a, &b) {
-            (_, FileResult::Unsupported) => unsupported += 1,
             (FileResult::Ok(x), FileResult::Ok(y)) if x == y => {
                 same_ok += 1;
-                timed.push(f);
+                let used = &x.report.used;
+                let text = [
+                    Feature::TextLayer,
+                    Feature::Fonts,
+                    Feature::Glyphs,
+                    Feature::Slots,
+                ]
+                .into_iter()
+                .any(|t| used.contains(t));
+                timed.push((f, text));
             }
             (FileResult::Err(_), FileResult::Err(_)) => same_err += 1,
             _ => {
@@ -178,7 +188,6 @@ fn files(root: &std::path::Path) -> bool {
                     let short = |r: &FileResult| match r {
                         FileResult::Ok(_) => "Ok".to_string(),
                         FileResult::Err(e) => format!("Err({e})"),
-                        FileResult::Unsupported => "Unsupported".to_string(),
                     };
                     eprintln!(
                         "  differs: {}\n    serde:  {}\n    reader: {}",
@@ -192,14 +201,13 @@ fn files(root: &std::path::Path) -> bool {
         }
     }
     println!(
-        "\nfiles   {} read: {same_ok} same model, {same_err} rejected by both, {differ} differ, \
-         {unsupported} not read by the prototype (text, fonts, glyphs, slots)",
+        "\nfiles   {} read: {same_ok} same model, {same_err} rejected by both, {differ} differ",
         files.len()
     );
 
     // 2. Timing: per file, alternate the two paths and keep the best of each.
     let mut rows = Vec::new();
-    for f in &timed {
+    for &(f, text) in &timed {
         let (mut s, mut r) = (Duration::MAX, Duration::MAX);
         let est = time_once(|| {
             std::hint::black_box(parse_file(&f.1, &opts, false));
@@ -213,7 +221,7 @@ fn files(root: &std::path::Path) -> bool {
                 std::hint::black_box(parse_file(&f.1, &opts, true));
             }));
         }
-        rows.push((f.0.as_str(), f.1.len(), s, r));
+        rows.push((f.0.as_str(), f.1.len(), s, r, text));
     }
     if rows.is_empty() {
         return differ == 0;
@@ -258,6 +266,34 @@ fn files(root: &std::path::Path) -> bool {
             "whole   {name:13} {:4} files: median ratio {:.3}",
             r.len(),
             r[r.len() / 2]
+        );
+    }
+    for (text, name) in [(true, "text etc."), (false, "no text")] {
+        let mut r: Vec<f64> = rows
+            .iter()
+            .filter(|x| x.4 == text)
+            .map(|x| x.3.as_secs_f64() / x.2.as_secs_f64())
+            .collect();
+        if r.is_empty() {
+            continue;
+        }
+        let s: f64 = rows
+            .iter()
+            .filter(|x| x.4 == text)
+            .map(|x| x.2.as_secs_f64())
+            .sum();
+        let t: f64 = rows
+            .iter()
+            .filter(|x| x.4 == text)
+            .map(|x| x.3.as_secs_f64())
+            .sum();
+        r.sort_by(f64::total_cmp);
+        println!(
+            "whole   {name:13} {:4} files: median ratio {:.3}, total ratio {:.3}, max {:.3}",
+            r.len(),
+            r[r.len() / 2],
+            t / s,
+            r[r.len() - 1]
         );
     }
     for want in [

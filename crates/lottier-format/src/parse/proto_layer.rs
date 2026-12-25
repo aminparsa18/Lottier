@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::parse::proto::{Read, elements, expect_object, fields, read};
-use crate::parse::reader::{Kind, ReadError, Reader, Result};
+use crate::parse::reader::{Kind, Reader, Result};
 
 impl Read for RawTransform {
     fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
@@ -228,8 +228,7 @@ impl Read for LayerWithLinks {
                 "sw" => l.sw = read(cx, r)?,
                 "sh" => l.sh = read(cx, r)?,
                 "shapes" => l.shapes = read::<Option<ShapeList>>(cx, r)?.map(|s| s.0),
-                // Text is not ported to the prototype.
-                "t" => return Err(ReadError::Unsupported),
+                "t" => l.text = read(cx, r)?,
                 "pe" => l.pe = read(cx, r)?,
                 _ => r.skip()?,
             }
