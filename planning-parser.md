@@ -259,6 +259,17 @@ model changes are approved. C8 and C1 touch only reader code and could start bef
 - **C3. Fixed cost per file:** profile files under 10 KB only: `Ctx::new`, `validate::finish`,
   `FeatureReport`, the first allocations of every arena. Evidence: the under 10 KB bucket is the
   only one slower than rlottie (1.09x; 1.28x tlottie) in the three-way preview.
+  **✅ Done (2026-12-25):** four changes, all kept. (1) `validate` clones nothing: layer references
+  are borrowed, a layer's JSON path is written out only for a warning, assets and layers are looked
+  up in sorted index lists instead of `BTreeMap`s, and files without parents skip the cycle check.
+  (2) Layers go straight into their arena (layer lists never nest). (3) Shape lists being read share
+  one stack instead of a buffer per nesting level. (4) The JSON path starts with room for 16 steps.
+  Under 10 KB: per-file median 0.924, total 0.934 against main; whole corpus: median 0.960.
+  On the 201 files under 10 KB, allocations went from 11,428 to 9,590, reallocations from 2,081 to
+  1,152 and bytes allocated from 2.33 to 1.55 MB. Same result as main on 150,888 inputs; both fuzz
+  targets clean for 60 s. `validate::finish` is now about 2% of the time on these files. The rest is
+  per value, not per file: names (C6), keys (C2), keyframe arrays. Not yet timed against rlottie and
+  tlottie, so whether this bucket now meets §1 is open until D2.
 - **C4. Record moves:** `Shape` is 312 bytes and `Layer` 568, copied on each return. Box rarely
   used large variants. **Changes public model types: ask first.** Evidence: `memmove` is 6.5%
   of reader time.
@@ -353,6 +364,8 @@ Every attempted change, kept or reverted. Ratios are new/old; below 1 is faster.
 | 2026-12-25 | C1: 32-byte string scan, base64 through shifted tables, `p` borrowed (`--ab main`, mains, load 3-4) | 0.997 (0.988-1.006) | 0.976 (noise) | yes: see the next row |
 | 2026-12-25 | C1, only the 21 files with embedded images (9 rounds, load 2.8) | 0.762 (0.663-0.861) | 0.679 (0.588-0.770) | yes |
 | 2026-12-25 | C8: short numbers read straight to `f32` (`--ab main`, mains, load 2.2-2.5) | 0.960 (0.928-0.992) | 0.918 (0.875-0.960) | yes |
+| 2026-12-25 | C3: cheaper validation, layers and shapes without staging buffers; only the 201 files under 10 KB (`--ab main`, mains, 9 rounds, load 2.7-3.6) | 0.924 (0.905-0.943) | 0.934 (0.911-0.957) | yes |
+| 2026-12-25 | C3, whole corpus (3 rounds, load 2.7-4.0) | 0.960 (0.933-0.986) | 0.979 (noise) | yes |
 
 Don't retry the reverted ones without a new reason: allocation and path bookkeeping are not
 where the time goes.

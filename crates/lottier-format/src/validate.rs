@@ -5,7 +5,6 @@
 //! than rejected: a missing parent, a missing or wrong asset, a matte with no matte layer, and
 //! a link that closes a parent or precomposition cycle. Only limits reject the file.
 
-use alloc::collections::BTreeMap;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec;
@@ -17,27 +16,28 @@ use crate::model::{
     ShapeRange, TrackMatte,
 };
 use crate::options::Limit;
-use crate::parse::{Ctx, RawRoot};
+use crate::parse::{Ctx, Links, RawRoot};
 use crate::report::{Feature, WarningKind};
 
 pub(crate) fn finish(mut cx: Ctx, root: RawRoot) -> Result<Composition, Error> {
     let root_layers = root.layers.unwrap_or_default();
+    let links = core::mem::take(&mut cx.links);
     let assets = asset_index(&mut cx);
 
     // Every layer list: the root's and each precomposition's.
-    let mut lists = vec![root_layers];
-    lists.extend(cx.assets.iter().filter_map(|a| match a.kind {
-        AssetKind::Precomp { layers, .. } => Some(layers),
-        _ => None,
-    }));
-    for &list in &lists {
-        resolve_list(&mut cx, list, &assets);
+    let mut by_index = Vec::new();
+    resolve_list(&mut cx, &links, root_layers, &assets, &mut by_index);
+    for i in 0..cx.assets.len() {
+        if let Some(AssetKind::Precomp { layers, .. }) = cx.assets.get(i).map(|a| &a.kind) {
+            let layers = *layers;
+            resolve_list(&mut cx, &links, layers, &assets, &mut by_index);
+        }
     }
-    break_parent_cycles(&mut cx);
-    break_precomp_cycles(&mut cx);
+    break_parent_cycles(&mut cx, &links);
+    break_precomp_cycles(&mut cx, &links);
     check_precomp_size(&cx, root_layers)?;
-    check_repeaters(&cx)?;
-    check_fonts(&mut cx, &root.fonts);
+    check_repeaters(&cx, &links)?;
+    check_fonts(&mut cx, &links, &root.fonts);
     check_slots(&mut cx, &root.slots);
 
     Ok(Composition {
@@ -65,67 +65,105 @@ pub(crate) fn finish(mut cx: Ctx, root: RawRoot) -> Result<Composition, Error> {
     })
 }
 
-fn warn(cx: &mut Ctx, kind: WarningKind, path: &str) {
-    cx.report.warn(kind, || path.into());
+/// A warning about layer `i`.
+fn warn_layer(cx: &mut Ctx, links: &Links, kind: WarningKind, i: usize) {
+    cx.report.warn(kind, || links.path(i));
 }
 
 fn id_u32(i: usize) -> u32 {
     u32::try_from(i).unwrap_or(u32::MAX)
 }
 
-/// Asset id → index. The first asset with an id wins, as a linear search would find it.
-fn asset_index(cx: &mut Ctx) -> BTreeMap<String, AssetId> {
-    let mut map = BTreeMap::new();
-    let mut duplicates = Vec::new();
-    for (i, a) in cx.assets.iter().enumerate() {
-        if map.contains_key(&a.id) {
-            duplicates.push(format!("assets[{i}]"));
-        } else {
-            map.insert(a.id.clone(), AssetId(id_u32(i)));
-        }
+/// Asset positions sorted by asset id, then by position, so the first asset with an id comes first
+/// and wins, as a linear search would find it.
+fn asset_index(cx: &mut Ctx) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..cx.assets.len()).collect();
+    let id = |i: usize| cx.assets.get(i).map(|a| a.id.as_str());
+    order.sort_unstable_by(|&a, &b| id(a).cmp(&id(b)).then(a.cmp(&b)));
+    let mut duplicates: Vec<usize> = order
+        .windows(2)
+        .filter_map(|w| match *w {
+            [a, b] if id(a) == id(b) => Some(b),
+            _ => None,
+        })
+        .collect();
+    // The report keeps the path of the first in the file.
+    duplicates.sort_unstable();
+    for i in duplicates {
+        cx.report
+            .warn(WarningKind::DuplicateAssetId, || format!("assets[{i}]"));
     }
-    for path in duplicates {
-        warn(cx, WarningKind::DuplicateAssetId, &path);
-    }
-    map
+    order
 }
 
-/// Resolves parents, asset references and track mattes inside one layer list.
-fn resolve_list(cx: &mut Ctx, list: LayerRange, assets: &BTreeMap<String, AssetId>) {
+/// The first asset with an id, from [`asset_index`]'s order.
+fn find_asset(cx: &Ctx, order: &[usize], id: &str) -> Option<AssetId> {
+    let id_at = |i: usize| cx.assets.get(i).map_or("", |a| a.id.as_str());
+    let at = order.partition_point(|&i| id_at(i) < id);
+    let i = *order.get(at)?;
+    (id_at(i) == id).then(|| AssetId(id_u32(i)))
+}
+
+/// The first layer with an index (`ind`), from a list sorted by index, then by position.
+fn find_layer(by_index: &[(i64, usize)], ind: i64) -> Option<LayerId> {
+    let at = by_index.partition_point(|&(k, _)| k < ind);
+    match by_index.get(at) {
+        Some(&(k, i)) if k == ind => Some(LayerId(id_u32(i))),
+        _ => None,
+    }
+}
+
+/// Resolves parents, asset references and track mattes inside one layer list. `by_index` is a
+/// buffer reused between lists.
+fn resolve_list(
+    cx: &mut Ctx,
+    all: &Links,
+    list: LayerRange,
+    assets: &[usize],
+    by_index: &mut Vec<(i64, usize)>,
+) {
     let range = list.as_range();
-    let mut by_index: BTreeMap<i64, LayerId> = BTreeMap::new();
-    for i in range.clone() {
-        let Some(links) = cx.links.get(i) else {
-            continue;
-        };
-        if let Some(ind) = links.ind {
-            if let alloc::collections::btree_map::Entry::Vacant(e) = by_index.entry(ind) {
-                e.insert(LayerId(id_u32(i)));
-            } else {
-                let path = links.path.clone();
-                warn(cx, WarningKind::DuplicateLayerIndex, &path);
-            }
+    by_index.clear();
+    by_index.extend(
+        range
+            .clone()
+            .filter_map(|i| Some((all.layers.get(i)?.ind?, i))),
+    );
+    by_index.sort_unstable();
+    let duplicate = |w: &[(i64, usize)]| match *w {
+        [(a, _), (b, i)] if a == b => Some(i),
+        _ => None,
+    };
+    if by_index.windows(2).any(|w| duplicate(w).is_some()) {
+        let mut duplicates: Vec<usize> = by_index.windows(2).filter_map(duplicate).collect();
+        // The report keeps the path of the first in the file.
+        duplicates.sort_unstable();
+        for i in duplicates {
+            warn_layer(cx, all, WarningKind::DuplicateLayerIndex, i);
         }
     }
     for i in range.clone() {
-        let Some(links) = cx.links.get(i).cloned() else {
+        let Some(links) = all.layers.get(i) else {
             continue;
         };
         let me = LayerId(id_u32(i));
 
-        let parent = links.parent.and_then(|p| match by_index.get(&p) {
+        let parent = links.parent.and_then(|p| match find_layer(by_index, p) {
             None => {
-                warn(cx, WarningKind::MissingParent, &links.path);
+                warn_layer(cx, all, WarningKind::MissingParent, i);
                 None
             }
-            Some(&id) if id == me => {
-                warn(cx, WarningKind::SelfParent, &links.path);
+            Some(id) if id == me => {
+                warn_layer(cx, all, WarningKind::SelfParent, i);
                 None
             }
-            Some(&id) => Some(id),
+            Some(id) => Some(id),
         });
 
-        let asset = links.ref_id.as_deref().and_then(|r| assets.get(r).copied());
+        let asset = links
+            .ref_id
+            .as_deref()
+            .and_then(|r| find_asset(cx, assets, r));
         let wants = cx.layers.get(i).map(|l| match l.kind {
             LayerKind::Precomp { .. } => 1,
             LayerKind::Image { .. } => 2,
@@ -136,7 +174,7 @@ fn resolve_list(cx: &mut Ctx, list: LayerRange, assets: &BTreeMap<String, AssetI
         let asset = match (wants, asset) {
             (Some(0) | None, _) => None,
             (Some(_), None) => {
-                warn(cx, WarningKind::MissingAsset, &links.path);
+                warn_layer(cx, all, WarningKind::MissingAsset, i);
                 None
             }
             (Some(want), Some(id)) => {
@@ -149,7 +187,7 @@ fn resolve_list(cx: &mut Ctx, list: LayerRange, assets: &BTreeMap<String, AssetI
                 if kind == Some(want) {
                     Some(id)
                 } else {
-                    warn(cx, WarningKind::WrongAssetKind, &links.path);
+                    warn_layer(cx, all, WarningKind::WrongAssetKind, i);
                     None
                 }
             }
@@ -164,13 +202,13 @@ fn resolve_list(cx: &mut Ctx, list: LayerRange, assets: &BTreeMap<String, AssetI
                 3 => Some(MatteMode::Luma),
                 4 => Some(MatteMode::LumaInverted),
                 _ => {
-                    warn(cx, WarningKind::UnknownEnumValue, &links.path);
+                    warn_layer(cx, all, WarningKind::UnknownEnumValue, i);
                     None
                 }
             };
             // lottie-web: the layer whose `ind` is `tp`, or else the layer just above.
             let source = match links.matte_parent {
-                Some(tp) => by_index.get(&tp).copied(),
+                Some(tp) => find_layer(by_index, tp),
                 None => i
                     .checked_sub(1)
                     .filter(|&above| above >= range.start)
@@ -185,7 +223,7 @@ fn resolve_list(cx: &mut Ctx, list: LayerRange, assets: &BTreeMap<String, AssetI
                     Some(TrackMatte { mode, source })
                 }
                 (Some(_), _) => {
-                    warn(cx, WarningKind::MissingMatte, &links.path);
+                    warn_layer(cx, all, WarningKind::MissingMatte, i);
                     None
                 }
                 (None, _) => None,
@@ -207,10 +245,13 @@ fn resolve_list(cx: &mut Ctx, list: LayerRange, assets: &BTreeMap<String, AssetI
 }
 
 /// Parent links form a forest; a link that closes a cycle is dropped.
-fn break_parent_cycles(cx: &mut Ctx) {
+fn break_parent_cycles(cx: &mut Ctx, links: &Links) {
     const NEW: u8 = 0;
     const ON_PATH: u8 = 1;
     const DONE: u8 = 2;
+    if cx.layers.iter().all(|l| l.parent.is_none()) {
+        return;
+    }
     let n = cx.layers.len();
     let mut state = vec![NEW; n];
     let mut path: Vec<usize> = Vec::new();
@@ -223,15 +264,10 @@ fn break_parent_cycles(cx: &mut Ctx) {
                 Some(ON_PATH) => {
                     // `path.last()` points back into the current path: drop its parent.
                     if let Some(&last) = path.last() {
-                        let at: String = cx
-                            .links
-                            .get(last)
-                            .map(|l| l.path.clone())
-                            .unwrap_or_default();
                         if let Some(layer) = cx.layers.get_mut(last) {
                             layer.parent = None;
                         }
-                        warn(cx, WarningKind::ParentCycle, &at);
+                        warn_layer(cx, links, WarningKind::ParentCycle, last);
                     }
                     break;
                 }
@@ -271,18 +307,18 @@ fn asset_layers(cx: &Ctx, a: AssetId) -> LayerRange {
 }
 
 /// Precompositions must form a DAG; a reference that closes a cycle is dropped.
-fn break_precomp_cycles(cx: &mut Ctx) {
+fn break_precomp_cycles(cx: &mut Ctx, links: &Links) {
     const NEW: u8 = 0;
     const ON_PATH: u8 = 1;
     const DONE: u8 = 2;
     let n = cx.assets.len();
     let mut state = vec![NEW; n];
+    // Iterative DFS: (asset, references not yet visited).
+    let mut stack: Vec<(usize, Vec<(usize, AssetId)>)> = Vec::new();
     for start in 0..n {
         if state.get(start) != Some(&NEW) {
             continue;
         }
-        // Iterative DFS: (asset, references not yet visited).
-        let mut stack: Vec<(usize, Vec<(usize, AssetId)>)> = Vec::new();
         let refs: Vec<_> = precomp_refs(cx, asset_layers(cx, AssetId(id_u32(start)))).collect();
         if let Some(s) = state.get_mut(start) {
             *s = ON_PATH;
@@ -307,17 +343,12 @@ fn break_precomp_cycles(cx: &mut Ctx) {
                     stack.push((child_i, child_refs));
                 }
                 Some(ON_PATH) => {
-                    let at = cx
-                        .links
-                        .get(layer)
-                        .map(|l| l.path.clone())
-                        .unwrap_or_default();
                     if let Some(LayerKind::Precomp { asset, .. }) =
                         cx.layers.get_mut(layer).map(|l| &mut l.kind)
                     {
                         *asset = None;
                     }
-                    warn(cx, WarningKind::PrecompCycle, &at);
+                    warn_layer(cx, links, WarningKind::PrecompCycle, layer);
                 }
                 _ => {}
             }
@@ -390,14 +421,13 @@ fn limit(cx: &Ctx, limit: Limit, path: &str) -> Error {
 
 /// Repeaters multiply: stacked repeaters in one list multiply, and a group's copies are
 /// multiplied again by repeaters after it in the enclosing list.
-fn check_repeaters(cx: &Ctx) -> Result<(), Error> {
+fn check_repeaters(cx: &Ctx, links: &Links) -> Result<(), Error> {
     let max = u64::from(cx.opts.max_repeater_copies);
     for (i, layer) in cx.layers.iter().enumerate() {
         if let LayerKind::Shape { shapes } = layer.kind
             && copies(cx, shapes, 0) > max
         {
-            let path = cx.links.get(i).map(|l| l.path.clone()).unwrap_or_default();
-            return Err(limit(cx, Limit::RepeaterCopies, &path));
+            return Err(limit(cx, Limit::RepeaterCopies, &links.path(i)));
         }
     }
     Ok(())
@@ -426,21 +456,22 @@ fn copies(cx: &Ctx, list: ShapeRange, depth: usize) -> u64 {
 }
 
 /// Text documents should name a font from `fonts` (by `fName`, or by family).
-fn check_fonts(cx: &mut Ctx, fonts: &[crate::model::Font]) {
+fn check_fonts(cx: &mut Ctx, links: &Links, fonts: &[crate::model::Font]) {
     let mut missing = Vec::new();
     for (i, layer) in cx.layers.iter().enumerate() {
         if let LayerKind::Text(t) = &layer.kind {
             for (k, d) in t.documents.iter().enumerate() {
                 let f = &d.document.font;
                 if !fonts.iter().any(|x| &x.name == f || &x.family == f) {
-                    let base = cx.links.get(i).map(|l| l.path.as_str()).unwrap_or("");
-                    missing.push(format!("{base}.t.d.k[{k}].s.f"));
+                    missing.push((i, k));
                 }
             }
         }
     }
-    for path in missing {
-        warn(cx, WarningKind::MissingFont, &path);
+    for (i, k) in missing {
+        cx.report.warn(WarningKind::MissingFont, || {
+            format!("{}.t.d.k[{k}].s.f", links.path(i))
+        });
     }
 }
 
@@ -452,6 +483,6 @@ fn check_slots(cx: &mut Ctx, slots: &[crate::model::Slot]) {
         .map(|r| r.path.clone())
         .collect();
     for path in missing {
-        warn(cx, WarningKind::MissingSlot, &path);
+        cx.report.warn(WarningKind::MissingSlot, || path);
     }
 }

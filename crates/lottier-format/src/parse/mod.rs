@@ -164,22 +164,45 @@ pub(crate) fn repair_utf8(bytes: &[u8]) -> (Vec<u8>, usize) {
     }
 }
 
-/// Per-layer references, resolved after parsing (`crate::validate`). Parallel to `Ctx::layers`.
-#[derive(Clone, Debug, Default)]
+/// Per-layer references, resolved after parsing (`crate::validate`).
+#[derive(Debug, Default)]
 pub(crate) struct LayerLinks {
     pub ind: Option<i64>,
     pub parent: Option<i64>,
     pub ref_id: Option<String>,
     pub matte_mode: i64,
     pub matte_parent: Option<i64>,
-    pub path: String,
+    /// The layer list, as an index into `Links::lists`.
+    pub list: usize,
+    /// The layer's index in the file's array.
+    pub index: usize,
+}
+
+/// The references of every layer, parallel to `Ctx::layers`.
+#[derive(Debug, Default)]
+pub(crate) struct Links {
+    pub layers: Vec<LayerLinks>,
+    /// The JSON path of each layer list. A layer's own path is only written out when a warning
+    /// or an error needs it.
+    pub lists: Vec<String>,
+}
+
+impl Links {
+    /// The JSON path of layer `i`.
+    pub fn path(&self, i: usize) -> String {
+        let Some(l) = self.layers.get(i) else {
+            return String::new();
+        };
+        let list = self.lists.get(l.list).map_or("", String::as_str);
+        alloc::format!("{list}[{}]", l.index)
+    }
 }
 
 /// State shared by every reader during one parse.
 pub(crate) struct Ctx {
     pub opts: LoadOptions,
     pub layers: Vec<Layer>,
-    pub links: Vec<LayerLinks>,
+    pub links: Links,
     pub shapes: Vec<Shape>,
     pub assets: Vec<Asset>,
     pub points: Vec<Vec2>,
@@ -201,9 +224,9 @@ pub(crate) struct Ctx {
     n_effects: usize,
     /// Reused buffers for the vertex, in-tangent and out-tangent arrays of one bezier.
     pub scratch: [Vec<Vec2>; 3],
-    /// Emptied buffers for shape lists being read (one is in use per nesting level), reused so
-    /// a list does not allocate.
-    pub shape_lists: Vec<Vec<Shape>>,
+    /// The items read so far of every shape list being read, innermost list last. One buffer for
+    /// all nesting levels, so a list does not allocate.
+    pub shape_stack: Vec<Shape>,
 }
 
 impl Ctx {
@@ -211,7 +234,7 @@ impl Ctx {
         Self {
             opts,
             layers: Vec::new(),
-            links: Vec::new(),
+            links: Links::default(),
             shapes: Vec::new(),
             assets: Vec::new(),
             points: Vec::new(),
@@ -220,7 +243,8 @@ impl Ctx {
             report: FeatureReport::default(),
             legacy_colors: false,
             depth: 0,
-            path: Vec::new(),
+            // Deeper than nearly every file goes.
+            path: Vec::with_capacity(16),
             error: None,
             n_layers: 0,
             n_shapes: 0,
@@ -229,7 +253,7 @@ impl Ctx {
             n_masks: 0,
             n_effects: 0,
             scratch: [Vec::new(), Vec::new(), Vec::new()],
-            shape_lists: Vec::new(),
+            shape_stack: Vec::new(),
         }
     }
 

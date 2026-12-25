@@ -37,22 +37,24 @@ impl Read for ShapeList {
             Kind::Array => {}
             _ => return Err(r.wrong_type("expected an array of shape items")),
         }
-        let mut items = cx.shape_lists.pop().unwrap_or_default();
+        let base = cx.shape_stack.len();
         elements(cx, r, |cx, r| {
-            items.extend(read::<Option<Shape>>(cx, r)?);
+            if let Some(shape) = read(cx, r)? {
+                cx.shape_stack.push(shape);
+            }
             Ok(())
         })?;
-        let range = append(cx, &mut items);
-        cx.shape_lists.push(items);
-        Ok(ShapeList(range))
+        Ok(ShapeList(finish_list(cx, base)))
     }
 }
 
-/// Moves finished items into the arena so a list's items are contiguous, leaving `items` empty.
-fn append(cx: &mut Ctx, items: &mut Vec<Shape>) -> ShapeRange {
+/// Moves the items of a finished list (those above `base` on the stack) into the arena, so a
+/// list's items are contiguous there.
+fn finish_list(cx: &mut Ctx, base: usize) -> ShapeRange {
     let start = u32::try_from(cx.shapes.len()).unwrap_or(u32::MAX);
+    let items = cx.shape_stack.drain(base..);
     let len = u32::try_from(items.len()).unwrap_or(u32::MAX);
-    cx.shapes.append(items);
+    cx.shapes.extend(items);
     ShapeRange { start, len }
 }
 

@@ -431,6 +431,28 @@ that was noise. So are the chart's two "slower" bars: over 15 rounds (`20261225-
 `bm_ronda.json`, the median file of 1 MB and over, is 0.90x and `skottie-invert-effect.json` 0.98x.
 rlottie and tlottie are timed again when Phase C is done.
 
+### Fixed cost per file (2026-12-25, C3)
+
+![Parse speed of the files under 10 KB, main against C3](images/parse-c3-small.svg)
+
+Validation after parsing no longer copies layer references and paths, and layers and shapes are
+read with fewer temporary buffers. `cargo xtask bench-compare --ab main` (main includes C8), mains
+power, best time per file. The machine was busy (load average 2.7-4.0), so expect more noise than
+the ±1.5% of planning-parser.md §3. Reports: `out/bench-compare/20261225-202205/` (small files) and
+`20261225-202434/` (whole corpus), not committed.
+
+| new / old | Rounds | Total | Per-file median (95% interval) | Total ratio (95% interval) | Verdict |
+|---|---:|---:|---:|---:|---|
+| 201 files under 10 KB | 9 | 4.2 → 3.9 ms | 0.924 (0.905-0.943) | 0.934 (0.911-0.957) | faster |
+| Whole corpus (530 files) | 3 | 131.0 → 128.3 ms | 0.960 (0.933-0.986) | 0.979 (0.850-1.109) | faster (median); total within noise |
+
+By size in the whole-corpus run, new / old: under 10 KB 0.937, 10-100 KB 0.971, 100 KB-1 MB 0.971,
+1 MB and over 0.973. The 30 files that looked slowest there (1.09-1.16x) were timed again with 15
+rounds (`20261225-202630/`): median 0.974. Two stayed above 1.02x. `issue_2270.json` (1.15x) is an
+artefact of keeping the best round: 13 of 15 old rounds took about 116 µs, as did every new one, and
+two old rounds were faster. `skottie-gradient-radial-highlight.json` was 1.05x there, but 0.95x in
+a separate loop over that file.
+
 ### What a full switch would take (done: B1-B4)
 
 1. ✅ Done (B1, section above). Port the rest: text documents, animators and selectors (`text.rs`, about 380 lines of
