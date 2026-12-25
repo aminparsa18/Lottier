@@ -48,6 +48,7 @@ Per-file timing, Intel Core i5-1038NG7, macOS. Details in [docs/benchmarks.md](d
 | Reader, every file (530, after B1) | 0.80x the serde path | ~0.99 (projected from 0.88) | ~1.11 (projected) |
 | Reader after B2, measured three-way (`bench-compare` with the timer on the reader, load 2-3) | 114.5 ms (rlottie 204.9, tlottie 153.3) | 0.988 | 1.135 |
 | After B4 (reader is `parse_json`; battery, load 2-2.5) | 118.3 ms (rlottie 208.8, tlottie 158.5) | 0.971 | 1.121 |
+| After C1, C3, C6-C9 (mains, load 2.3-2.7) | 95.9 ms (rlottie 211.2, tlottie 157.6) | 0.830 | 0.962 (0.899-1.025: within noise) |
 
 - **On main:** serde_json with hand-written visitors (D6), plus the first pass: base64 four
   characters at a time, borrowed keys, inline shape type strings, pooled shape lists, and the
@@ -268,9 +269,9 @@ model changes are approved. C8 and C1 touch only reader code and could start bef
   On the 201 files under 10 KB, allocations went from 11,428 to 9,590, reallocations from 2,081 to
   1,152 and bytes allocated from 2.33 to 1.55 MB. Same result as main on 150,888 inputs; both fuzz
   targets clean for 60 s. `validate::finish` is now about 2% of the time on these files. The rest is
-  per value, not per file: names (C6), keys (C2), keyframe arrays. Not yet timed against rlottie and
-  tlottie, so whether this bucket now meets §1 is open until D2.
-- **C4. Record moves:** `Shape` is 312 bytes and `Layer` 568, copied on each return. Box rarely
+  per value, not per file: names (C6), keys (C2), keyframe arrays. Timed after
+  C6, this bucket is 0.934 against rlottie (so it meets §1) and 1.081 against tlottie.
+- **C4. Record moves:** `Shape` is 280 bytes (312 before C6) and `Layer` 568, copied on each return. Box rarely
   used large variants. **Changes public model types: ask first.** Evidence: `memmove` is 6.5%
   of reader time.
 - **C5. Pre-size arenas** (shapes, points, layers) from the input size. Evidence (C7): growing
