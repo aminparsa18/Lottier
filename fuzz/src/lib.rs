@@ -17,9 +17,11 @@ pub fn options() -> LoadOptions {
 }
 
 /// Parses and, on success, checks that every index and range in the model is in bounds.
-pub fn parse_and_check(data: &[u8]) {
-    match lottier_format::parse_json(data, &options()) {
-        Ok(c) => check(&c),
+/// Returns the result, for more checks.
+pub fn parse_and_check(data: &[u8]) -> Result<Composition, Error> {
+    let result = lottier_format::parse_json(data, &options());
+    match &result {
+        Ok(c) => check(c),
         Err(e) => {
             // Errors must describe themselves; offsets must be inside the input.
             assert!(!e.to_string().is_empty());
@@ -27,9 +29,21 @@ pub fn parse_and_check(data: &[u8]) {
                 assert!(at <= data.len(), "offset {at} beyond input {}", data.len());
             }
             if let Error::LimitExceeded { max, limit, .. } = e {
-                assert_eq!(max, limit.max(&options()));
+                assert_eq!(*max, limit.max(&options()));
             }
         }
+    }
+    result
+}
+
+/// [`parse_and_check`], plus the rules for error offsets (planning-parser.md, PD3): a syntax
+/// error at the first byte where the input stops being valid JSON (found by an independent
+/// grammar checker), any other error where the value its JSON path names starts. Also fails
+/// if invalid JSON is accepted.
+pub fn parse_and_check_offsets(data: &[u8]) {
+    let result = parse_and_check(data);
+    if let Err(why) = lottier_format::__test_support::check_offsets(data, &result) {
+        panic!("{why}");
     }
 }
 

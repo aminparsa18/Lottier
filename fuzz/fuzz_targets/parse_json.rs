@@ -1,5 +1,5 @@
 //! Structured input: a JSON tree built from Lottie's own keys and values, so most inputs get
-//! past the JSON syntax and the required fields and exercise the visitors.
+//! past the JSON syntax and the required fields and exercise the object readers.
 #![no_main]
 
 use arbitrary::{Arbitrary, Unstructured};
@@ -73,5 +73,5 @@ impl<'a> Arbitrary<'a> for Node {
 
 libfuzzer_sys::fuzz_target!(|n: Node| {
     let text = n.0.to_string();
-    lottier_fuzz::parse_and_check(text.as_bytes());
+    let _ = lottier_fuzz::parse_and_check(text.as_bytes());
 });

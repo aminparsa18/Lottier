@@ -36,10 +36,12 @@ rlottie is a reference for behaviour, edge cases and speed, not code to translat
 
 Exists now:
 ```
-crates/lottier-format   data model (src/model/), JSON parser (src/parse/: one serde visitor per
-                        object, a Ctx with arenas, limit counters and the JSON path), validation
-                        (src/validate.rs), FeatureReport, LoadOptions limits, Error. tests/: variants,
-                        limits, malformed (rlottie crash fixes), dos (tlottie cases); benches/parse.rs
+crates/lottier-format   data model (src/model/), JSON parser (src/parse/: a hand-written pull
+                        reader in reader.rs, one `Read` impl per object, a Ctx with arenas, limit
+                        counters and the JSON path), validation (src/validate.rs), FeatureReport,
+                        LoadOptions limits, Error. tests/: variants, limits, malformed (rlottie
+                        crash fixes), dos (tlottie cases), reader; every one checks error offsets
+                        (tests/common, feature `test-support`); benches/parse.rs
 crates/lottier-cli      `lottier info <file> [--json]` (binary name `lottier`; std)
 crates/lottier-geom     f32 geometry (empty until M2)
 crates/lottier-raster   rasterizer (empty until M3); unsafe only in src/simd.rs
@@ -52,8 +54,9 @@ tools/parse-compare/    timing programs for bench-compare (Lottier, rlottie, tlo
 tests/fixtures/         hand-written one-feature Lottie files (our own; no licence questions)
 corpus/manifest.toml    public animations pinned by commit + SHA-256; corpus/files/ committed (spec
                         samples), everything else downloaded into corpus/cache/ (gitignored)
-fuzz/                   cargo-fuzz targets parse, parse_json (own workspace, nightly); seeds in fuzz/seeds;
-                        CI runs each for 60 s
+fuzz/                   cargo-fuzz targets parse (raw bytes, or a generated Lottie document when the
+                        first byte is >= 0x80: src/lottie_gen.rs) and parse_json (own workspace,
+                        nightly); seeds in fuzz/seeds; CI runs each for 60 s
 docs/benchmarks.md      parse-speed comparison with rlottie and tlottie (method, machine, numbers)
 docs/adr/               architecture decision records
 ```

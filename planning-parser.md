@@ -24,7 +24,8 @@ load (500 of 531 today), with the method in §3. The plan is done when all of th
 3. **Nothing lost:** same model for every corpus file (530 load, the same 1 intended rejection),
    all tests pass, limits enforced while reading, no `unsafe`, no panics on file data,
    `no_std + alloc`, error messages with byte offsets and JSON paths, the fuzz targets clean
-   (the differential target until its coverage stops growing before the switch, see B3).
+   (the differential target until its coverage stopped growing before the switch, B3; since
+   B4 `parse`, with generated documents and offset checks, and `parse_json`).
 4. **Stop rule:** the last profile shows no remaining cost above 5% of parse time that a change
    could plausibly cut, or the last three attempted changes each gained less than 2%. If target 1
    cannot be met against tlottie, docs/benchmarks.md must say why, with numbers.
@@ -46,6 +47,7 @@ Per-file timing, Intel Core i5-1038NG7, macOS. Details in [docs/benchmarks.md](d
 | Reader prototype, whole files (431 files without text) | 0.80x the serde path | ~0.99 (projected from 0.88) | ~1.11 (projected) |
 | Reader, every file (530, after B1) | 0.80x the serde path | ~0.99 (projected from 0.88) | ~1.11 (projected) |
 | Reader after B2, measured three-way (`bench-compare` with the timer on the reader, load 2-3) | 114.5 ms (rlottie 204.9, tlottie 153.3) | 0.988 | 1.135 |
+| After B4 (reader is `parse_json`; battery, load 2-2.5) | 118.3 ms (rlottie 208.8, tlottie 158.5) | 0.971 | 1.121 |
 
 - **On main:** serde_json with hand-written visitors (D6), plus the first pass: base64 four
   characters at a time, borrowed keys, inline shape type strings, pooled shape lists, and the
@@ -68,12 +70,13 @@ Per-file timing, Intel Core i5-1038NG7, macOS. Details in [docs/benchmarks.md](d
   rounds, and keep the best time per file. Report the per-file median ratio and the total ratio.
   On this machine run-to-run noise is about ±1.5% on the median, more when the browser or editor
   is busy (load average 4-5). A change under 2% needs several runs to trust.
-- **Results must be identical:** the model, warnings and features, compared on every corpus file
-  (`reader_proto` does this), plus the differential fuzz target.
+- **Results must be identical:** the model, warnings, features and errors. Until B4 the serde
+  path was the reference (`reader_proto`, the differential fuzz target). Since B4 there is one
+  path: hash every result before and after a change (`Debug` of the `Composition` or `Error`)
+  on the corpus, the fixtures, their malformed variants and the saved fuzz corpus, as B4 did,
+  and run the tests, whose every parse checks error offsets against PD3 (`tests/common`).
 - **Tools:**
   - `cargo bench -p lottier-format --bench parse` (divan): self-tracking over time.
-  - `cargo bench -p lottier-format --features bench-internals --bench reader_proto` (on the
-    prototype branch): equivalence, then serde vs reader on snippets and whole files.
   - `cargo xtask bench-compare` (A1): the three-way timing (Lottier, rlottie, tlottie), best
     per file over 3 rounds, report with the §2 numbers, size buckets and the §1 exit criteria in
     `out/bench-compare/<time>/report.md`. `--ab <rev>` times the working tree against a commit,
@@ -192,12 +195,31 @@ confirmed by the user after B1.
   reference, not the reader: the fuzz crate turns on `float_roundtrip` (fuzz build only); the
   number is in the reader's number test; the gain is noted for B4's CHANGELOG entry. No CI change
   (step 3).
-- **B4. Swap:** `parse_json` uses the reader. Delete the serde visitors and the
+- **B4. Swap** ✅ Done: `parse_json` uses the reader. Delete the serde visitors and the
   `bench-internals` prototype scaffolding, and drop `serde` and `serde_json` from
   `lottier-format` (check the fuzz crate and xtask still build). Update D6 in planning.md to
   point at ADR 0008 (written 2026-12-25), and CHANGELOG.md for the changed error messages
   (wrong-type wording, offsets; PD3) and for numbers: the reader is correctly rounded, where
   serde_json (without `float_roundtrip`) can be one ulp off on long numbers (found in B3).
+
+  **✅ Done (2026-12-25):** each object's `Read` impl replaced its visitor in the object's file;
+  proto.rs was split into `parse/mod.rs` (the `Read` trait, `fields`, `elements`, generic
+  impls), `prim.rs` and `property.rs` (`ReadValue` merged into `PropValue`); the visitors, the
+  proto files, the serde-only helpers, `bench-internals`, `__proto` and the reader_proto bench
+  are deleted, and `lottier-format` has no dependencies left. The reader's results before and
+  after the swap are identical on 104,692 inputs (corpus, fixtures, malformed variants, saved
+  fuzz corpora and generated documents, default and tight limits; every model and every error,
+  compared by hash of their `Debug` form). Own-rule checks without serde: feature
+  `test-support` (`__test_support::{check_offsets, value_offsets}`), run on every
+  integration-test parse through `tests/common`; `tests/reader.rs` replaces
+  `reader_equivalence.rs`, with stated outcomes for the edge cases and the documented syntax
+  message set asserted on ~10,000 malformed variants. Fuzzing (decided with the user): the
+  generator feeds the `parse` target (first byte >= 0x80), which also checks offsets, so CI's
+  60 s covers it with no CI change; the differential target is deleted. Its first run found a
+  checker bug (an empty slot id gives the path `slots.`; fixed, regression tests); then 5 min,
+  358,620 inputs clean, and `parse_json` 60 s, 332,000 clean. Speed (§6, docs/benchmarks.md):
+  against main per-file median 0.875, total 0.786 (faster); three-way 118.3 ms, median 0.971x
+  rlottie (within noise) and 1.121x tlottie (slower), close to the B2 preview.
 
 ### Phase C: tuning on the reader
 
@@ -306,6 +328,7 @@ Every attempted change, kept or reverted. Ratios are new/old; below 1 is faster.
 | 2026-12-25 | B1: reader reads text, fonts, glyphs, slots; all 530 files | 0.876 (text files 0.887) | 0.803 (text files 0.873) | yes (prototype) |
 | 2026-12-25 | B2 first version (depth limit, value-start offsets, `found` in `ReadError`), reader B2/B1 | 1.063 | 1.062 | no, tuned below |
 | 2026-12-25 | B2 tuned: `ReadError` back to 32 bytes, no closures on keyframe paths, small reader methods `#[inline]` (`kind` had stopped inlining), reader B2/B1 | 1.020 (serde drift 1.008) | 1.001 (serde 1.005) | yes: about 1% on the median for the stack-depth fix and exact offsets; +1.2% instructions retired |
+| 2026-12-25 | B4: swap, `parse_json` on the reader, serde_json removed (`--ab main`, battery, load 3.5-3.9) | 0.875 (0.825-0.926) | 0.786 | yes |
 
 Don't retry the reverted ones without a new reason: allocation and path bookkeeping are not
 where the time goes.
@@ -314,8 +337,8 @@ where the time goes.
 
 ## 7. Starting a session
 
-Read CLAUDE.md, this file, planning.md §7 (D6, D9, D12, D13) and docs/benchmarks.md. Check out
-or rebase `json-reader-proto` for Phase B work. If `reference/` or `corpus/cache/` is missing,
+Read CLAUDE.md, this file, planning.md §7 (D6, D9, D12, D13) and docs/benchmarks.md. Branch
+from main (Phase B is merged there). If `reference/` or `corpus/cache/` is missing,
 re-clone the references (CLAUDE.md "Not a port") and run `cargo xtask corpus`. Pick the next
 open task in §4, measure as in §3, record the outcome in §4 and §6, and keep the rules from
 CLAUDE.md: state any new dependency first, `no_std + alloc`, no `unsafe` outside

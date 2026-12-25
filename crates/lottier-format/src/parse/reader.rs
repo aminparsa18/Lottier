@@ -1,14 +1,23 @@
-//! A hand-written pull reader for JSON (prototype, see docs/benchmarks.md).
+//! A hand-written pull reader for JSON (ADR 0008).
 //!
 //! It reads the already UTF-8-checked input as bytes: every position is a byte offset, keys and
 //! strings without escapes are slices of the input, and numbers are read straight to their
 //! value without going through a visitor. Nothing panics: every failure is a [`ReadError`].
+//!
+//! Syntax errors keep serde_json's wording (planning-parser.md, PD3), so the switch from it
+//! changed nothing users see. The messages: "EOF while parsing a value", "EOF while parsing a
+//! string", "EOF while parsing a list", "EOF while parsing an object", "expected value",
+//! "expected ident", "expected `,` or `]`", "expected `,` or `}`", "expected `:`", "key must be
+//! a string", "trailing comma", "trailing characters", "invalid number", "number out of range",
+//! "invalid escape", "invalid unicode code point", "lone leading surrogate in hex escape", the
+//! control-character message ([`CONTROL`]) and "recursion limit exceeded" (see [`MAX_DEPTH`]);
+//! also "invalid UTF-8" from the parser. Any other syntax message ("bad string", "unbalanced
+//! containers"…) would mean a bug in the parser. `tests/reader.rs` checks this list on about
+//! 10,000 malformed inputs.
 
 use alloc::borrow::Cow;
 use alloc::string::String;
 use core::fmt;
-
-use serde::de;
 
 /// Arrays and objects the parser descends into may nest 127 deep; the 128th is an error, as
 /// serde_json's recursion limit. It keeps the parser's recursion off the end of the stack.
@@ -19,7 +28,8 @@ const MAX_DEPTH: u32 = 128;
 /// Plain bytes read one at a time before a string counts as long (see `plain_run`).
 const LONG_STRING: usize = 16;
 
-/// serde_json's wording for a control character in a string (the reader keeps its messages).
+/// serde_json's wording for a control character in a string (the reader keeps its syntax
+/// messages, PD3).
 const CONTROL: &str = "control character (\\u0000-\\u001F) found while parsing a string";
 
 /// Bytes that end a plain run inside a string: `"`, `\` and control characters. (Indexing
@@ -96,13 +106,6 @@ impl fmt::Display for ReadError {
 }
 
 impl core::error::Error for ReadError {}
-
-/// So the context's error helpers (`Ctx::fail`, `Ctx::count`…) work with the reader too.
-impl de::Error for ReadError {
-    fn custom<T: fmt::Display>(_msg: T) -> Self {
-        Self::Stored
-    }
-}
 
 pub(crate) type Result<T> = core::result::Result<T, ReadError>;
 
@@ -331,6 +334,8 @@ impl<'a> Reader<'a> {
     }
 
     /// The next key of an object and its `:`, or `None` at its end. `first` must start `true`.
+    /// (The parser uses [`Reader::next_key_only`]; this is for the offset checks.)
+    #[cfg(any(test, feature = "test-support"))]
     pub fn next_key(&mut self, first: &mut bool) -> Result<Option<Cow<'a, str>>> {
         let key = self.next_key_only(first)?;
         if key.is_some() {
@@ -870,7 +875,7 @@ impl<'a> Reader<'a> {
     pub fn end(&mut self) -> Result<()> {
         match self.peek() {
             // A container the parser opened and never closed would be a bug in the parser; it
-            // surfaces as an error (and a differential-test failure), not a wrong depth count.
+            // surfaces as an error (and a test or fuzz failure), not a wrong depth count.
             None if self.depth != 0 => Err(self.syntax("unbalanced containers")),
             None => Ok(()),
             Some(_) => Err(self.syntax("trailing characters")),

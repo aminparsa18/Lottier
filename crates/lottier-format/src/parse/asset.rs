@@ -2,33 +2,32 @@
 
 use alloc::string::String;
 
-use serde::de::MapAccess;
-
 use super::layer::LayerList;
-use super::{Ctx, FromMap, base64, fields, skip, value};
+use super::reader::{Reader, Result};
+use super::{Ctx, Read, base64, expect_object, fields, read};
 use crate::model::{Asset, AssetKind, AssetSource, LayerRange};
 use crate::report::{Feature, WarningKind};
 
 /// An asset entry. Precomposition layers go straight into `Ctx::layers`.
 pub(crate) struct RawAsset(pub Asset);
 
-impl FromMap for RawAsset {
-    const EXPECTING: &'static str = "an asset";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for RawAsset {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected an asset")?;
         let mut f = AssetFields::default();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "id" => f.id = value(cx, map)?,
-                "nm" => f.name = value(cx, map)?,
-                "layers" => f.layers = value::<Option<LayerList>, _>(cx, map)?.map(|l| l.0),
-                "fr" => f.frame_rate = value(cx, map)?,
-                "w" => f.w = value(cx, map)?,
-                "h" => f.h = value(cx, map)?,
-                "u" => f.dir = value(cx, map)?,
-                "p" => f.file = value(cx, map)?,
+                "id" => f.id = read(cx, r)?,
+                "nm" => f.name = read(cx, r)?,
+                "layers" => f.layers = read::<Option<LayerList>>(cx, r)?.map(|l| l.0),
+                "fr" => f.frame_rate = read(cx, r)?,
+                "w" => f.w = read(cx, r)?,
+                "h" => f.h = read(cx, r)?,
+                "u" => f.dir = read(cx, r)?,
+                "p" => f.file = read(cx, r)?,
                 // `e` (embedded) is not trusted: only a `data:` URL counts as embedded.
-                "t" => f.ty = value(cx, map)?,
-                _ => skip(map)?,
+                "t" => f.ty = read(cx, r)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
@@ -111,12 +110,6 @@ fn build(cx: &mut Ctx, f: AssetFields) -> RawAsset {
         kind,
     })
 }
-
-super::parse_map!(RawAsset);
-
-#[cfg(feature = "bench-internals")]
-#[path = "proto_asset.rs"]
-mod rd;
 
 /// Decodes `data:[<mime>][;base64],<data>`.
 fn data_url(cx: &mut Ctx, url: &str) -> AssetSource {

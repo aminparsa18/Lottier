@@ -1,24 +1,17 @@
-//! Shared by the integration tests. With the feature `bench-internals`, `parse_json` parses with
-//! both the serde_json path and the hand-written reader (planning-parser.md, Phase B), checks
-//! that they agree (`__proto::compare`: same model, or the same error kind, limit and path, with
-//! the reader's offset where the path's value starts) and returns the reader's result, so every
-//! assertion in these tests holds for the reader. Without the feature it is the real
-//! `parse_json`.
+//! Shared by the integration tests: `parse_json` is the real one, plus a check that any error's
+//! byte offset follows the parser's rules (planning-parser.md, PD3; `__test_support`): a syntax
+//! error at the first byte where the input stops being valid JSON, any other error where the
+//! value its JSON path names starts. So every test in these files also checks offsets.
 
-#![allow(dead_code)]
+#![allow(dead_code, clippy::panic)]
 
-#[cfg(not(feature = "bench-internals"))]
-pub use lottier_format::parse_json;
+use lottier_format::__test_support::check_offsets;
+use lottier_format::{Composition, Error, LoadOptions};
 
-#[cfg(feature = "bench-internals")]
-pub fn parse_json(
-    input: &[u8],
-    opts: &lottier_format::LoadOptions,
-) -> Result<lottier_format::Composition, lottier_format::Error> {
-    use lottier_format::__proto::{FileResult, compare};
-    match compare(input, opts) {
-        Ok(FileResult::Ok(c)) => Ok(c),
-        Ok(FileResult::Err(e)) => Err(e),
-        Err(why) => panic!("paths disagree: {why}"),
+pub fn parse_json(input: &[u8], opts: &LoadOptions) -> Result<Composition, Error> {
+    let result = lottier_format::parse_json(input, opts);
+    if let Err(why) = check_offsets(input, &result) {
+        panic!("error offset breaks PD3: {why}");
     }
+    result
 }

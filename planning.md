@@ -239,8 +239,8 @@ flowchart TD
     input["input bytes"] --> size{"larger than<br/>max_input_bytes?"}
     size -->|yes| err["Error (offset + JSON path)"]
     size -->|no| bom["skip UTF-8 BOM"]
-    bom --> json["serde_json tokenizer"]
-    json --> visitors["hand-written visitors with a parse context:<br/>arenas, limit counters, JSON path, FeatureReport"]
+    bom --> json["JSON reader (pull, byte offsets)"]
+    json --> visitors["object readers with a parse context:<br/>arenas, limit counters, JSON path, FeatureReport"]
     visitors -->|"wrong type, bad number,<br/>count over a limit"| err
     visitors --> validate["validate"]
     validate --> refs["resolve parents, refIds and track mattes per layer list"]
@@ -432,23 +432,21 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   adapted from them with credit stay compatible. Rules out copying LGPL code, which we don't do.
   Every crate sets `license = "MIT"`; `cargo deny` allows only licences compatible with MIT.
 
-- **D6. JSON parser: `serde_json` with hand-written visitors** (decided 2026-12-24, closes O2;
-  [ADR 0001](docs/adr/0001-json-parser.md)). One pass of `serde_json` (`alloc` only, so `no_std`)
-  driving our own `Visitor`/`DeserializeSeed` impls that build the model directly; never through
-  `serde_json::Value`. Reason: mature, fast, no_std-capable, and visitors give full control over
-  Lottie's irregular values and over limits while reading. `simd-json` and a hand-written tokenizer
-  are to be compared once parse time has been measured against rlottie and tlottie; switch only if
-  parsing is a measurable part of load time. Errors carry a byte offset (from serde_json's line and
-  column) and a JSON path tracked by the visitors. Measured in M1 (docs/benchmarks.md): serde_json's
-  tokenizing is about 26% of `parse_json`, so a tokenizer twice as fast would save at most about
-  13%; the simd-json comparison has not been run, and the parser is unchanged. After the first
-  speed pass (docs/benchmarks.md, 2026-12-25) tokenizing is 32% of `parse_json` and the per-file
-  median is 1.13x rlottie and 1.26x tlottie; the remaining cost is mostly per value through
-  serde_json's visitor interface, so the tokenizer comparison is now the main open lever.
-  Continued in [planning-parser.md](planning-parser.md): a hand-written reader prototype measured
-  12-20% faster on whole files, and the switch was decided after B1 (PD2 there;
-  [ADR 0008](docs/adr/0008-hand-written-json-reader.md) supersedes ADR 0001). This entry is
-  rewritten when the swap lands (B4).
+- **D6. JSON parser: a hand-written pull reader** (decided 2026-12-24 as `serde_json` with
+  hand-written visitors, [ADR 0001](docs/adr/0001-json-parser.md); changed 2026-12-25 by
+  [ADR 0008](docs/adr/0008-hand-written-json-reader.md), which supersedes it; in place since
+  planning-parser.md B4). One pass of our own reader (`parse/reader.rs`, safe Rust,
+  `no_std + alloc`), driven by one reader per object (`Read`) that builds the model directly,
+  with limits enforced while reading. Reason: after a first speed pass the per-file median was
+  still 1.13x rlottie and 1.26x tlottie, mostly the cost per value of serde's visitor interface;
+  the reader builds an identical model 12-20% faster on whole files, with exact byte offsets and
+  two fewer dependencies (planning-parser.md PD2). Its rules (ADR 0008; planning-parser.md PD1,
+  PD3): strict RFC 8259 syntax, also inside skipped values; nesting limited to 127 where the
+  parser descends, none on skipped values; a syntax error points at the first byte where the
+  input stops being valid JSON, any other error at where the value its JSON path names starts;
+  syntax messages keep serde_json's wording, wrong-type errors read "expected X, found Y".
+  Checked by an independent JSON grammar checker, a path resolver and fuzzing. `simd-json` is
+  left to planning-parser.md D1; speed work continues there (Phase C).
 - **D7. Static vs animated is decided from the shape of `k`, not from `a`** (decided 2026-12-24),
   as lottie-web does: a number, string, object or array of numbers is static; an array of objects
   is a keyframe list. Colours: 0-255 for exporter versions before 4.1.9 (lottie-web's rule), and
@@ -478,9 +476,10 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   rest (lottie-web, Samsung rlottie examples whose individual origins are unclear, lottie-ios,
   Skia) are downloaded into a gitignored cache.
 - **D12. Invalid UTF-8 is read as `?` with a warning, not rejected** (decided 2026-12-25). The
-  whole input is checked for UTF-8 once (so serde_json's `&str` reader can skip checking every
-  string; per-file median -5.6%). Each invalid byte is replaced by `?`, one byte for one, so
-  error offsets stay exact, and `WarningKind::InvalidUtf8` is reported. Reason: browsers decode
+  whole input is checked for UTF-8 once (so strings are not checked again one by one; per-file
+  median -5.6%, measured on serde_json's `&str` reader; the reader of D6 does the same). Each
+  invalid byte is replaced by `?`, one byte for one, so error offsets stay exact, and
+  `WarningKind::InvalidUtf8` is reported. Reason: browsers decode
   such files with replacement characters and lottie-web plays them (and rlottie does not check),
   while before Lottier rejected them only when the bad bytes sat in a string it kept. Invalid
   bytes outside strings are still a syntax error at the same offset.

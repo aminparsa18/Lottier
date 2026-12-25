@@ -26,6 +26,19 @@ All notable changes to Lottier's public API are recorded here. The format follow
   (lottie-web plays such files). Invalid bytes outside strings are still a syntax error at the
   same offset.
 - `lottier-format`: error paths inside `slots` now name the slot (`slots.<id>.p`).
+- `lottier-format`: JSON is read by Lottier's own reader instead of `serde_json`
+  (ADR 0008), so `lottier-format` no longer depends on `serde` or `serde_json`. What callers see:
+  - error offsets are exact byte offsets: a syntax error points at the first byte where the
+    input stops being valid JSON (the end of the input if it stops too early), any other error
+    at where the value its JSON path names starts. Before, offsets came from serde_json's line
+    and column and pointed wherever it had stopped reading;
+  - wrong-type errors read "expected X, found Y" (for example "expected a keyframe, found a
+    number") instead of serde_json's "invalid type: …" wording. Syntax messages are unchanged,
+    except "trailing comma" is also reported inside values Lottier skips (was "expected value");
+  - numbers with many digits are correctly rounded; serde_json (without its `float_roundtrip`
+    feature) could be one ulp off;
+  - JSON nesting is limited to 127 levels where the parser reads values ("recursion limit
+    exceeded", as before); values it skips (unknown keys) have no depth limit.
 
 ### Fixed
 - `lottier-format`: a legacy text document (`t.d` without `k`) with a key Lottier does not read

@@ -2,14 +2,12 @@
 
 use alloc::string::String;
 use alloc::vec::Vec;
-use core::fmt;
-
-use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 
 use super::prim::{LooseInt, Word, hex_color};
+use super::reader::{Kind, Reader, Result};
 use super::shape::{ShapeList, blend_mode};
 use super::text::RawText;
-use super::{Ctx, FromMap, LayerLinks, ObjectOrSkip, Parse, elements, fields, skip, value};
+use super::{Ctx, LayerLinks, ObjectOrSkip, Read, elements, expect_object, fields, read};
 use crate::model::{
     Bezier, Color, Effect, EffectValue, Layer, LayerKind, LayerRange, LayerStyle, Mask, MaskMode,
     Position, Property, ShapeRange, Transform, Vec2, Vector,
@@ -35,33 +33,32 @@ pub(crate) struct RawTransform {
     pub eo: Option<Property<f32>>,
 }
 
-impl FromMap for RawTransform {
-    const EXPECTING: &'static str = "a transform";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for RawTransform {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a transform")?;
         let mut t = Self::default();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "a" => t.a = value(cx, map)?,
-                "p" => t.p = value(cx, map)?,
-                "s" => t.s = value(cx, map)?,
-                "r" => t.r = value(cx, map)?,
-                "rz" => t.rz = value(cx, map)?,
-                "o" => t.o = value(cx, map)?,
-                "sk" => t.sk = value(cx, map)?,
-                "sa" => t.sa = value(cx, map)?,
-                "rx" => t.rx = value(cx, map)?,
-                "ry" => t.ry = value(cx, map)?,
-                "or" => t.or = value(cx, map)?,
-                "so" => t.so = value(cx, map)?,
-                "eo" => t.eo = value(cx, map)?,
-                _ => skip(map)?,
+                "a" => t.a = read(cx, r)?,
+                "p" => t.p = read(cx, r)?,
+                "s" => t.s = read(cx, r)?,
+                "r" => t.r = read(cx, r)?,
+                "rz" => t.rz = read(cx, r)?,
+                "o" => t.o = read(cx, r)?,
+                "sk" => t.sk = read(cx, r)?,
+                "sa" => t.sa = read(cx, r)?,
+                "rx" => t.rx = read(cx, r)?,
+                "ry" => t.ry = read(cx, r)?,
+                "or" => t.or = read(cx, r)?,
+                "so" => t.so = read(cx, r)?,
+                "eo" => t.eo = read(cx, r)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
         Ok(t)
     }
 }
-super::parse_map!(RawTransform);
 
 impl RawTransform {
     /// The transform, plus the repeater's start and end opacity if present.
@@ -86,9 +83,9 @@ impl RawTransform {
     }
 }
 
-impl FromMap for Mask {
-    const EXPECTING: &'static str = "a mask";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for Mask {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a mask")?;
         cx.count(Limit::Masks, 1)?;
         let mut m = Mask {
             name: None,
@@ -99,12 +96,12 @@ impl FromMap for Mask {
             expansion: Property::Static(0.0),
             feather: None,
         };
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "nm" => m.name = value(cx, map)?,
-                "inv" => m.inverted = value(cx, map)?,
+                "nm" => m.name = read(cx, r)?,
+                "inv" => m.inverted = read(cx, r)?,
                 "mode" => {
-                    let mode: Option<Word> = value(cx, map)?;
+                    let mode: Option<Word> = read(cx, r)?;
                     m.mode = match mode.as_ref().map(Word::as_str) {
                         Some("n") => MaskMode::None,
                         Some("a") => MaskMode::Add,
@@ -119,33 +116,32 @@ impl FromMap for Mask {
                         }
                     };
                 }
-                "pt" => m.path = value(cx, map)?,
-                "o" => m.opacity = value(cx, map)?,
+                "pt" => m.path = read(cx, r)?,
+                "o" => m.opacity = read(cx, r)?,
                 "x" => {
-                    m.expansion = value(cx, map)?;
+                    m.expansion = read(cx, r)?;
                     if m.expansion != Property::Static(0.0) {
                         cx.feature(Feature::MaskExpansion);
                     }
                 }
                 "f" => {
-                    let f: Property<Vec2> = value(cx, map)?;
+                    let f: Property<Vec2> = read(cx, r)?;
                     if f.values().iter().any(|v| v.x != 0.0 || v.y != 0.0) {
                         cx.feature(Feature::MaskFeather);
                     }
                     m.feather = Some(f);
                 }
-                _ => skip(map)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
         Ok(m)
     }
 }
-super::parse_map!(Mask);
 
-impl FromMap for EffectValue {
-    const EXPECTING: &'static str = "an effect parameter";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for EffectValue {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected an effect parameter")?;
         cx.count(Limit::Effects, 1)?;
         let mut v = EffectValue {
             ty: -1,
@@ -154,29 +150,28 @@ impl FromMap for EffectValue {
             value: None,
             values: Vec::new(),
         };
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "ty" => v.ty = value::<LooseInt, _>(cx, map)?.0.unwrap_or(-1),
-                "nm" => v.name = value(cx, map)?,
-                "mn" => v.match_name = value(cx, map)?,
-                "v" => v.value = value(cx, map)?,
+                "ty" => v.ty = read::<LooseInt>(cx, r)?.0.unwrap_or(-1),
+                "nm" => v.name = read(cx, r)?,
+                "mn" => v.match_name = read(cx, r)?,
+                "v" => v.value = read(cx, r)?,
                 "ef" => {
                     cx.enter()?;
-                    v.values = value(cx, map)?;
+                    v.values = read(cx, r)?;
                     cx.leave();
                 }
-                _ => skip(map)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
         Ok(v)
     }
 }
-super::parse_map!(EffectValue);
 
-impl FromMap for Effect {
-    const EXPECTING: &'static str = "an effect";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for Effect {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected an effect")?;
         cx.count(Limit::Effects, 1)?;
         let mut e = Effect {
             ty: -1,
@@ -185,38 +180,36 @@ impl FromMap for Effect {
             enabled: true,
             values: Vec::new(),
         };
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "ty" => e.ty = value::<LooseInt, _>(cx, map)?.0.unwrap_or(-1),
-                "nm" => e.name = value(cx, map)?,
-                "mn" => e.match_name = value(cx, map)?,
-                "en" => e.enabled = value(cx, map)?,
-                "ef" => e.values = value(cx, map)?,
-                _ => skip(map)?,
+                "ty" => e.ty = read::<LooseInt>(cx, r)?.0.unwrap_or(-1),
+                "nm" => e.name = read(cx, r)?,
+                "mn" => e.match_name = read(cx, r)?,
+                "en" => e.enabled = read(cx, r)?,
+                "ef" => e.values = read(cx, r)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
         Ok(e)
     }
 }
-super::parse_map!(Effect);
 
-impl FromMap for LayerStyle {
-    const EXPECTING: &'static str = "a layer style";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for LayerStyle {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a layer style")?;
         let mut s = LayerStyle { ty: -1, name: None };
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "ty" => s.ty = value::<LooseInt, _>(cx, map)?.0.unwrap_or(-1),
-                "nm" => s.name = value(cx, map)?,
-                _ => skip(map)?,
+                "ty" => s.ty = read::<LooseInt>(cx, r)?.0.unwrap_or(-1),
+                "nm" => s.name = read(cx, r)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
         Ok(s)
     }
 }
-super::parse_map!(LayerStyle);
 
 /// Every key any layer can have. Layer keys do not change meaning with `ty`.
 #[derive(Default)]
@@ -255,94 +248,86 @@ struct RawLayer {
 /// A layer list (`layers`), stored contiguously in `Ctx::layers`.
 pub(crate) struct LayerList(pub LayerRange);
 
-impl Parse for LayerList {
-    fn parse<'de, D: Deserializer<'de>>(cx: &mut Ctx, d: D) -> Result<Self, D::Error> {
-        struct V<'a>(&'a mut Ctx);
-        impl<'de> Visitor<'de> for V<'_> {
-            type Value = LayerList;
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("an array of layers")
+impl Read for LayerList {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::Null => {
+                r.null()?;
+                return Ok(LayerList(LayerRange::default()));
             }
-            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<LayerList, A::Error> {
-                let mut items: Vec<(Layer, LayerLinks)> = Vec::new();
-                elements::<Option<LayerWithLinks>, A>(self.0, &mut seq, |_, l| {
-                    items.extend(l.map(|l| (l.0, l.1)));
-                    Ok(())
-                })?;
-                let cx = self.0;
-                let start = u32::try_from(cx.layers.len()).unwrap_or(u32::MAX);
-                let len = u32::try_from(items.len()).unwrap_or(u32::MAX);
-                for (layer, links) in items {
-                    cx.layers.push(layer);
-                    cx.links.push(links);
-                }
-                Ok(LayerList(LayerRange { start, len }))
-            }
-            fn visit_unit<E: de::Error>(self) -> Result<LayerList, E> {
-                Ok(LayerList(LayerRange::default()))
-            }
+            Kind::Array => {}
+            _ => return Err(r.wrong_type("expected an array of layers")),
         }
-        d.deserialize_any(V(cx))
+        let mut items: Vec<(Layer, LayerLinks)> = Vec::new();
+        elements(cx, r, |cx, r| {
+            items.extend(read::<Option<LayerWithLinks>>(cx, r)?.map(|l| (l.0, l.1)));
+            Ok(())
+        })?;
+        let start = u32::try_from(cx.layers.len()).unwrap_or(u32::MAX);
+        let len = u32::try_from(items.len()).unwrap_or(u32::MAX);
+        for (layer, links) in items {
+            cx.layers.push(layer);
+            cx.links.push(links);
+        }
+        Ok(LayerList(LayerRange { start, len }))
     }
 }
 
 struct LayerWithLinks(Layer, LayerLinks);
 
-impl FromMap for LayerWithLinks {
-    const EXPECTING: &'static str = "a layer";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for LayerWithLinks {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a layer")?;
         cx.count(Limit::Layers, 1)?;
-        let mut r = RawLayer::default();
-        r.links.path = cx.path_string();
-        fields(cx, &mut map, |cx, map, key| {
+        let mut l = RawLayer::default();
+        l.links.path = cx.path_string();
+        fields(cx, r, |cx, r, key| {
             match key {
-                "ty" => r.ty = value(cx, map)?,
-                "nm" => r.name = value(cx, map)?,
-                "ind" => r.links.ind = value(cx, map)?,
-                "parent" => r.links.parent = value(cx, map)?,
-                "refId" => r.links.ref_id = value(cx, map)?,
-                "tt" => r.links.matte_mode = value::<Option<i64>, _>(cx, map)?.unwrap_or(0),
-                "tp" => r.links.matte_parent = value(cx, map)?,
-                "td" => r.td = value(cx, map)?,
-                "ks" => r.transform = value(cx, map)?,
-                "ip" => r.ip = value(cx, map)?,
-                "op" => r.op = value(cx, map)?,
-                "st" => r.st = value(cx, map)?,
-                "sr" => r.sr = value(cx, map)?,
-                "tm" => r.tm = value(cx, map)?,
-                "ao" => r.ao = value(cx, map)?,
-                "ddd" => r.ddd = value(cx, map)?,
-                "hd" => r.hd = value(cx, map)?,
-                "bm" => r.bm = value(cx, map)?,
-                "masksProperties" => r.masks = value(cx, map)?,
-                "ef" => r.effects = value(cx, map)?,
+                "ty" => l.ty = read(cx, r)?,
+                "nm" => l.name = read(cx, r)?,
+                "ind" => l.links.ind = read(cx, r)?,
+                "parent" => l.links.parent = read(cx, r)?,
+                "refId" => l.links.ref_id = read(cx, r)?,
+                "tt" => l.links.matte_mode = read::<Option<i64>>(cx, r)?.unwrap_or(0),
+                "tp" => l.links.matte_parent = read(cx, r)?,
+                "td" => l.td = read(cx, r)?,
+                "ks" => l.transform = read(cx, r)?,
+                "ip" => l.ip = read(cx, r)?,
+                "op" => l.op = read(cx, r)?,
+                "st" => l.st = read(cx, r)?,
+                "sr" => l.sr = read(cx, r)?,
+                "tm" => l.tm = read(cx, r)?,
+                "ao" => l.ao = read(cx, r)?,
+                "ddd" => l.ddd = read(cx, r)?,
+                "hd" => l.hd = read(cx, r)?,
+                "bm" => l.bm = read(cx, r)?,
+                "masksProperties" => l.masks = read(cx, r)?,
+                "ef" => l.effects = read(cx, r)?,
                 "sy" => {
-                    // Some exporters put match-name strings in this array; they are skipped.
-                    let styles: Vec<ObjectOrSkip<LayerStyle>> = value(cx, map)?;
-                    r.styles = styles.into_iter().filter_map(|s| s.0).collect();
+                    let styles: Vec<ObjectOrSkip<LayerStyle>> = read(cx, r)?;
+                    l.styles = styles.into_iter().filter_map(|s| s.0).collect();
                 }
-                "ct" => r.ct = value(cx, map)?,
-                "mb" => r.mb = value(cx, map)?,
-                "cl" => r.cl = value(cx, map)?,
-                "ln" => r.ln = value(cx, map)?,
-                "w" => r.w = value(cx, map)?,
-                "h" => r.h = value(cx, map)?,
-                "sc" => r.sc = value(cx, map)?,
-                "sw" => r.sw = value(cx, map)?,
-                "sh" => r.sh = value(cx, map)?,
-                "shapes" => r.shapes = value::<Option<ShapeList>, _>(cx, map)?.map(|l| l.0),
-                "t" => r.text = value(cx, map)?,
-                "pe" => r.pe = value(cx, map)?,
-                _ => skip(map)?,
+                "ct" => l.ct = read(cx, r)?,
+                "mb" => l.mb = read(cx, r)?,
+                "cl" => l.cl = read(cx, r)?,
+                "ln" => l.ln = read(cx, r)?,
+                "w" => l.w = read(cx, r)?,
+                "h" => l.h = read(cx, r)?,
+                "sc" => l.sc = read(cx, r)?,
+                "sw" => l.sw = read(cx, r)?,
+                "sh" => l.sh = read(cx, r)?,
+                "shapes" => l.shapes = read::<Option<ShapeList>>(cx, r)?.map(|s| s.0),
+                "t" => l.text = read(cx, r)?,
+                "pe" => l.pe = read(cx, r)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
-        build(cx, r)
+        build(cx, l)
     }
 }
-super::parse_map!(LayerWithLinks);
 
-fn build<E: de::Error>(cx: &mut Ctx, r: RawLayer) -> Result<LayerWithLinks, E> {
+fn build(cx: &mut Ctx, r: RawLayer) -> Result<LayerWithLinks> {
     let ty = r.ty.unwrap_or_else(|| {
         cx.warn(WarningKind::MissingLayerType);
         -1
@@ -478,7 +463,3 @@ fn build<E: de::Error>(cx: &mut Ctx, r: RawLayer) -> Result<LayerWithLinks, E> {
     };
     Ok(LayerWithLinks(layer, r.links))
 }
-
-#[cfg(feature = "bench-internals")]
-#[path = "proto_layer.rs"]
-mod rd;

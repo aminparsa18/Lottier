@@ -1,5 +1,5 @@
-//! An independent check for syntax-error offsets (planning-parser.md, B2), used only by tests
-//! and the differential fuzz target (feature `bench-internals`). It shares no code with the
+//! An independent check for syntax-error offsets (planning-parser.md, PD3), used only by tests
+//! and the fuzz targets (`check.rs`, feature `test-support`). It shares no code with the
 //! reader: a small, iterative recogniser for the JSON grammar (RFC 8259), written to be easy
 //! to check by eye rather than fast.
 //!

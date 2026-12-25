@@ -3,10 +3,9 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use serde::de::MapAccess;
-
+use super::reader::{Reader, Result};
 use super::shape::ShapeList;
-use super::{Ctx, FromMap, OneOrMany, fields, skip, value};
+use super::{Ctx, OneOrMany, Read, expect_object, fields, read};
 use crate::model::{
     Color, Font, Glyph, Property, TextAnimator, TextData, TextDocument, TextKeyframe,
     TextPathOptions, TextSelector, TextStyle, Vec2,
@@ -41,21 +40,17 @@ impl RawText {
     }
 }
 
-impl FromMap for RawText {
-    const EXPECTING: &'static str = "text data";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for RawText {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected text data")?;
         let mut t = Self::default();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "d" => {
-                    t.documents = value::<Option<Documents>, _>(cx, map)?
-                        .unwrap_or_default()
-                        .0
-                }
-                "p" => t.path = value(cx, map)?,
-                "m" => t.more = value(cx, map)?,
-                "a" => t.animators = value(cx, map)?,
-                _ => skip(map)?,
+                "d" => t.documents = read::<Option<Documents>>(cx, r)?.unwrap_or_default().0,
+                "p" => t.path = read(cx, r)?,
+                "m" => t.more = read(cx, r)?,
+                "a" => t.animators = read(cx, r)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
@@ -68,21 +63,21 @@ impl FromMap for RawText {
 #[derive(Default)]
 struct Documents(Vec<TextKeyframe>);
 
-impl FromMap for Documents {
-    const EXPECTING: &'static str = "text documents";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for Documents {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected text documents")?;
         let mut keyframes = None;
         let mut legacy = TextDocument::default();
         let mut has_legacy = false;
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "k" => keyframes = Some(value::<Vec<TextKeyframe>, _>(cx, map)?),
-                "x" | "sid" | "a" => skip(map)?,
+                "k" => keyframes = Some(read::<Vec<TextKeyframe>>(cx, r)?),
+                "x" | "sid" | "a" => r.skip()?,
                 _ => {
-                    if document_key(cx, map, key, &mut legacy)? {
+                    if read_document_key(cx, r, key, &mut legacy)? {
                         has_legacy = true;
                     } else {
-                        skip(map)?;
+                        r.skip()?;
                     }
                 }
             }
@@ -99,16 +94,16 @@ impl FromMap for Documents {
     }
 }
 
-impl FromMap for TextKeyframe {
-    const EXPECTING: &'static str = "a text keyframe";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for TextKeyframe {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a text keyframe")?;
         cx.count(crate::options::Limit::Keyframes, 1)?;
         let mut k = TextKeyframe::default();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "s" => k.document = value(cx, map)?,
-                "t" => k.time = value(cx, map)?,
-                _ => skip(map)?,
+                "s" => k.document = read(cx, r)?,
+                "t" => k.time = read(cx, r)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
@@ -116,13 +111,13 @@ impl FromMap for TextKeyframe {
     }
 }
 
-impl FromMap for TextDocument {
-    const EXPECTING: &'static str = "a text document";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for TextDocument {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a text document")?;
         let mut d = TextDocument::default();
-        fields(cx, &mut map, |cx, map, key| {
-            if !document_key(cx, map, key, &mut d)? {
-                skip(map)?;
+        fields(cx, r, |cx, r, key| {
+            if !read_document_key(cx, r, key, &mut d)? {
+                r.skip()?;
             }
             Ok(())
         })?;
@@ -131,27 +126,27 @@ impl FromMap for TextDocument {
 }
 
 /// Reads one text document key; returns false (without reading the value) for other keys.
-fn document_key<'de, A: MapAccess<'de>>(
+fn read_document_key(
     cx: &mut Ctx,
-    map: &mut A,
+    r: &mut Reader<'_>,
     key: &str,
     d: &mut TextDocument,
-) -> Result<bool, A::Error> {
+) -> Result<bool> {
     match key {
-        "t" => d.text = value::<Option<String>, _>(cx, map)?.unwrap_or_default(),
-        "f" => d.font = value::<Option<String>, _>(cx, map)?.unwrap_or_default(),
-        "s" => d.size = value(cx, map)?,
-        "fc" => d.fill_color = static_color(value(cx, map)?),
-        "sc" => d.stroke_color = static_color(value(cx, map)?),
-        "sw" => d.stroke_width = value(cx, map)?,
-        "of" => d.stroke_over_fill = value(cx, map)?,
-        "lh" => d.line_height = value(cx, map)?,
-        "tr" => d.tracking = value(cx, map)?,
-        "ls" => d.baseline_shift = value(cx, map)?,
-        "j" => d.justify = value(cx, map)?,
-        "ca" => d.caps = value(cx, map)?,
-        "sz" => d.box_size = static_vec2(value(cx, map)?),
-        "ps" => d.box_position = static_vec2(value(cx, map)?),
+        "t" => d.text = read::<Option<String>>(cx, r)?.unwrap_or_default(),
+        "f" => d.font = read::<Option<String>>(cx, r)?.unwrap_or_default(),
+        "s" => d.size = read(cx, r)?,
+        "fc" => d.fill_color = static_color(read(cx, r)?),
+        "sc" => d.stroke_color = static_color(read(cx, r)?),
+        "sw" => d.stroke_width = read(cx, r)?,
+        "of" => d.stroke_over_fill = read(cx, r)?,
+        "lh" => d.line_height = read(cx, r)?,
+        "tr" => d.tracking = read(cx, r)?,
+        "ls" => d.baseline_shift = read(cx, r)?,
+        "j" => d.justify = read(cx, r)?,
+        "ca" => d.caps = read(cx, r)?,
+        "sz" => d.box_size = static_vec2(read(cx, r)?),
+        "ps" => d.box_position = static_vec2(read(cx, r)?),
         _ => return Ok(false),
     }
     Ok(true)
@@ -165,19 +160,19 @@ fn static_vec2(p: Option<Property<Vec2>>) -> Option<Vec2> {
     p.map(|p| p.values().first().copied().unwrap_or_default())
 }
 
-impl FromMap for TextPathOptions {
-    const EXPECTING: &'static str = "text path options";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for TextPathOptions {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected text path options")?;
         let mut p = Self::default();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "m" => p.mask = value(cx, map)?,
-                "f" => p.first_margin = value(cx, map)?,
-                "l" => p.last_margin = value(cx, map)?,
-                "r" => p.reverse = value(cx, map)?,
-                "a" => p.force_alignment = value(cx, map)?,
-                "p" => p.perpendicular = value(cx, map)?,
-                _ => skip(map)?,
+                "m" => p.mask = read(cx, r)?,
+                "f" => p.first_margin = read(cx, r)?,
+                "l" => p.last_margin = read(cx, r)?,
+                "r" => p.reverse = read(cx, r)?,
+                "a" => p.force_alignment = read(cx, r)?,
+                "p" => p.perpendicular = read(cx, r)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
@@ -191,15 +186,15 @@ struct MoreOptions {
     grouping: i64,
 }
 
-impl FromMap for MoreOptions {
-    const EXPECTING: &'static str = "text options";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for MoreOptions {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected text options")?;
         let mut m = Self::default();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "a" => m.alignment = value(cx, map)?,
-                "g" => m.grouping = value::<Option<i64>, _>(cx, map)?.unwrap_or(0),
-                _ => skip(map)?,
+                "a" => m.alignment = read(cx, r)?,
+                "g" => m.grouping = read::<Option<i64>>(cx, r)?.unwrap_or(0),
+                _ => r.skip()?,
             }
             Ok(())
         })?;
@@ -207,16 +202,16 @@ impl FromMap for MoreOptions {
     }
 }
 
-impl FromMap for TextAnimator {
-    const EXPECTING: &'static str = "a text animator";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for TextAnimator {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a text animator")?;
         let mut a = Self::default();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "nm" => a.name = value(cx, map)?,
-                "s" => a.selectors = value::<OneOrMany<TextSelector>, _>(cx, map)?.0,
-                "a" => a.style = value::<Option<TextStyle>, _>(cx, map)?.unwrap_or_default(),
-                _ => skip(map)?,
+                "nm" => a.name = read(cx, r)?,
+                "s" => a.selectors = read::<OneOrMany<TextSelector>>(cx, r)?.0,
+                "a" => a.style = read::<Option<TextStyle>>(cx, r)?.unwrap_or_default(),
+                _ => r.skip()?,
             }
             Ok(())
         })?;
@@ -224,30 +219,29 @@ impl FromMap for TextAnimator {
     }
 }
 
-impl FromMap for TextSelector {
-    const EXPECTING: &'static str = "a text selector";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for TextSelector {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a text selector")?;
         let mut s = Self::default();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "s" => s.start = value(cx, map)?,
-                "e" => s.end = value(cx, map)?,
-                "o" => s.offset = value(cx, map)?,
-                "a" => s.amount = value(cx, map)?,
-                "xe" => s.max_ease = value(cx, map)?,
-                "ne" => s.min_ease = value(cx, map)?,
-                "sm" => s.smoothness = value(cx, map)?,
-                "b" => s.based_on = value::<Option<i64>, _>(cx, map)?.unwrap_or(1),
-                "sh" => s.shape = value::<Option<i64>, _>(cx, map)?.unwrap_or(1),
-                "r" => s.units = value::<Option<i64>, _>(cx, map)?.unwrap_or(1),
-                "rn" => s.randomize = value(cx, map)?,
+                "s" => s.start = read(cx, r)?,
+                "e" => s.end = read(cx, r)?,
+                "o" => s.offset = read(cx, r)?,
+                "a" => s.amount = read(cx, r)?,
+                "xe" => s.max_ease = read(cx, r)?,
+                "ne" => s.min_ease = read(cx, r)?,
+                "sm" => s.smoothness = read(cx, r)?,
+                "b" => s.based_on = read::<Option<i64>>(cx, r)?.unwrap_or(1),
+                "sh" => s.shape = read::<Option<i64>>(cx, r)?.unwrap_or(1),
+                "r" => s.units = read::<Option<i64>>(cx, r)?.unwrap_or(1),
+                "rn" => s.randomize = read(cx, r)?,
                 "x" => {
-                    if value::<Option<String>, _>(cx, map)?.is_some_and(|x| !x.trim().is_empty()) {
-                        cx.feature(Feature::Expressions);
-                        cx.report.expression_count = cx.report.expression_count.saturating_add(1);
+                    if read::<Option<String>>(cx, r)?.is_some_and(|x| !x.trim().is_empty()) {
+                        cx.expression();
                     }
                 }
-                _ => skip(map)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
@@ -255,31 +249,31 @@ impl FromMap for TextSelector {
     }
 }
 
-impl FromMap for TextStyle {
-    const EXPECTING: &'static str = "a text style";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for TextStyle {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a text style")?;
         let mut s = Self::default();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "a" => s.anchor = value(cx, map)?,
-                "p" => s.position = value(cx, map)?,
-                "s" => s.scale = value(cx, map)?,
-                "r" => s.rotation = value(cx, map)?,
-                "sk" => s.skew = value(cx, map)?,
-                "sa" => s.skew_axis = value(cx, map)?,
-                "o" => s.opacity = value(cx, map)?,
-                "fc" => s.fill_color = value(cx, map)?,
-                "sc" => s.stroke_color = value(cx, map)?,
-                "sw" => s.stroke_width = value(cx, map)?,
-                "fh" => s.fill_hue = value(cx, map)?,
-                "fs" => s.fill_saturation = value(cx, map)?,
-                "fb" => s.fill_brightness = value(cx, map)?,
-                "t" => s.tracking = value(cx, map)?,
+                "a" => s.anchor = read(cx, r)?,
+                "p" => s.position = read(cx, r)?,
+                "s" => s.scale = read(cx, r)?,
+                "r" => s.rotation = read(cx, r)?,
+                "sk" => s.skew = read(cx, r)?,
+                "sa" => s.skew_axis = read(cx, r)?,
+                "o" => s.opacity = read(cx, r)?,
+                "fc" => s.fill_color = read(cx, r)?,
+                "sc" => s.stroke_color = read(cx, r)?,
+                "sw" => s.stroke_width = read(cx, r)?,
+                "fh" => s.fill_hue = read(cx, r)?,
+                "fs" => s.fill_saturation = read(cx, r)?,
+                "fb" => s.fill_brightness = read(cx, r)?,
+                "t" => s.tracking = read(cx, r)?,
                 "rx" | "ry" | "rz" => {
                     cx.feature(Feature::ThreeD);
-                    skip(map)?;
+                    r.skip()?;
                 }
-                _ => skip(map)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
@@ -290,14 +284,14 @@ impl FromMap for TextStyle {
 /// `fonts`: `{"list": [...]}`.
 pub(crate) struct FontList(pub Vec<Font>);
 
-impl FromMap for FontList {
-    const EXPECTING: &'static str = "a font list";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for FontList {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a font list")?;
         let mut list = Vec::new();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "list" => list = value(cx, map)?,
-                _ => skip(map)?,
+                "list" => list = read(cx, r)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
@@ -305,21 +299,21 @@ impl FromMap for FontList {
     }
 }
 
-impl FromMap for Font {
-    const EXPECTING: &'static str = "a font";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for Font {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a font")?;
         let mut f = Self::default();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "fName" => f.name = value::<Option<String>, _>(cx, map)?.unwrap_or_default(),
-                "fFamily" => f.family = value::<Option<String>, _>(cx, map)?.unwrap_or_default(),
-                "fStyle" => f.style = value::<Option<String>, _>(cx, map)?.unwrap_or_default(),
-                "fPath" => f.path = value(cx, map)?,
-                "fWeight" => f.weight = value(cx, map)?,
-                "ascent" => f.ascent = value(cx, map)?,
-                "origin" => f.origin = value(cx, map)?,
-                "fClass" => f.class = value(cx, map)?,
-                _ => skip(map)?,
+                "fName" => f.name = read::<Option<String>>(cx, r)?.unwrap_or_default(),
+                "fFamily" => f.family = read::<Option<String>>(cx, r)?.unwrap_or_default(),
+                "fStyle" => f.style = read::<Option<String>>(cx, r)?.unwrap_or_default(),
+                "fPath" => f.path = read(cx, r)?,
+                "fWeight" => f.weight = read(cx, r)?,
+                "ascent" => f.ascent = read(cx, r)?,
+                "origin" => f.origin = read(cx, r)?,
+                "fClass" => f.class = read(cx, r)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
@@ -327,23 +321,23 @@ impl FromMap for Font {
     }
 }
 
-impl FromMap for Glyph {
-    const EXPECTING: &'static str = "a glyph";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for Glyph {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected a glyph")?;
         let mut g = Self::default();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
-                "ch" => g.character = value::<Option<String>, _>(cx, map)?.unwrap_or_default(),
-                "fFamily" => g.family = value::<Option<String>, _>(cx, map)?.unwrap_or_default(),
-                "style" => g.style = value::<Option<String>, _>(cx, map)?.unwrap_or_default(),
-                "size" => g.size = value(cx, map)?,
-                "w" => g.width = value(cx, map)?,
+                "ch" => g.character = read::<Option<String>>(cx, r)?.unwrap_or_default(),
+                "fFamily" => g.family = read::<Option<String>>(cx, r)?.unwrap_or_default(),
+                "style" => g.style = read::<Option<String>>(cx, r)?.unwrap_or_default(),
+                "size" => g.size = read(cx, r)?,
+                "w" => g.width = read(cx, r)?,
                 "data" => {
-                    if let Some(data) = value::<Option<GlyphData>, _>(cx, map)? {
+                    if let Some(data) = read::<Option<GlyphData>>(cx, r)? {
                         g.shapes = data.0;
                     }
                 }
-                _ => skip(map)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
@@ -354,41 +348,21 @@ impl FromMap for Glyph {
 /// `chars[].data`: `{"shapes": [...]}`.
 struct GlyphData(crate::model::ShapeRange);
 
-impl FromMap for GlyphData {
-    const EXPECTING: &'static str = "glyph data";
-    fn from_map<'de, A: MapAccess<'de>>(cx: &mut Ctx, mut map: A) -> Result<Self, A::Error> {
+impl Read for GlyphData {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        expect_object(r, "expected glyph data")?;
         let mut shapes = crate::model::ShapeRange::default();
-        fields(cx, &mut map, |cx, map, key| {
+        fields(cx, r, |cx, r, key| {
             match key {
                 "shapes" => {
-                    shapes = value::<Option<ShapeList>, _>(cx, map)?
+                    shapes = read::<Option<ShapeList>>(cx, r)?
                         .map(|l| l.0)
                         .unwrap_or_default();
                 }
-                _ => skip(map)?,
+                _ => r.skip()?,
             }
             Ok(())
         })?;
         Ok(Self(shapes))
     }
 }
-
-super::parse_map!(
-    RawText,
-    Documents,
-    TextKeyframe,
-    TextDocument,
-    TextPathOptions,
-    MoreOptions,
-    TextAnimator,
-    TextSelector,
-    TextStyle,
-    FontList,
-    Font,
-    Glyph,
-    GlyphData,
-);
-
-#[cfg(feature = "bench-internals")]
-#[path = "proto_text.rs"]
-mod rd;
