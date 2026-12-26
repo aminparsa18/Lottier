@@ -1,10 +1,12 @@
-//! Geometry for Lottier, in `f32`.
+//! Geometry for Lottier, in `f32` (planning.md D14).
 //!
-//! This crate will hold points, affine transforms, paths and cubic beziers, plus the operations
-//! the renderer needs on them: adaptive flattening, stroking (caps, joins, miter limit), dashing,
-//! path measuring and trimming, and the shape builders for rectangles, ellipses and polystars.
+//! Points ([`Point`]), affine transforms ([`Affine`]), rectangles ([`Rect`]) and paths of lines
+//! and cubic beziers ([`Path`]), including building a path from Lottie's vertex-and-tangent form
+//! ([`Path::push_bezier`]).
 //!
-//! Nothing is implemented yet (milestone M2 in `planning.md`).
+//! Still to come in milestone M2 (`planning.md`): bezier maths and adaptive flattening, path
+//! measuring and trimming, the shape builders for rectangles, ellipses and polystars, stroking
+//! (caps, joins, miter limit) and dashing.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -14,10 +16,18 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_builds() {
-        assert_eq!(alloc::vec![1.0_f32, 2.0].len(), 2);
-    }
-}
+// `libm` is only called without `std` (src/math.rs), but Cargo cannot make it conditional on a
+// feature being off; this keeps std builds from warning that it is unused.
+#[cfg(feature = "std")]
+use libm as _;
+
+mod affine;
+mod math;
+mod path;
+mod point;
+mod rect;
+
+pub use affine::Affine;
+pub use path::{BezierVertex, Elements, Path, PathEl};
+pub use point::Point;
+pub use rect::Rect;
