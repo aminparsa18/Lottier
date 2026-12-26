@@ -51,7 +51,7 @@ crates/lottier-geom     f32 geometry (M2 done, D14): Point, Affine, Rect, Path (
                         (src/dash.rs: PathMeasure::dash, Canvas/SVG rules);
                         float functions via src/math.rs (std, or libm without std);
                         tests/tiny_skia.rs compares stroke output with tiny-skia (M2 exit)
-crates/lottier-raster   rasterizer (M3, in progress): coverage rasterizer (src/rasterizer.rs:
+crates/lottier-raster   rasterizer (M3 done; R1-R7 in planning.md): coverage rasterizer (src/rasterizer.rs:
                         signed area and cover per cell, bands of 16 rows, clipping in f64) into
                         sparse Spans (src/spans.rs); Surface (src/surface.rs: caller's RGBA8/BGRA8
                         premul buffer), Color/Paint (src/paint.rs), gradients with a 256-entry
@@ -61,7 +61,7 @@ crates/lottier-raster   rasterizer (M3, in progress): coverage rasterizer (src/r
                         track mattes (src/canvas.rs; D20); math.rs shim (std or libm); unsafe only in
                         src/simd.rs (SSE2/AVX2/NEON blends, each tested equal to its scalar version;
                         check NEON with `cargo clippy --target aarch64-unknown-linux-gnu`). tests/common: the exact f64 coverage reference (D17) every
-                        pixel test compares with; benches/raster.rs (divan, coverage, paint, mask and layer rate)
+                        pixel test compares with; tests/exit.rs: M3's exit over every primitive; benches/raster.rs (divan, coverage, paint, mask and layer rate)
 crates/lottier          public facade (empty until M4); scene evaluation will live in src/scene.rs
 xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed
                         and memory for now; src/bench.rs) with a live dashboard (src/live.rs), statistics
@@ -94,7 +94,9 @@ cargo build --workspace
 cargo test --workspace
 cargo test -p lottier-geom stroke          # one crate, tests matching a name
 cargo test -p lottier-raster --no-default-features   # every no_std crate: test without std too
-cargo bench -p lottier-raster --bench raster        # coverage and paint rate, 64-1024 px
+cargo bench -p lottier-raster --bench raster        # fill rates, 64-1024 px (docs/benchmarks.md)
+cargo +nightly miri test -p lottier-raster --lib -- --skip blend_equals_rounded --skip layer_blends_equal \
+  --skip luma_matches --skip modes_match_rounded --skip div255_is_exact   # ~15 min; after simd.rs changes
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 cargo deny check                           # licences, advisories, sources (deny.toml)
