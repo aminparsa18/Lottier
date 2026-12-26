@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 mod bench;
 mod flip;
 mod golden;
+mod golden_corpus;
 mod live;
 mod stats;
 mod svg;
@@ -26,6 +27,9 @@ commands:
   golden [--update] [names…]
                   compare Lottier's renders with lottie-web references (FLIP); report in
                   out/golden/; --update renders the references again (needs Node)
+  golden --corpus [--update] [filters…]
+                  the same over the corpus (planning.md D27): in-scope files at three frames,
+                  references in corpus/cache/golden/; --update renders missing ones
   bench-compare [--ab <rev>] [--rounds n] [--engines list] [--files list] [--no-live]
                   parse speed: Lottier vs rlottie vs tlottie, or the working tree vs <rev>;
                   report in out/bench-compare/ (--help for details)
@@ -61,14 +65,14 @@ fn main() -> ExitCode {
 }
 
 #[derive(Deserialize)]
-struct Manifest {
-    source: Vec<Source>,
-    file: Vec<File>,
+pub(crate) struct Manifest {
+    pub(crate) source: Vec<Source>,
+    pub(crate) file: Vec<File>,
 }
 
 #[derive(Deserialize)]
-struct Source {
-    name: String,
+pub(crate) struct Source {
+    pub(crate) name: String,
     repository: String,
     commit: String,
     license: String,
@@ -76,13 +80,13 @@ struct Source {
 }
 
 #[derive(Deserialize)]
-struct File {
-    source: String,
-    path: String,
+pub(crate) struct File {
+    pub(crate) source: String,
+    pub(crate) path: String,
     sha256: String,
 }
 
-fn workspace_root() -> PathBuf {
+pub(crate) fn workspace_root() -> PathBuf {
     // xtask lives in <root>/xtask.
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -90,8 +94,15 @@ fn workspace_root() -> PathBuf {
         .unwrap_or_default()
 }
 
+/// Reads corpus/manifest.toml.
+pub(crate) fn corpus_manifest(root: &Path) -> Result<Manifest, String> {
+    let text = std::fs::read_to_string(root.join("corpus/manifest.toml"))
+        .map_err(|e| format!("corpus/manifest.toml: {e}"))?;
+    toml::from_str(&text).map_err(|e| format!("corpus/manifest.toml: {e}"))
+}
+
 /// Where a corpus file lives locally: committed files in corpus/files, the rest in the cache.
-fn local_path(root: &Path, source: &Source, file: &File) -> PathBuf {
+pub(crate) fn local_path(root: &Path, source: &Source, file: &File) -> PathBuf {
     let dir = if source.committed { "files" } else { "cache" };
     root.join("corpus")
         .join(dir)

@@ -40,3 +40,21 @@ undocumented_unsafe_blocks = "deny"
 [profile.release]
 lto = "fat"
 codegen-units = 1
+
+# `cargo xtask golden --corpus` scores 1 600 frames at up to 512 px (planning.md M5.2): FLIP
+# (xtask/src/flip.rs) and PNG coding are too slow unoptimized. Only xtask and the PNG crates,
+# which no library crate depends on, so the workspace's own debug builds are unchanged.
+[profile.dev.package.xtask]
+opt-level = 3
+[profile.dev.package.png]
+opt-level = 3
+[profile.dev.package.fdeflate]
+opt-level = 3
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+[profile.dev.package.flate2]
+opt-level = 3
+[profile.dev.package.crc32fast]
+opt-level = 3
+[profile.dev.package.adler2]
+opt-level = 3

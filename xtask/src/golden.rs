@@ -12,7 +12,6 @@
 //! its threshold. An HTML report (reference, Lottier, FLIP error map, side by side) goes to
 //! `out/golden/<time>/index.html`.
 
-use std::fmt::Write as _;
 use std::io::{BufWriter, Cursor};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -59,29 +58,37 @@ impl Case {
 }
 
 /// One frame of one case to compare.
-struct Job {
-    name: String,
-    input: PathBuf,
-    frame: f32,
-    width: u32,
-    height: u32,
-    reference: PathBuf,
-    threshold: f32,
+pub(crate) struct Job {
+    /// Names the frame in output and report files (no `/`).
+    pub(crate) name: String,
+    pub(crate) input: PathBuf,
+    pub(crate) frame: f32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) reference: PathBuf,
+    /// Where lottie-web's errors for this reference are kept; `None` makes them fail
+    /// `--update` instead (our own fixtures must render cleanly).
+    pub(crate) error_file: Option<PathBuf>,
+    pub(crate) threshold: f32,
 }
 
 pub fn run(args: &[String]) -> ExitCode {
     let mut update = false;
+    let mut corpus = false;
     let mut names = Vec::new();
     for a in args {
         match a.as_str() {
             "--update" => update = true,
+            "--corpus" => corpus = true,
             "-h" | "--help" => {
                 println!(
-                    "usage: cargo xtask golden [--update] [names…]\n\n\
+                    "usage: cargo xtask golden [--update] [names…]\n       \
+                     cargo xtask golden --corpus [--update] [filters…]\n\n\
                      compares Lottier's renders of the cases in {MANIFEST} with lottie-web\n\
                      references in {REFS}/ and writes a report to out/golden/<time>/;\n\
                      --update renders the references again (needs Node: see tools/golden/README.md);\n\
-                     names (file stems) limit either to those cases"
+                     names (file stems) limit either to those cases;\n\
+                     --corpus compares corpus files instead (planning.md D27): see golden_corpus.rs"
                 );
                 return ExitCode::SUCCESS;
             }
@@ -93,6 +100,9 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     }
     let root = crate::workspace_root();
+    if corpus {
+        return crate::golden_corpus::run(&root, update, &names);
+    }
     let result = jobs(&root, &names).and_then(|jobs| {
         if update {
             update_refs(&root, &jobs)
@@ -108,6 +118,14 @@ pub fn run(args: &[String]) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// The manifest's default threshold, which corpus files share (planning.md D27).
+pub(crate) fn default_threshold(root: &Path) -> Result<f32, String> {
+    let text =
+        std::fs::read_to_string(root.join(MANIFEST)).map_err(|e| format!("{MANIFEST}: {e}"))?;
+    let manifest: Manifest = toml::from_str(&text).map_err(|e| format!("{MANIFEST}: {e}"))?;
+    Ok(manifest.default_threshold)
 }
 
 fn jobs(root: &Path, names: &[String]) -> Result<Vec<Job>, String> {
@@ -143,6 +161,7 @@ fn jobs(root: &Path, names: &[String]) -> Result<Vec<Job>, String> {
             let name = format!("{stem}-f{frame}-{width}x{height}");
             jobs.push(Job {
                 reference: root.join(REFS).join(format!("{name}.png")),
+                error_file: None,
                 name,
                 input: input.clone(),
                 frame,
@@ -159,7 +178,7 @@ fn jobs(root: &Path, names: &[String]) -> Result<Vec<Job>, String> {
 }
 
 /// Renders the references with lottie-web (Node and Playwright).
-fn update_refs(root: &Path, jobs: &[Job]) -> Result<bool, String> {
+pub(crate) fn update_refs(root: &Path, jobs: &[Job]) -> Result<bool, String> {
     let tool = root.join("tools/golden");
     if !tool.join("node_modules").is_dir() {
         return Err("tools/golden/node_modules is missing: run `npm ci` and \
@@ -171,10 +190,14 @@ fn update_refs(root: &Path, jobs: &[Job]) -> Result<bool, String> {
     let list: Vec<serde_json::Value> = jobs
         .iter()
         .map(|j| {
-            serde_json::json!({
+            let mut v = serde_json::json!({
                 "input": j.input, "frame": j.frame, "width": j.width,
                 "height": j.height, "output": j.reference,
-            })
+            });
+            if let (Some(e), Some(map)) = (&j.error_file, v.as_object_mut()) {
+                map.insert("error_file".into(), serde_json::json!(e));
+            }
+            v
         })
         .collect();
     let jobs_file = out.join("jobs.json");
@@ -188,24 +211,24 @@ fn update_refs(root: &Path, jobs: &[Job]) -> Result<bool, String> {
     if !status.success() {
         return Err(format!("node render.mjs failed ({status})"));
     }
-    println!("{} references written to {REFS}/", jobs.len());
+    println!("{} references rendered", jobs.len());
     Ok(true)
 }
 
 /// One compared frame.
-struct Outcome {
-    name: String,
-    threshold: f32,
+pub(crate) struct Outcome {
+    pub(crate) name: String,
+    pub(crate) threshold: f32,
     /// Mean FLIP over black and over white; `None` when the reference is missing.
-    scores: Option<(f32, f32)>,
+    pub(crate) scores: Option<(f32, f32)>,
 }
 
 impl Outcome {
-    fn score(&self) -> Option<f32> {
+    pub(crate) fn score(&self) -> Option<f32> {
         self.scores.map(|(b, w)| b.max(w))
     }
 
-    fn passed(&self) -> bool {
+    pub(crate) fn passed(&self) -> bool {
         self.score().is_some_and(|s| s <= self.threshold)
     }
 }
@@ -217,60 +240,7 @@ fn compare(root: &Path, jobs: &[Job]) -> Result<bool, String> {
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut outcomes = Vec::new();
     for job in jobs {
-        let ours = render(job)?;
-        write_png(
-            &out.join(format!("{}-lottier.png", job.name)),
-            job.width,
-            job.height,
-            &unpremultiply(&ours),
-        )?;
-        let Ok(reference) = read_png(&job.reference) else {
-            outcomes.push(Outcome {
-                name: job.name.clone(),
-                threshold: job.threshold,
-                scores: None,
-            });
-            continue;
-        };
-        if (reference.width, reference.height) != (job.width as usize, job.height as usize) {
-            return Err(format!(
-                "{}: {}x{}, expected {}x{} (run --update)",
-                job.reference.display(),
-                reference.width,
-                reference.height,
-                job.width,
-                job.height
-            ));
-        }
-        std::fs::copy(
-            &job.reference,
-            out.join(format!("{}-lottie-web.png", job.name)),
-        )
-        .map_err(|e| format!("{}: {e}", job.reference.display()))?;
-        let (w, h) = (job.width as usize, job.height as usize);
-        let score = |bg: f32| {
-            let r = over_straight(&reference.rgba, w, h, bg);
-            let t = over_premul(&ours, w, h, bg);
-            flip::flip(&r, &t, DEFAULT_PPD)
-        };
-        let (black, white) = (score(0.0), score(1.0));
-        let map: Vec<f32> = black
-            .errors
-            .iter()
-            .zip(&white.errors)
-            .map(|(a, b)| a.max(*b))
-            .collect();
-        write_png(
-            &out.join(format!("{}-flip.png", job.name)),
-            job.width,
-            job.height,
-            &magma(&map),
-        )?;
-        outcomes.push(Outcome {
-            name: job.name.clone(),
-            threshold: job.threshold,
-            scores: Some((black.mean, white.mean)),
-        });
+        outcomes.push(compare_one(job, &out)?);
     }
 
     let report = out.join("index.html");
@@ -298,6 +268,64 @@ fn compare(root: &Path, jobs: &[Job]) -> Result<bool, String> {
         println!("missing references: run `cargo xtask golden --update`");
     }
     Ok(ok)
+}
+
+/// Renders `job` with Lottier and scores it against its reference, writing Lottier's image,
+/// a copy of the reference and the FLIP map into `out`.
+pub(crate) fn compare_one(job: &Job, out: &Path) -> Result<Outcome, String> {
+    let ours = render(job)?;
+    write_png(
+        &out.join(format!("{}-lottier.png", job.name)),
+        job.width,
+        job.height,
+        &unpremultiply(&ours),
+    )?;
+    let missing = Outcome {
+        name: job.name.clone(),
+        threshold: job.threshold,
+        scores: None,
+    };
+    let Ok(reference) = read_png(&job.reference) else {
+        return Ok(missing);
+    };
+    if (reference.width, reference.height) != (job.width as usize, job.height as usize) {
+        return Err(format!(
+            "{}: {}x{}, expected {}x{} (run --update)",
+            job.reference.display(),
+            reference.width,
+            reference.height,
+            job.width,
+            job.height
+        ));
+    }
+    std::fs::copy(
+        &job.reference,
+        out.join(format!("{}-lottie-web.png", job.name)),
+    )
+    .map_err(|e| format!("{}: {e}", job.reference.display()))?;
+    let (w, h) = (job.width as usize, job.height as usize);
+    let score = |bg: f32| {
+        let r = over_straight(&reference.rgba, w, h, bg);
+        let t = over_premul(&ours, w, h, bg);
+        flip::flip(&r, &t, DEFAULT_PPD)
+    };
+    let (black, white) = (score(0.0), score(1.0));
+    let map: Vec<f32> = black
+        .errors
+        .iter()
+        .zip(&white.errors)
+        .map(|(a, b)| a.max(*b))
+        .collect();
+    write_png(
+        &out.join(format!("{}-flip.png", job.name)),
+        job.width,
+        job.height,
+        &magma(&map),
+    )?;
+    Ok(Outcome {
+        scores: Some((black.mean, white.mean)),
+        ..missing
+    })
 }
 
 /// Lottier's premultiplied RGBA render of a job.
@@ -408,40 +436,52 @@ fn magma(errors: &[f32]) -> Vec<u8> {
         .collect()
 }
 
-fn html(outcomes: &[Outcome]) -> String {
-    let mut s = String::from(
-        "<!doctype html><meta charset=utf-8><title>Lottier golden images</title><style>\
-         body{font:14px system-ui;margin:24px;background:#f4f4f4}\
-         table{border-collapse:collapse}td,th{padding:6px 10px;text-align:left;vertical-align:top}\
-         tr{border-bottom:1px solid #ddd}.fail{color:#b00;font-weight:600}.ok{color:#070}\
-         img{image-rendering:pixelated;width:200px;background:\
-         repeating-conic-gradient(#ccc 0 25%,#fff 0 50%) 0 0/16px 16px}\
-         </style><h1>Lottier against lottie-web</h1>\
+/// The report page's head: style and title.
+pub(crate) fn html_head(title: &str) -> String {
+    format!(
+        "<!doctype html><meta charset=utf-8><title>{title}</title><style>\
+         body{{font:14px system-ui;margin:24px;background:#f4f4f4}}\
+         table{{border-collapse:collapse}}td,th{{padding:6px 10px;text-align:left;vertical-align:top}}\
+         tr{{border-bottom:1px solid #ddd}}.fail{{color:#b00;font-weight:600}}.ok{{color:#070}}\
+         img{{image-rendering:pixelated;width:200px;background:\
+         repeating-conic-gradient(#ccc 0 25%,#fff 0 50%) 0 0/16px 16px}}\
+         </style><h1>{title}</h1>\
          <p>FLIP: worse of the images composited over black and over white (0 identical, 1 \
-         opposite). Error map: the larger error per pixel of the two.</p>\
-         <table><tr><th>case</th><th>FLIP</th><th>limit</th><th>lottie-web</th><th>Lottier</th>\
-         <th>FLIP map</th></tr>",
-    );
-    for o in outcomes {
-        let (class, score) = match o.score() {
-            None => ("fail", "missing reference".to_owned()),
-            Some(v) => (
-                if o.passed() { "ok" } else { "fail" },
-                format!(
-                    "{v:.4}<br><small>black {:.4}<br>white {:.4}</small>",
-                    o.scores.map_or(0.0, |s| s.0),
-                    o.scores.map_or(0.0, |s| s.1)
-                ),
+         opposite). Error map: the larger error per pixel of the two.</p>"
+    )
+}
+
+/// A report table's header row.
+pub(crate) const TABLE_HEAD: &str = "<table><tr><th>case</th><th>FLIP</th><th>limit</th>\
+     <th>lottie-web</th><th>Lottier</th><th>FLIP map</th></tr>";
+
+/// One report row: the frame's scores and its three images.
+pub(crate) fn html_row(o: &Outcome) -> String {
+    let (class, score) = match o.score() {
+        None => ("fail", "missing reference".to_owned()),
+        Some(v) => (
+            if o.passed() { "ok" } else { "fail" },
+            format!(
+                "{v:.4}<br><small>black {:.4}<br>white {:.4}</small>",
+                o.scores.map_or(0.0, |s| s.0),
+                o.scores.map_or(0.0, |s| s.1)
             ),
-        };
-        let n = &o.name;
-        let _ = write!(
-            s,
-            "<tr><td>{n}</td><td class={class}>{score}</td><td>{:.4}</td>\
-             <td><img src=\"{n}-lottie-web.png\"></td><td><img src=\"{n}-lottier.png\"></td>\
-             <td><img src=\"{n}-flip.png\"></td></tr>",
-            o.threshold
-        );
+        ),
+    };
+    let n = &o.name;
+    format!(
+        "<tr><td>{n}</td><td class={class}>{score}</td><td>{:.4}</td>\
+         <td><img src=\"{n}-lottie-web.png\"></td><td><img src=\"{n}-lottier.png\"></td>\
+         <td><img src=\"{n}-flip.png\"></td></tr>",
+        o.threshold
+    )
+}
+
+fn html(outcomes: &[Outcome]) -> String {
+    let mut s = html_head("Lottier against lottie-web");
+    s.push_str(TABLE_HEAD);
+    for o in outcomes {
+        s.push_str(&html_row(o));
     }
     s.push_str("</table>");
     s
