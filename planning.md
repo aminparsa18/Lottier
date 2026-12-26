@@ -574,9 +574,14 @@ Steps, one PR each (decided 2026-12-26). Mark a step "✅ Done" with a line on w
   zero becomes a line, and a straight closing segment becomes only the close;
   `Affine::rotate_degrees` is exact at multiples of 90°; property tests for inversion and
   composition; tests pass with and without `std` (libm).
-- **G2. Bezier maths and adaptive flattening.** Evaluation, derivatives, splitting; the number of
-  line segments chosen from the curve's shape for a tolerance in device pixels (0.25 px default,
-  §3.5); a property test that the flattened output stays within that tolerance.
+- **G2. Bezier maths and adaptive flattening. ✅ Done** Evaluation, derivatives, splitting; the
+  number of line segments chosen from the curve's shape for a tolerance in device pixels (0.25 px
+  default, §3.5); a property test that the flattened output stays within that tolerance. Landed:
+  Wang's formula (`n = ⌈√(0.75·M / tol)⌉`, M the largest second difference of the control
+  points), uniform steps in `t`: a proven bound and the simplest method. Methods that place fewer
+  segments (kurbo's parabola approximation) wait for a benchmark showing they pay (§6). At most
+  1024 segments per curve, so huge or non-finite coordinates cannot make it unbounded.
+  `Path::flatten` passes elements to a callback and allocates nothing.
 - **G3. Path measuring and trimming.** Segment lengths summed in `f64`; a sub-path between two
   distances; Lottie start/end/offset with wraparound (the per-shape and simultaneous modes
   themselves are scene work in M5).

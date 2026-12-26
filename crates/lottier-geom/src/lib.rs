@@ -22,12 +22,15 @@ extern crate std;
 use libm as _;
 
 mod affine;
+mod cubic;
+mod flatten;
 mod math;
 mod path;
 mod point;
 mod rect;
 
 pub use affine::Affine;
+pub use cubic::CubicBez;
 pub use path::{BezierVertex, Elements, Path, PathEl};
 pub use point::Point;
 pub use rect::Rect;
