@@ -37,6 +37,14 @@ try {
       '#c{overflow:hidden}</style></head><body><div id="c"></div></body></html>',
   );
   await page.addScriptTag({ content: lottieJs });
+  // lottie-web errors (an exception while building or drawing) would leave a blank or partial
+  // reference: report them with the job, and fail at the end.
+  let errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+  });
+  let failed = 0;
 
   for (const job of jobs) {
     const data = JSON.parse(fs.readFileSync(job.input, 'utf8'));
@@ -72,6 +80,15 @@ try {
     fs.mkdirSync(path.dirname(job.output), { recursive: true });
     await page.locator('#c').screenshot({ path: job.output, omitBackground: true });
     console.log(`${job.output}`);
+    if (errors.length) {
+      failed += 1;
+      console.error(`  lottie-web errors in ${job.input}:\n    ${errors.join('\n    ')}`);
+      errors = [];
+    }
+  }
+  if (failed) {
+    console.error(`${failed} job(s) had lottie-web errors`);
+    process.exitCode = 1;
   }
 } finally {
   await browser.close();

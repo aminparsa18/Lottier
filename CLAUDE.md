@@ -86,7 +86,9 @@ tools/golden/           Node + Playwright + lottie-web 5.13.0 (render.mjs) for `
 tools/parse-compare/    timing programs for bench-compare (Lottier, rlottie, tlottie) and the heap
                         allocation counter (alloc-count.c, macOS), built by the xtask outside the
                         workspace into target/bench-compare/
-tests/fixtures/         hand-written one-feature Lottie files (our own; no licence questions)
+tests/fixtures/         hand-written one-feature Lottie files (our own; no licence questions); scene-*.json
+                        are the golden-image fixtures, written by tests/golden/make_fixtures.py
+tests/golden/           manifest.toml (cases, thresholds) and refs/ (lottie-web PNGs, committed)
 corpus/manifest.toml    public animations pinned by commit + SHA-256; corpus/files/ committed (spec
                         samples), everything else downloaded into corpus/cache/ (gitignored)
 fuzz/                   cargo-fuzz targets parse (raw bytes, or a generated Lottie document when the
