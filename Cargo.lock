@@ -836,8 +836,11 @@ dependencies = [
 name = "xtask"
 version = "0.0.0"
 dependencies = [
+ "lottier",
  "lottier-format",
+ "png",
  "serde",
+ "serde_json",
  "sha2",
  "toml",
 ]

@@ -78,7 +78,11 @@ crates/lottier          public facade: Composition, Player, Error (first API, M4
                         (counting allocator: a second render allocates nothing), benches/render.rs
 xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed
                         and memory for now; src/bench.rs) with a live dashboard (src/live.rs), statistics
-                        (src/stats.rs) and an SVG summary card (src/svg.rs); golden is a stub
+                        (src/stats.rs) and an SVG summary card (src/svg.rs); golden (src/golden.rs:
+                        manifest tests/golden/manifest.toml, refs tests/golden/refs/, HTML report in
+                        out/golden/) with our own FLIP (src/flip.rs, checked against NVIDIA's values
+                        on xtask/tests/flip/)
+tools/golden/           Node + Playwright + lottie-web 5.13.0 (render.mjs) for `golden --update` only
 tools/parse-compare/    timing programs for bench-compare (Lottier, rlottie, tlottie) and the heap
                         allocation counter (alloc-count.c, macOS), built by the xtask outside the
                         workspace into target/bench-compare/
@@ -126,8 +130,8 @@ cargo xtask bench-compare                  # parse speed and memory vs rlottie a
                                            # report.md + summary.svg in out/bench-compare/<time>/
 cargo xtask bench-compare --ab main        # working tree vs a commit: keep a change only if it measures
 cargo xtask bench-watch                    # follow a running bench-compare live, in another terminal
-# stub until its milestone:
-cargo xtask golden [--update]              # M4: compare against reference renders; report in out/
+cargo xtask golden [names…]                # Lottier vs lottie-web references (FLIP); report in out/golden/
+cargo xtask golden --update [names…]       # re-render references (Node: tools/golden/README.md)
 ```
 
 When running bench-compare in the background, tell the user to run `cargo xtask bench-watch` in a

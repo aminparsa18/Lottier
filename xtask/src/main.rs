@@ -9,6 +9,8 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 mod bench;
+mod flip;
+mod golden;
 mod live;
 mod stats;
 mod svg;
@@ -21,7 +23,9 @@ commands:
                   download the test corpus listed in corpus/manifest.toml into corpus/cache/
                   and verify every file's SHA-256; --check then parses every file and
                   reports which load and which are rejected; --offline only verifies
-  golden          compare renders against reference images (--update to regenerate)
+  golden [--update] [names…]
+                  compare Lottier's renders with lottie-web references (FLIP); report in
+                  out/golden/; --update renders the references again (needs Node)
   bench-compare [--ab <rev>] [--rounds n] [--engines list] [--files list] [--no-live]
                   parse speed: Lottier vs rlottie vs tlottie, or the working tree vs <rev>;
                   report in out/bench-compare/ (--help for details)
@@ -44,10 +48,7 @@ fn main() -> ExitCode {
         },
         "bench-compare" => bench::run(rest),
         "bench-watch" => live::watch(&workspace_root()),
-        "golden" => {
-            eprintln!("xtask golden: not implemented yet (M4)");
-            ExitCode::FAILURE
-        }
+        "golden" => golden::run(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             ExitCode::SUCCESS

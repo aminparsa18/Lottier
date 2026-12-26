@@ -1125,6 +1125,28 @@ by the golden images in S5-S6.
   `cargo xtask golden` without Node; corpus references go in the gitignored cache. Tests: FLIP
   against values from the paper and NVIDIA's reference implementation (identical images give 0,
   known pairs give their published mean), and the manifest and report on a toy case.
+  Landed:
+  - `tools/golden/render.mjs`: Playwright 1.66.1 and lottie-web 5.13.0, pinned by
+    `package-lock.json`. Chromium runs headless with an sRGB colour profile, and each frame is
+    screenshotted with a transparent background. `tools/golden/README.md` has the setup.
+  - `cargo xtask golden [--update] [names…]` (`xtask/src/golden.rs`):
+    - The manifest is `tests/golden/manifest.toml`; it rejects unknown keys and requires a
+      `reason` for any threshold above the default.
+    - References are `tests/golden/refs/<stem>-f<frame>-<w>x<h>.png`, committed.
+    - The score is the worse mean FLIP over black and over white.
+    - The report is `out/golden/<time>/index.html`: lottie-web, Lottier and a magma error map
+      side by side, on a checkerboard.
+    - It exits with failure when a case is over its threshold or has no reference.
+  - `xtask/src/flip.rs`: LDR FLIP with separable filters and edge-repeating borders. Run on
+    seven pairs (`xtask/tests/flip/`, made by `make_pairs.py`), it is within 1e-4 of NVIDIA's
+    `flip-evaluator` means. The pairs range from identical (0) to a colour swap (0.952): solid
+    greys 0.169, a disc shifted by 0.6 px 0.062, a softer edge 0.042, noise 0.073, a checker
+    against grey 0.493. Dropping the Hunt adjustment fails that test.
+  - The default threshold is 0.02 for now; S6 sets it from the fixtures' reports.
+  - The toy case `scene-basic` (a rounded rectangle with fill and stroke under a translucent
+    ellipse, at 200 px) scores 0.0044, with error only along anti-aliased edges; changing its
+    fill's green by 0.1 scores 0.041 and fails.
+  - CI runs `cargo xtask golden` (ubuntu, no Node) and uploads the report when it fails.
 - **S6. Static-shape fixtures and exit.** One-feature fixtures for what M4 renders: each shape
   kind in both directions, both fill rules, strokes with every cap and join, miter limits and
   dashes, linear and radial gradients with highlight and opacity stops (confirms D18), group and

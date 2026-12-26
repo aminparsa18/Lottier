@@ -1,0 +1,11 @@
+{
+  "name": "lottier-golden",
+  "private": true,
+  "description": "Renders lottie-web reference images for `cargo xtask golden --update` (planning.md D21)",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "lottie-web": "5.13.0",
+    "playwright": "1.66.1"
+  }
+}

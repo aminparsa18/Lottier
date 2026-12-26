@@ -753,7 +753,7 @@ fn checkout(root: &Path, tree: &Path, sha: &str) -> Result<(), String> {
 // ---------------------------------------------------------------------------------------------
 // Machine and source description.
 
-fn command_text(program: &str, args: &[&str]) -> Option<String> {
+pub(crate) fn command_text(program: &str, args: &[&str]) -> Option<String> {
     let out = Command::new(program).args(args).output().ok()?;
     if !out.status.success() {
         return None;
