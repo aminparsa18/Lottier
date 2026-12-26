@@ -14,6 +14,10 @@ mod imp {
     pub(crate) fn floor64(x: f64) -> f64 {
         x.floor()
     }
+
+    pub(crate) fn atan2(y: f32, x: f32) -> f32 {
+        y.atan2(x)
+    }
 }
 
 #[cfg(not(feature = "std"))]
@@ -29,6 +33,10 @@ mod imp {
     pub(crate) fn floor64(x: f64) -> f64 {
         libm::floor(x)
     }
+
+    pub(crate) fn atan2(y: f32, x: f32) -> f32 {
+        libm::atan2f(y, x)
+    }
 }
 
-pub(crate) use imp::{floor64, sin_cos, sqrt};
+pub(crate) use imp::{atan2, floor64, sin_cos, sqrt};

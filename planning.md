@@ -609,9 +609,20 @@ Steps, one PR each (decided 2026-12-26). Mark a step "✅ Done" with a line on w
   the top; stars and polygons at the outer point straight up, turned by `r`. The builders take an
   explicit `Direction`; how the file's `d` maps to it is D15. The point count is a `u32` the
   scene bounds with `LoadOptions::max_polystar_points`.
-- **G5. Stroker.** Butt/round/square caps, miter/round/bevel joins, miter limit; output is a path
-  filled with the non-zero rule. Degenerate input (zero length, coincident points, cusps) gives
-  no NaN.
+- **G5. Stroker. ✅ Done** Butt/round/square caps, miter/round/bevel joins, miter limit; output
+  is a path filled with the non-zero rule. Degenerate input (zero length, coincident points,
+  cusps) gives no NaN. Landed: `Stroker` flattens first (as tlottie does), then offsets each
+  polyline: one contour per open sub-path, two opposite rings per closed one. Corners of the
+  original path get the requested join (miter over the limit becomes a bevel, as in Canvas);
+  vertices inside a flattened curve get a round join, which adds no points at small angles and
+  rounds cusps. On the inner side of a turn the outline goes through the vertex, as in Skia: a
+  shortcut through the crossing point of the offset lines was tried and dropped, because with a
+  stroke wider than a closed shape it folds the inner ring over and leaves holes (found by the
+  property test below). That costs two edges per inner corner; revisit with a benchmark in M6.
+  Zero-length sub-paths are dots (round or square caps, nothing for butt). Property tests: no
+  NaN and nothing beyond the widest join or cap; and, with round caps and joins, the non-zero
+  fill covers exactly the points within half the width of the path (checked at sample points;
+  a deliberately broken inner join fails it).
 - **G6. Dasher.** Lottie dash/gap/offset semantics, with the number of dash segments bounded
   (`LoadOptions` limit, §3.8).
 - **G7. Exit.** Our stroke outlines and tiny-skia's, both filled by tiny-skia, compared as

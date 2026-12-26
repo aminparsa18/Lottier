@@ -46,7 +46,8 @@ crates/lottier-cli      `lottier info <file> [--json]` (binary name `lottier`; s
 crates/lottier-geom     f32 geometry (M2, D14): Point, Affine, Rect, Path (+ Lottie bezier input),
                         CubicBez, flattening (src/flatten.rs), PathMeasure + TrimRange
                         (src/measure.rs, src/trim.rs; lottie-web's trim rules), rect/ellipse/
-                        polystar builders (src/shapes.rs; lottie-web's point placement);
+                        polystar builders (src/shapes.rs; lottie-web's point placement),
+                        Stroker (src/stroke.rs: flatten, then offset polylines);
                         float functions via src/math.rs (std, or libm without std)
 crates/lottier-raster   rasterizer (empty until M3); unsafe only in src/simd.rs
 crates/lottier          public facade (empty until M4); scene evaluation will live in src/scene.rs
