@@ -726,7 +726,7 @@ surface or layer).
   otherwise), bounded in the test at 96/255 and 2%. Baseline (x86_64, `cargo bench -p
   lottier-raster --bench raster`): a filled ellipse 10.6 µs at 64 px, 0.43 ms at 512 px,
   1.67 ms at 1024 px; a 7-point star 0.30 ms at 512 px; a stroked ellipse 0.31 ms at 512 px.
-- **R2. Surface and solid fills.** `Surface` borrows the caller's `&mut [u8]` with width, height,
+- **R2. Surface and solid fills. ✅ Done** `Surface` borrows the caller's `&mut [u8]` with width, height,
   stride and `PixelFormat` (D16), checked once (stride, overflow, `max_surface` size); every
   error is a value, never a panic. `Color` (straight `f32` RGBA) turns into premultiplied 8-bit
   once per paint. Source-over of spans with coverage x opacity in premultiplied 8-bit, with
@@ -734,6 +734,21 @@ surface or layer).
   the edges, so the loops do not care about it. Colour maths in the stored (sRGB-encoded) values,
   as browsers and so lottie-web blend. Tests against the same formula in `f64` (within 1/255),
   for every coverage and alpha in a sweep; clear, fill and overlap cases.
+  Landed: `Surface::new(data, width, height, stride, PixelFormat) -> Result<_, SurfaceError>`
+  (each side at most `MAX_DIMENSION`; the last row needs only `width * 4` bytes; padding
+  between rows is never touched), `Surface::clear(Color)` and
+  `Surface::fill(&Spans, &Paint, opacity)` with `Paint::Solid(Color)`. The paint is
+  premultiplied and rounded to 8 bits once, opacity folded in, and put in the surface's byte
+  order there, so the loop (`composite.rs`, R6's target) never looks at the format. Each pixel
+  is rounded once from the exact value: `S + d·(255 − Sa)/255` at full coverage, and
+  `(S·c·255 + d·(65025 − Sa·c)) / 65025` otherwise, instead of rounding the source first (two
+  roundings can add up past 1/255). With 255 and 65025 odd there are no ties, so the result
+  equals the `f64` formula rounded, exactly: checked for every coverage and destination value
+  over a grid of colours, and by a property test on random premultiplied pixels, colours,
+  opacities and coverages (failing on two deliberately broken blends). End to end, shapes
+  rasterized and painted over a varying background are within 1/255 of the `f64` composite of
+  the exact coverage. Baseline (x86_64, an ellipse's spans at 512 px): opaque 23 µs (mostly a
+  copy), translucent 0.20 ms (every pixel blended; 1.3 Gpixel/s of surface).
 - **R3. Gradients.** Linear and radial with highlight (Lottie `h`, `a`: a focal point inside
   the circle, as lottie-web draws it), pad extend, mapped through the inverse of the paint
   transform. A 256-entry premultiplied colour table per gradient, built from colour stops with
