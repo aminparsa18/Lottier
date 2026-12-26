@@ -56,9 +56,10 @@ crates/lottier-raster   rasterizer (M3, in progress): coverage rasterizer (src/r
                         sparse Spans (src/spans.rs); Surface (src/surface.rs: caller's RGBA8/BGRA8
                         premul buffer), Color/Paint (src/paint.rs), gradients with a 256-entry
                         ColorTable (src/gradient.rs; D18: lottie-web's SVG rules), source-over
-                        loops rounded once (src/composite.rs); math.rs shim (std or libm); unsafe only in
+                        loops rounded once (src/composite.rs), Spans::combine mask operations
+                        (src/mask.rs; D19); math.rs shim (std or libm); unsafe only in
                         src/simd.rs. tests/common: the exact f64 coverage reference (D17) every
-                        pixel test compares with; benches/raster.rs (divan, coverage and paint rate)
+                        pixel test compares with; benches/raster.rs (divan, coverage, paint and mask rate)
 crates/lottier          public facade (empty until M4); scene evaluation will live in src/scene.rs
 xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed
                         and memory for now; src/bench.rs) with a live dashboard (src/live.rs), statistics

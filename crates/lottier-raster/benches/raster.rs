@@ -13,8 +13,8 @@ use lottier_geom::{
     Affine, Direction, LineCap, LineJoin, Path, Point, Polystar, PolystarKind, StrokeStyle, Stroker,
 };
 use lottier_raster::{
-    Color, ColorStop, ColorTable, FillRule, LinearGradient, Paint, PixelFormat, RadialGradient,
-    Rasterizer, Spans, Surface,
+    Color, ColorStop, ColorTable, FillRule, LinearGradient, MaskMode, MaskOp, Paint, PixelFormat,
+    RadialGradient, Rasterizer, Spans, Surface,
 };
 
 const SIZES: &[u32] = &[64, 256, 512, 1024];
@@ -173,4 +173,49 @@ fn paint_radial_gradient(bencher: Bencher, size: u32) {
         transform: Affine::IDENTITY,
     });
     bench_paint_with(bencher, size, &paint);
+}
+
+/// A mask operation (R4): an ellipse's spans combined with a star's, both made once.
+fn bench_mask(bencher: Bencher, size: u32, op: MaskOp) {
+    let mut raster = Rasterizer::new();
+    let (mut a, mut m, mut out) = (Spans::new(), Spans::new(), Spans::new());
+    let id = Affine::IDENTITY;
+    raster.fill(
+        &scaled(&shape("ellipse"), size),
+        &id,
+        FillRule::NonZero,
+        size,
+        size,
+        &mut a,
+    );
+    raster.fill(
+        &scaled(&shape("star"), size),
+        &id,
+        FillRule::NonZero,
+        size,
+        size,
+        &mut m,
+    );
+    bencher
+        .counter(ItemsCount::new(size as usize * size as usize))
+        .bench_local(|| {
+            divan::black_box(&a).combine(divan::black_box(&m), op, size, size, &mut out);
+            divan::black_box(out.span_count());
+        });
+}
+
+#[divan::bench(args = SIZES)]
+fn mask_intersect(bencher: Bencher, size: u32) {
+    bench_mask(bencher, size, MaskOp::new(MaskMode::Intersect));
+}
+
+/// Inverted: every row is visited across the whole width.
+#[divan::bench(args = SIZES)]
+fn mask_subtract_inverted(bencher: Bencher, size: u32) {
+    let op = MaskOp {
+        mode: MaskMode::Subtract,
+        opacity: 0.8,
+        inverted: true,
+    };
+    bench_mask(bencher, size, op);
 }

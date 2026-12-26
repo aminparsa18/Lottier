@@ -48,6 +48,9 @@ All notable changes to Lottier's public API are recorded here. The format follow
   `Paint::RadialGradient(RadialGradient { table, center, radius, focal, transform })`, with
   `RadialGradient::lottie_focal(start, end, highlight_length, highlight_angle)`. `Paint` now has
   a lifetime (`Paint<'a>`) and is no longer `PartialEq`.
+- `lottier-raster`: `Spans::combine(&mask, MaskOp, width, height, &mut out)`, which applies a
+  mask to coverage and keeps it sparse; `MaskOp { mode, opacity, inverted }` (`MaskOp::new`) with
+  `MaskMode::{Add, Subtract, Intersect, Lighten, Darken, Difference}`.
 - `lottier-format`: `parse_json(bytes, &LoadOptions) -> Result<Composition, Error>` and the full
   data model in `lottier_format::model`: every layer type, every shape item, text, effects, masks,
   track mattes, assets, markers, fonts, glyphs and slots; `Property<T>` (static or keyframe
