@@ -154,14 +154,38 @@ impl ShapeKind {
     }
 }
 
-/// Path direction (`d`): reversed paths change how trim paths and some modifiers walk them.
+/// Path direction (`d`), as written in the file: it changes where trim paths and dashes run.
+///
+/// The model does not decide what the value means, because lottie-web reads it differently per
+/// shape (planning.md D15): use [`Direction::reversed_rect`] for rectangles and
+/// [`Direction::reversed`] for ellipses and stars. lottie-web ignores `d` on bezier paths (`sh`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Direction {
-    /// 1 (or missing).
+    /// No `d` in the file.
     #[default]
-    Normal,
-    /// 3 (2 is treated the same way, as some exporters write it).
-    Reversed,
+    Missing,
+    /// 1: clockwise.
+    Clockwise,
+    /// 2: not in the spec, written by some exporters.
+    Two,
+    /// 3: counter-clockwise.
+    CounterClockwise,
+    /// Any other number (including fractions).
+    Other,
+}
+
+impl Direction {
+    /// Whether a rectangle (`rc`) with this `d` runs counter-clockwise, as lottie-web draws it:
+    /// clockwise only for 1 and 2, so a missing `d` is reversed.
+    pub fn reversed_rect(self) -> bool {
+        !matches!(self, Self::Clockwise | Self::Two)
+    }
+
+    /// Whether an ellipse (`el`) or star (`sr`) with this `d` runs counter-clockwise, as
+    /// lottie-web draws it: only for 3.
+    pub fn reversed(self) -> bool {
+        self == Self::CounterClockwise
+    }
 }
 
 /// A star or polygon (`sr`).

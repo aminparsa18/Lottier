@@ -95,19 +95,29 @@ impl NumOrProp {
 
 /// `d`: a direction number on geometry, a dash list on strokes.
 enum DirOrDashes {
-    Dir(i64),
+    Dir(Direction),
     Dashes(Vec<Dash>),
 }
 
 impl Read for DirOrDashes {
     fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
         match r.kind()? {
-            Kind::Number => Ok(DirOrDashes::Dir(match r.number()? {
-                Num::Int(v) => v,
-                Num::UInt(v) => i64::try_from(v).unwrap_or(1),
-                Num::Float(v) if v.is_finite() => v as i64,
-                Num::Float(_) => 1,
-            })),
+            Kind::Number => {
+                // Kept as written; what it means depends on the shape (planning.md D15).
+                // A fraction is none of 1, 2, 3, as in lottie-web's `===` tests.
+                let code = match r.number()? {
+                    Num::Int(v) => Some(v),
+                    Num::UInt(v) => i64::try_from(v).ok(),
+                    Num::Float(v) if v == 1.0 || v == 2.0 || v == 3.0 => Some(v as i64),
+                    Num::Float(_) => None,
+                };
+                Ok(DirOrDashes::Dir(match code {
+                    Some(1) => Direction::Clockwise,
+                    Some(2) => Direction::Two,
+                    Some(3) => Direction::CounterClockwise,
+                    _ => Direction::Other,
+                }))
+            }
             Kind::Array => {
                 let max = cx.opts.max_dash_segments;
                 let mut dashes = Vec::new();
@@ -286,8 +296,9 @@ fn pick<T: Copy>(cx: &mut Ctx, v: Option<i64>, default: T, table: &[(i64, T)]) -
 
 fn direction(r: &RawShape) -> Direction {
     match r.d {
-        Some(DirOrDashes::Dir(2 | 3)) => Direction::Reversed,
-        _ => Direction::Normal,
+        Some(DirOrDashes::Dir(d)) => d,
+        // Missing, or a dash list where a direction belongs.
+        _ => Direction::Missing,
     }
 }
 

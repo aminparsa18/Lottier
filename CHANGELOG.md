@@ -38,6 +38,10 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - `lottier-format`: `WarningKind::InvalidUtf8`.
 
 ### Changed
+- `lottier-format`: `Direction` keeps the shape's `d` as written (`Missing`, `Clockwise`, `Two`,
+  `CounterClockwise`, `Other`) instead of `Normal`/`Reversed`; `Direction::reversed_rect()` and
+  `Direction::reversed()` give lottie-web's reading for rectangles and for ellipses and stars
+  (planning.md D15). Before, `d` = 2 read as reversed and a missing `d` could not be told from 1.
 - `lottier-format`: input that is not valid UTF-8 is no longer rejected when the bad bytes are
   inside strings; each invalid byte is read as `?` and reported as `WarningKind::InvalidUtf8`
   (lottie-web plays such files). Invalid bytes outside strings are still a syntax error at the
