@@ -21,6 +21,10 @@ All notable changes to Lottier's public API are recorded here. The format follow
   `Path::push_polystar` (`Polystar`, `PolystarKind`), with lottie-web's start points, point
   order, tangents and kappa (`LOTTIE_KAPPA` = 0.5519), and a `Direction` (clockwise or
   counter-clockwise).
+- `lottier-geom`: `Stroker::stroke(path, &StrokeStyle, tolerance, out)`, which turns a path
+  into its stroke outline (to fill with the non-zero rule), with `LineCap` (butt, round,
+  square), `LineJoin` (miter, round, bevel) and a Canvas-style miter limit; the scratch buffer
+  is kept between calls.
 - `lottier-format`: `parse_json(bytes, &LoadOptions) -> Result<Composition, Error>` and the full
   data model in `lottier_format::model`: every layer type, every shape item, text, effects, masks,
   track mattes, assets, markers, fonts, glyphs and slots; `Property<T>` (static or keyframe

@@ -30,6 +30,7 @@ mod path;
 mod point;
 mod rect;
 mod shapes;
+mod stroke;
 mod trim;
 
 pub use affine::Affine;
@@ -39,4 +40,5 @@ pub use path::{BezierVertex, Elements, Path, PathEl};
 pub use point::Point;
 pub use rect::Rect;
 pub use shapes::{Direction, LOTTIE_KAPPA, Polystar, PolystarKind};
+pub use stroke::{LineCap, LineJoin, StrokeStyle, Stroker};
 pub use trim::TrimRange;
