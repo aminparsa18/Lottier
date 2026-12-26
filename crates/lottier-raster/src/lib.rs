@@ -8,7 +8,11 @@
 //! colour, or a [`LinearGradient`] or [`RadialGradient`] (with a highlight) whose colours come
 //! from a [`ColorTable`] (R3).
 //!
-//! Still to come in M3: span masks (R4),
+//! [`Spans::combine`] applies a mask to coverage with a [`MaskOp`] (add, subtract, intersect,
+//! lighten, darken, difference; opacity; inverted), keeping it sparse; alpha track mattes are
+//! the same operation (R4).
+//!
+//! Still to come in M3:
 //! offscreen layers and blend modes (R5), and the SIMD versions of the hot loops (R6).
 //!
 //! `unsafe` is denied in this crate except in the private `simd` module, the only module that
@@ -25,6 +29,7 @@ extern crate std;
 
 mod composite;
 mod gradient;
+mod mask;
 mod math;
 mod paint;
 mod rasterizer;
@@ -36,6 +41,7 @@ mod surface;
 pub use gradient::{
     ColorStop, ColorTable, LinearGradient, OpacityStop, RadialGradient, TABLE_SIZE,
 };
+pub use mask::{MaskMode, MaskOp};
 pub use paint::{Color, Paint};
 pub use rasterizer::{BAND, DEFAULT_TOLERANCE, FillRule, MAX_DIMENSION, Rasterizer};
 pub use spans::{Span, Spans};

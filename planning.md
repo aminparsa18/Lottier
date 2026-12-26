@@ -548,6 +548,21 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   256-entry table (§3.5) is checked against the paint as stored, as solid fills are; against
   the continuous gradient it is within 2/255 (R3). To be confirmed against lottie-web renders by
   the golden images (M4).
+- **D19. Mask operations in the rasterizer; the mapping from Lottie is the scene's** (decided
+  2026-12-26, in R4). Read from lottie-web's `mask.js`: add paints the mask white over what is
+  accumulated (`A + M − A·M`), subtract black (`A·(1 − M)`), intersect uses the mask as an alpha
+  mask over everything accumulated so far (`A·M`); lighten, darken and difference have no code of
+  their own and are drawn as add. A mask's opacity is the path's `fill-opacity`, and an inverted
+  mask adds the composition rectangle to the same path, so the outside gets the opacity:
+  `o·(1 − M)`. The accumulation starts empty, or full when the first drawn mask is subtract or
+  intersect. Expansion is a stroke of twice the amount (positive) or an erode filter (negative).
+  The canvas renderer ignores modes, opacity and expansion (one clip path), so the SVG renderer
+  is the reference. `lottier-raster` offers the operations on coverage (with lighten as max,
+  darken as min, difference as `abs(A − M)`, their After Effects meaning) and value inversion;
+  the scene (M5) decides the start value and whether lighten, darken and difference follow
+  lottie-web (add) or After Effects. One lottie-web quirk is left for M5 to decide: its
+  inversion is geometric with the non-zero rule, so it only inverts when the mask path winds
+  opposite to the rectangle.
 
 ## 8. Open decisions
 
@@ -787,11 +802,25 @@ surface or layer).
   per row instead of per pixel measured 17-24% faster for linear gradients and 4-12% for radial
   ones, so it was kept. Baseline (x86_64, an ellipse at 512 px): linear 0.55 ms, radial 1.2 ms
   (a square root per pixel).
-- **R4. Span masks.** Operations on two span lists: add, subtract, intersect, difference (Lottie
+- **R4. Span masks. ✅ Done** Operations on two span lists: add, subtract, intersect, difference (Lottie
   mask modes), each with an opacity, and inversion; alpha and inverted-alpha track mattes become
   the same operations on the matte's coverage. Results stay sparse. Mask expansion is geometry
   (scene, M5) and feather is M9. Tests: each mode against the per-pixel formula on the exact
   coverage of two shapes, and algebra (A add nothing = A, A intersect A = A, ...).
+  Landed (rules in D19): `Spans::combine(&mask, MaskOp { mode, opacity, inverted }, width,
+  height, &mut out)` with `MaskMode` add, subtract, intersect, lighten, darken and difference.
+  The mask is inverted, then scaled by its opacity, rounded once (a 256-entry map per call);
+  then each pixel is rounded once from the exact formula, so results equal the formulas on the
+  stored coverages exactly (every pair of 8-bit values; rasterized shapes in every mode, opacity
+  and inversion; a property test on random shapes, failing on two broken versions: a span walk
+  off by one, opacity applied before inversion). Against the exact coverage of two shapes every
+  mode is within 1/255. The two rows are walked together span by span, so the work follows the
+  edges, not the area; pixels outside both inputs are visited only when the operation covers
+  them (an inverted mask added or lightened). "A intersect A = A" in the plan above holds only
+  for full coverage (a·a ≠ a), so the tests check identities that hold: adding, subtracting or
+  differencing nothing and intersecting with everything change nothing, subtracting a mask equals
+  intersecting with its inverse, a zero-opacity mask is no mask. Baseline (x86_64, an ellipse
+  and a star): intersect 4 µs at 64 px, 72 µs at 1024 px.
 - **R5. Offscreen layers and blend modes.** Push/pop a layer: a premultiplied RGBA8 buffer for
   the layer's bounds (clipped to the surface, size bounded, buffers pooled and reused), then
   composite it with an opacity, a mask and a blend mode: normal, multiply and screen for v1
