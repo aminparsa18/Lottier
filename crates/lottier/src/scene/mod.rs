@@ -10,9 +10,11 @@
 //! M5.3 nests precompositions: [`build`] draws each composition recursively, with its own
 //! time, under its layer's matrix, opacity and clip.
 //!
-//! M5 adds animation: [`value`] interpolates keyframes (M5.1, planning.md D29).
+//! M5 adds animation: [`value`] interpolates keyframes (M5.1, planning.md D29); [`masks`]
+//! maps layer masks (M5.4, D31).
 
 pub(crate) mod display;
+mod masks;
 mod program;
 mod shapes;
 mod transform;
@@ -28,7 +30,7 @@ use lottier_geom::{Affine, Point};
 use display::{Command, DisplayList, Paint};
 pub(crate) use program::Program;
 use program::{CompProgram, LayerInstance, NodeKind};
-use shapes::{Ctx, ShapeBuilder, color8, scope};
+use shapes::{Ctx, ShapeBuilder, color8, masked_scope};
 pub(crate) use viewport::Viewport;
 
 /// Buffers a frame's evaluation needs, kept between frames so a steady state allocates
@@ -106,9 +108,17 @@ fn draw_comp(
         let Some(node) = cp.nodes.get(inst.node as usize) else {
             continue;
         };
-        // A layer is a `<g opacity>` (with its blend mode) around what it draws.
-        scope(list, inst.opacity, node.blend_mode, |list| {
-            match node.kind {
+        // A layer is a `<g opacity>` (with its blend mode and masks) around what it draws.
+        let layer = env.comp.layer(node.layer);
+        let mask = layer.filter(|l| masks::has_masks(l)).map(|l| {
+            move |list: &mut DisplayList| masks::push(env.comp, l, frame, inst.matrix, list)
+        });
+        masked_scope(
+            list,
+            inst.opacity,
+            node.blend_mode,
+            mask,
+            |list| match node.kind {
                 NodeKind::Shape(range) => scratch.shapes.layer(&cx, range, inst.matrix, list),
                 NodeKind::Solid {
                     color,
@@ -134,8 +144,8 @@ fn draw_comp(
                     });
                 }
                 NodeKind::None => {}
-            }
-        });
+            },
+        );
     }
     scratch.instances.truncate(start);
     scratch.world.truncate(world);
@@ -227,6 +237,8 @@ fn solid(
     });
 }
 
+#[cfg(test)]
+mod mask_tests;
 #[cfg(test)]
 mod precomp_tests;
 #[cfg(test)]

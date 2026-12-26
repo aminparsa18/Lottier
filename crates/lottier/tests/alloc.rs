@@ -210,3 +210,69 @@ fn a_second_pass_of_nested_precompositions_allocates_nothing() {
     }
     assert_ne!(first[0], first[frames.len() - 1]);
 }
+
+#[test]
+fn a_second_pass_of_masked_layers_allocates_nothing() {
+    // Masks (planning.md M5.4): an animated path, every mode, opacity, inversion, expansion
+    // both ways, an open path, and a masked precomposition whose content is masked too.
+    let ease = r#""o":{"x":[0.333],"y":[0]},"i":{"x":[0.667],"y":[1]}"#;
+    let shape = |v: &str, c: bool| {
+        let z = ["[0,0]"; 4].join(",");
+        format!(r#"{{"c":{c},"v":{v},"i":[{z}],"o":[{z}]}}"#)
+    };
+    let small = shape("[[10,10],[30,10],[30,30],[10,30]]", true);
+    let big = shape("[[2,4],[44,8],[40,40],[6,36]]", true);
+    let open = shape("[[0,0],[20,0],[20,20],[0,20]]", false);
+    let mask = |mode: &str, pt: &str, extra: &str| {
+        format!(r#"{{"mode":"{mode}","pt":{pt},"o":{{"k":100}},"x":{{"k":0}}{extra}}}"#)
+    };
+    let moving =
+        format!(r#"{{"a":1,"k":[{{"t":0,"s":[{small}],{ease}}},{{"t":20,"s":[{big}]}}]}}"#);
+    let fixed = format!(r#"{{"k":{small}}}"#);
+    let masks = [
+        mask("a", &moving, r#","x":{"a":1,"k":[{"t":0,"s":[-4],"o":{"x":[0.5],"y":[0.5]},"i":{"x":[0.5],"y":[0.5]}},{"t":20,"s":[5]}]}"#),
+        mask("s", &fixed, r#","inv":true,"o":{"k":40}"#),
+        mask("i", &format!(r#"{{"k":{big}}}"#), r#","o":{"a":1,"k":[{"t":0,"s":[100],"o":{"x":[0.5],"y":[0.5]},"i":{"x":[0.5],"y":[0.5]}},{"t":20,"s":[30]}]}"#),
+        mask("f", &format!(r#"{{"k":{open}}}"#), ""),
+        mask("n", &fixed, ""),
+    ]
+    .join(",");
+    let inner = format!(
+        r##"{{"ty":1,"ip":0,"op":40,"st":0,"sc":"#cc3366","sw":40,"sh":30,"ks":{{}},
+           "masksProperties":[{}]}}"##,
+        mask("i", &moving, r#","x":{"k":2}"#)
+    );
+    let json = format!(
+        r##"{{"v":"5.7.4","fr":30,"ip":0,"op":21,"w":64,"h":48,
+          "assets":[{{"id":"inner","layers":[{inner}]}}],
+          "layers":[
+            {{"ty":4,"ip":0,"op":21,"st":0,"ks":{{"r":{{"k":10}},"o":{{"k":80}}}},"masksProperties":[{masks}],
+              "shapes":[{{"ty":"rc","p":{{"k":[30,24]}},"s":{{"k":[50,40]}},"r":{{"k":0}}}},
+                        {{"ty":"el","p":{{"k":[20,20]}},"s":{{"k":[30,30]}}}},
+                        {{"ty":"fl","c":{{"k":[1,0,0,1]}},"o":{{"k":100}},"r":1}}]}},
+            {{"ty":0,"refId":"inner","w":40,"h":30,"ip":0,"op":21,"st":0,"ks":{{"p":{{"k":[20,14]}}}},
+              "masksProperties":[{}]}}
+          ]}}"##,
+        mask("s", &moving, r#","inv":true"#)
+    );
+    let comp = Composition::from_slice(json.as_bytes()).unwrap();
+    let mut player = Player::new(comp);
+    let mut px = vec![0_u8; 96 * 96 * 4];
+    let mut surface = Surface::new(&mut px, 96, 96, 96 * 4, PixelFormat::Rgba8Premul).unwrap();
+    let frames: Vec<f32> = (0..=80).map(|i| i as f32 * 0.25).collect();
+    let mut first = Vec::new();
+    for &f in &frames {
+        player.render(f, &mut surface).unwrap();
+        first.push(surface.data().to_vec());
+    }
+    for (i, &f) in frames.iter().enumerate() {
+        let n = count(|| player.render(f, &mut surface).unwrap());
+        assert_eq!(n, 0, "allocations rendering frame {f} again");
+        assert_eq!(
+            surface.data(),
+            &first[i][..],
+            "frame {f} renders the same pixels"
+        );
+    }
+    assert_ne!(first[0], first[frames.len() - 1]);
+}

@@ -89,6 +89,12 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - `lottier-format`: `WarningKind::InvalidUtf8`.
 
 ### Changed
+- `lottier`: `Player::render` draws layer masks (M5.4): add, subtract and intersect (lighten,
+  darken and difference as add, as lottie-web), mask opacity, inversion (the outside of the path,
+  as the spec says), lottie-web's expansion, and animated mask paths, in the layer's space and
+  over a precomposition's content (planning.md D31). Before, masks were ignored.
+- `lottier-format`: a mask's legacy `cl` flag (files exported before 4.4.18) closes its path, as
+  the legacy `closed` flag already did for shape paths.
 - `lottier`: `Player::render` draws precomposition layers (M5.3): each asset compiled once,
   drawn with its own time (start offset, time stretch, time remapping, as lottie-web), clipped
   to the layer's `w` x `h` and under the layer's opacity and blend mode.

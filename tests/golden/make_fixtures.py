@@ -555,4 +555,144 @@ write("scene-precomp-nested", [
     precomp_layer(1, "outer", "outer", 70, 70, k=ks(p=(50, 50), a=(35, 35), r=10, o=80), st=-4),
 ], assets=[outer, inner])
 
+
+# --- Masks (planning.md M5.4, D31) ----------------------------------------------------------------
+
+K = 0.5523  # a circle's tangent length per unit radius, as After Effects writes it
+
+
+def circle(cx, cy, r, ccw=False):
+    """A closed bezier circle: top, right, bottom, left (clockwise on screen), or the reverse."""
+    k = K * r
+    v = [(cx, cy - r), (cx + r, cy), (cx, cy + r), (cx - r, cy)]
+    i = [(-k, 0), (0, -k), (k, 0), (0, k)]
+    o = [(k, 0), (0, k), (-k, 0), (0, -k)]
+    if ccw:
+        v, i, o = v[::-1], o[::-1], i[::-1]
+    return {"c": True, "v": [list(p) for p in v], "i": [list(p) for p in i],
+            "o": [list(p) for p in o]}
+
+
+def poly(points, closed=True):
+    zero = [[0, 0]] * len(points)
+    return {"c": closed, "v": [list(p) for p in points], "i": zero, "o": zero}
+
+
+def mask(mode, shape, o=100, inv=False, x=0, name="Mask"):
+    """`shape` is a bezier value, or keyframes from `anim`; `o` and `x` numbers or keyframes."""
+    pt = shape if "a" in shape else prop(shape)
+    m = {"mode": mode, "inv": inv, "pt": pt, "nm": name}
+    m["o"] = o if isinstance(o, dict) else prop(o)
+    m["x"] = x if isinstance(x, dict) else prop(x)
+    return m
+
+
+def masks(*ms):
+    """Unique names, as After Effects writes them (lottie-web's expression interface keys masks
+    by name)."""
+    return [m | {"nm": f"Mask {n}"} for n, m in enumerate(ms, 1)]
+
+
+def panel(ind, col, row, color, ms, size=28, step=33, **extra):
+    """A `size` square solid at grid cell (`col`, `row`) with masks in its own space."""
+    return solid_layer(ind, f"panel {ind}", color, size, size,
+                       k=ks(p=(3 + step * col, 3 + step * row)), hasMask=True,
+                       masksProperties=ms, **extra)
+
+
+def backdrop(ind, cells, size=28, step=33):
+    """Light squares under the panels, so a panel a mask empties still shows its place."""
+    return shape_layer(ind, "backdrop", [
+        group(f"cell {c},{r}", [rect((3 + step * c + size / 2, 3 + step * r + size / 2),
+                                     (size, size)), fill((0.9, 0.9, 0.92))])
+        for c, r in cells])
+
+
+GRID = [(c, r) for r in range(3) for c in range(3)]
+SQ = poly([(4, 4), (24, 4), (24, 24), (4, 24)])
+
+# Modes, one panel each: add; subtract first (the coverage starts full); add then intersect;
+# add then subtract (a ring); lighten, darken and difference over an add (all drawn as add:
+# two discs); a none mask before an add (ignored); an open add path (no area: the panel is
+# empty).
+write("scene-mask-modes", [
+    panel(1, 0, 0, "#2648e6", masks(mask("a", circle(14, 14, 11)))),
+    panel(2, 1, 0, "#2648e6", masks(mask("s", circle(14, 14, 9)))),
+    panel(3, 2, 0, "#2648e6", masks(mask("a", SQ), mask("i", circle(20, 20, 12)))),
+    panel(4, 0, 1, "#e6331f", masks(mask("a", circle(14, 14, 12)), mask("s", circle(14, 14, 6)))),
+    panel(5, 1, 1, "#e6331f", masks(mask("a", circle(10, 10, 8)), mask("l", circle(18, 18, 8)))),
+    panel(6, 2, 1, "#e6331f", masks(mask("a", circle(10, 10, 8)), mask("d", circle(18, 18, 8)))),
+    panel(7, 0, 2, "#33b24d", masks(mask("a", circle(10, 10, 8)), mask("f", circle(18, 18, 8)))),
+    panel(8, 1, 2, "#33b24d", masks(mask("n", circle(14, 14, 12)), mask("a", poly([(14, 2), (26, 26), (2, 26)])))),
+    panel(9, 2, 2, "#33b24d", masks(mask("a", poly([(4, 4), (24, 4), (24, 24), (4, 24)], closed=False)))),
+    backdrop(10, GRID),
+])
+
+# Opacity and inversion: add at 50%; two adds at 50% (75% where they overlap); an inverted
+# add (the outside; the path winds counter-clockwise, the only way lottie-web's geometric
+# inversion agrees with the spec's, D31); an inverted subtract at 60% as the first mask (40%
+# outside, full inside); add then intersect at 50%; a masked shape layer at 70% whose two
+# overlapping fills are masked as one group.
+write("scene-mask-opacity", [
+    panel(1, 0, 0, "#2648e6", masks(mask("a", circle(14, 14, 11), o=50))),
+    panel(2, 1, 0, "#2648e6", masks(mask("a", circle(10, 14, 9), o=50), mask("a", circle(18, 14, 9), o=50))),
+    panel(3, 2, 0, "#2648e6", masks(mask("a", circle(14, 14, 9, ccw=True), inv=True))),
+    panel(4, 0, 1, "#e6331f", masks(mask("s", circle(14, 14, 9, ccw=True), o=60, inv=True))),
+    panel(5, 1, 1, "#e6331f", masks(mask("a", SQ), mask("i", circle(20, 20, 12), o=50))),
+    shape_layer(6, "group", [
+        group("top", [rect((12, 14), (16, 16)), fill(BLUE)]),
+        group("under", [rect((18, 16), (16, 16)), fill(YELLOW)]),
+    ], k=ks(p=(69, 36), o=70), hasMask=True,
+        masksProperties=masks(mask("a", circle(15, 15, 13), o=60))),
+    backdrop(7, [(c, r) for r in range(2) for c in range(3)]),
+], op=30)
+
+# Expansion (lottie-web's, D31): a square grown by 3; a triangle grown by 3 at 50% opacity
+# (the stroke stays opaque); a square shrunk by 3.5 (its edge moves in 3); an inverted circle
+# grown by 3 (the hole shrinks) and an inverted square shrunk by 3.5 (the hole widens by 3).
+# The stroke is open at the first vertex (notched corners). lottie-web erodes with a square, as
+# Lottier's inset does only along straight edges, so the shrunk shapes are squares.
+write("scene-mask-expansion", [
+    panel(1, 0, 0, "#2648e6", masks(mask("a", poly([(8, 8), (20, 8), (20, 20), (8, 20)]), x=3))),
+    panel(2, 1, 0, "#2648e6", masks(mask("a", poly([(14, 6), (22, 22), (6, 22)]), o=50, x=3))),
+    panel(3, 2, 0, "#2648e6", masks(mask("a", poly([(4, 4), (24, 4), (24, 24), (4, 24)]), x=-3.5))),
+    panel(4, 0, 1, "#e6331f", masks(mask("a", circle(14, 14, 9, ccw=True), inv=True, x=3))),
+    # lottie-web's erosion also eats 3.5 into its composition-sized rectangle from the layer's
+    # origin, which the spec's inversion does not have (D31): this layer draws away from it.
+    shape_layer(5, "inverted square", [rect((24, 24), (28, 28)), fill((0.9, 0.2, 0.12))],
+                k=ks(p=(26, 26)), hasMask=True, masksProperties=masks(
+                    mask("a", poly([(18, 18), (18, 30), (30, 30), (30, 18)]), inv=True, x=-3.5))),
+    backdrop(6, [(c, r) for r in range(2) for c in range(3)]),
+])
+
+# Animation: a mask path morphing from a square to a diamond, its opacity falling and its
+# expansion growing, on a turning layer; checked on keyframes and between them.
+DIAMOND = poly([(14, -2), (30, 14), (14, 30), (-2, 14)])
+write("scene-mask-anim", [
+    solid_layer(1, "morph", "#2648e6", 40, 40, k={
+        "a": prop([20, 20]), "p": prop([30, 30]), "s": prop([100, 100]), "o": prop(100),
+        "r": anim(kf(0, 0), kf(20, 45, last=True)),
+    }, hasMask=True, masksProperties=masks(
+        mask("a", anim(kf(0, [poly([(8, 8), (32, 8), (32, 32), (8, 32)])], EASE),
+                       kf(20, [poly([(20, 2), (38, 20), (20, 38), (2, 20)])], last=True))),
+    )),
+    solid_layer(2, "fade", "#e6331f", 40, 40, k=ks(p=(55, 55)), hasMask=True,
+                masksProperties=masks(
+                    mask("a", circle(20, 20, 14), o=frames3(100, 30, 80)),
+                    mask("s", circle(20, 20, 5), x=frames3(0, 4, 1)),
+                )),
+])
+
+# A masked precomposition: the asset holds a masked solid and a shape; the precomposition
+# layer, turned and scaled, intersects its clipped content with a circle in its own space.
+tile = asset("tile", [
+    solid_layer(1, "dots", "#33b24d", 60, 60, hasMask=True, masksProperties=masks(
+        mask("a", circle(15, 15, 12)), mask("a", circle(45, 45, 12)), mask("s", circle(15, 15, 5)))),
+    shape_layer(2, "bar", [rect((30, 30), (70, 14)), fill(BLUE)]),
+])
+write("scene-mask-precomp", [
+    precomp_layer(1, "masked", "tile", 60, 60, k=ks(p=(50, 50), a=(30, 30), s=(130, 130), r=15),
+                  hasMask=True, masksProperties=masks(mask("i", circle(30, 30, 26)))),
+], assets=[tile])
+
 print("wrote fixtures to", os.path.normpath(OUT))

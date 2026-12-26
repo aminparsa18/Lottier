@@ -566,7 +566,7 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   the scene (M5) decides the start value and whether lighten, darken and difference follow
   lottie-web (add) or After Effects. One lottie-web quirk is left for M5 to decide: its
   inversion is geometric with the non-zero rule, so it only inverts when the mask path winds
-  opposite to the rectangle.
+  opposite to the rectangle. (All three settled in D31.)
 - **D20. Track mattes: the SVG renderer's luminance, After Effects' inverted luma** (decided
   2026-12-26, in R5). Read from lottie-web: an alpha matte (`tt` 1) is an SVG alpha mask; inverted
   alpha (2) maps the matte's alpha a to 1 − a (a component-transfer filter); luma (3) is the
@@ -751,6 +751,46 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   - Each asset is compiled once however many layers draw it; drawing recurses into it, bounded by
     `LoadOptions::max_precomp_depth` at render as at load, with the instance count checked at
     load (D10).
+
+- **D31. Masks follow lottie-web, except inversion, which follows the spec** (decided
+  2026-12-26, in M5.4; inversion, expansion and the lighten/darken/difference modes chosen by
+  the project owner). Read from lottie-web 5.13.0 (`mask.js`, `SVGBaseElement`, `DataManager`)
+  and the spec (helpers, Mask; constants, Mask Mode), which defines only `n`, `a`, `s`, `i`,
+  opacity and `inv`:
+  - A layer's masks are in its own space under its matrix (the `mask` is on the layer's `<g>`,
+    inside its transform) and multiply everything the layer draws as one group, with the layer's
+    opacity and blend mode: the display list's `PushLayer` carries them, and the backend combines
+    them with `Spans::combine` (D19) when the layer is popped. A precomposition's masks cover its
+    clipped content. A layer with masks is always an offscreen layer (a mask between 0 and 1
+    multiplies the group, which per-drawing coverage only matches for one drawing).
+  - Masks of mode `n` are skipped and do not count. The coverage starts empty, or full when the
+    first counted mask subtracts or intersects (lottie-web's white rectangle). Add, subtract and
+    intersect are D19's formulas. Lighten, darken and difference draw as add: lottie-web has no
+    code for them, and the spec does not define them (After Effects' max, min and `|A − M|` are
+    not followed). Opacity scales the mask's coverage.
+  - Inversion is the spec's: `opacity·(1 − M)` everywhere. lottie-web prepends a rectangle the
+    root composition's size, at the origin of the layer's space, to the path and fills it
+    non-zero, so a path winding the same way as the rectangle inverts to the whole rectangle and
+    nothing outside it shows (the quirk D19 left open). Only `cactus.json` inverts in the corpus,
+    counter-clockwise and inside the rectangle, where both agree.
+  - An open path has no coverage, inverted or not (lottie-web writes an empty `d`); it still
+    counts, so an open add mask hides the layer. Files before 4.4.18 mark a closed mask path
+    with `cl` on the mask (`DataManager` copies it into the path), read as `closed` already was
+    on shapes. lottie-web also writes a closed mask path without its `Z`: the closing segment
+    ends at the first vertex, which only an expansion's stroke shows.
+  - Expansion (`x`; the spec has none) is lottie-web's, quirks kept. For `x > 0` the path is
+    also stroked `2x` wide (miter joins, limit 4, butt caps), open at its first vertex (a notch
+    there), at full opacity over the fill at the mask's opacity (no `stroke-opacity`). For
+    `x < 0` lottie-web erodes the path, stroked at the default 1 px, by `|x|` with a square
+    (`feMorphology`): the edge moves in by `|x| − 0.5`, done as the path minus a stroke of the
+    closed path, which matches along straight edges; on curves and diagonal edges the square
+    erosion reaches further, and lottie-web's erosion also eats into its composition rectangle
+    at the layer's origin, which the spec's inversion does not have. An inverted mask is the
+    outside of the path in lottie-web too, so its expansion moves the hole's edge the other way.
+    No counted corpus file uses expansion (two files do, both out of scope).
+  - A layer that draws nothing adds no masks; a layer past `MAX_LAYER_DEPTH` draws unmasked
+    (D25). When no mask can cover more than its adding masks (it starts empty and none is
+    inverted), the layer is cut to their bounds.
 
 ## 8. Open decisions
 
@@ -1450,12 +1490,56 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
   **Corpus: 159 of 286 counted files pass (55.6%, from 45.5%).** Of the failing files, only one
   uses precompositions without masks, mattes or modifiers: `lottie-ios/…/issue_1732.json` at
   0.035, with error along a translucent rim and in gradient dithering (left for M5.8).
-- **M5.4. Masks.** New display commands for a layer's mask (coverage built with
+- **M5.4. Masks.** ✅ Done. New display commands for a layer's mask (coverage built with
   `Spans::combine`, D19) and the scene's mapping: modes add, subtract, intersect, lighten,
   darken, difference and none; opacity; inversion (D19 leaves lottie-web's geometric inversion
   open); expansion (stroke or erode); the start value; animated mask paths. Masks in a layer's
   space under its transform and over its precomposition content. Tests against the exact
   coverage reference; golden fixtures per mode.
+  Landed (rules in D31):
+  - `scene/masks.rs` maps a layer's masks into `DisplayList::masks` (`Mask`: path, transform,
+    mode, opacity, inverted, expansion); `Command::PushLayer` carries an optional `LayerMask`
+    (the range and whether the coverage starts full). `shapes::masked_scope` always makes a
+    masked layer an offscreen layer, and adds its masks only once the layer has drawn
+    something. `value::sample_mask_path` writes a mask path as lottie-web does (no `Z`).
+  - `backend.rs` combines the masks when the layer pops (`build_mask`: two accumulation buffers
+    used in a fixed order, a fill, a stroke and a scratch coverage, all kept in the backend) and
+    composites the layer through them (`Canvas::pop_layer`). A mask that only adds cuts the
+    layer to its reach.
+  - `lottier-format` reads a mask's legacy `cl`.
+
+  Tests:
+  - 9 scene tests (`scene/mask_tests.rs`): modes and `n`, the start value, opacity, inversion
+    and expansion carried, open paths, the layer's space and matrix, an animated path at a frame
+    inside its segment, the layer a mask needs, a layer that draws nothing, a masked
+    precomposition holding a masked layer.
+  - 9 pixel tests (`tests/render.rs`) against the exact coverage: an add mask in layer space,
+    four modes with opacities, a first subtract, inversion with either winding, an open path,
+    positive expansion (opaque stroke over a 50% fill, notched at the first vertex), negative
+    expansion, a 50% mask over overlapping drawings (one group), inverted expansion both ways.
+  - `tests/alloc.rs`: masked layers and a masked precomposition holding a masked layer, with
+    animated paths, opacity and expansion, played twice, allocate nothing.
+  - `lottier-format`: `legacy_closed_flag_on_the_mask`.
+  - Deliberate breaks fail them: ignoring `cl`, starting full only for subtract, ignoring
+    inversion, an allocation in `build_mask`, drawing open paths, a mask without a layer over
+    one drawing.
+
+  Golden fixtures `scene-mask-modes`, `-opacity`, `-expansion`, `-anim` (5 frames) and
+  `-precomp`: all 9 frames pass, FLIP 0.0021-0.0146. Writing them showed lottie-web's open
+  outline (the notch) and its square erosion; the expansion fixture keeps to straight edges and
+  away from the layer's origin, where the erosion differs (D31).
+
+  **Corpus: 179 of 286 counted files pass (62.6%, from 55.6%).** 20 files are fixed, none
+  regressed. Failing files with masks that use no feature a later step adds (all for M5.8):
+  - `lottie-ios/…/cactus.json` (0.031, from 0.060): its masked layers now match; the error left
+    is along every outline, the unmasked eyes too, and stays with masks removed.
+  - `lottie-ios/…/pr_1699.json` (0.148): not masks. The NULL parent's own `parent` names no
+    layer, and lottie-web then drops the whole chain (`buildElementParenting` never calls
+    `setHierarchy`), drawing the layer with only its own transform; Lottier keeps the NULL.
+  - `lottie-ios/…/issue_2262.json` (0.030, 70 px): not masks. A 25-unit circle comes out
+    0.14 px smaller in radius than lottie-web's, filled or as a mask: flattening at 0.25 px
+    (D25) puts every chord inside the curve. Small files feel it most.
+  Others with masks still fail on trim, repeaters or mattes.
 - **M5.5. Track mattes.** Matte commands on `Canvas::pop_matte` (D20): alpha, inverted alpha,
   luma, inverted luma, the matte source found by `tp` or as the layer above, any layer kind as
   a source (precompositions included), the source's own transform, parents and visibility.

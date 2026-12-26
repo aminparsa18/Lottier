@@ -306,3 +306,286 @@ fn a_precomposition_the_size_of_the_frame_draws_as_its_content() {
     );
     assert_eq!(render(&nested), render(&direct));
 }
+
+// --- Masks (planning.md M5.4, D31) ------------------------------------------------------------
+
+/// A mask over the polygon `points` (open when `closed` is false), with extra keys.
+fn mask(mode: &str, points: &[(f32, f32)], closed: bool, extra: &str) -> String {
+    let v: Vec<String> = points.iter().map(|(x, y)| format!("[{x},{y}]")).collect();
+    let z = vec!["[0,0]"; points.len()].join(",");
+    format!(
+        r#"{{"mode":"{mode}","pt":{{"k":{{"c":{closed},"v":[{}],"i":[{z}],"o":[{z}]}}}},"o":{{"k":100}},"x":{{"k":0}}{extra}}}"#,
+        v.join(",")
+    )
+}
+
+/// A red solid layer of 100 x 100 at (`x`, `y`) with `masks`.
+fn masked_solid(x: f32, y: f32, masks: &[String]) -> String {
+    format!(
+        r##"{{"ty":1,"ip":0,"op":10,"st":0,"sc":"#ff0000","sw":100,"sh":100,"ks":{{"p":{{"k":[{x},{y}]}}}},"masksProperties":[{}]}}"##,
+        masks.join(",")
+    )
+}
+
+/// Exact coverage of `points` mapped by `m`.
+fn exact_polygon(points: &[(f32, f32)], m: &Affine) -> Exact {
+    Exact::new(&common::polygon(points), m, 0.25, FillRule::NonZero, N, N)
+}
+
+/// The red solid composited through a mask of coverage `mask(i)` per pixel, against the
+/// rendering, skipping pixels where any of `exacts` is not exact.
+fn worst_masked(c: &Composition, exacts: &[&Exact], mask: impl Fn(usize) -> f64) -> u32 {
+    let src = premul([1.0, 0.0, 0.0], 1.0);
+    let want: Vec<_> = (0..N * N).map(|i| over(src, mask(i), [0.0; 4])).collect();
+    let mut all = Exact {
+        width: N,
+        height: N,
+        coverage: vec![0.0; N * N],
+        overlap: vec![false; N * N],
+    };
+    for e in exacts {
+        for (o, &x) in all.overlap.iter_mut().zip(&e.overlap) {
+            *o |= x;
+        }
+    }
+    worst(&render(c), &want, &all)
+}
+
+const TRI: [(f32, f32); 3] = [(4.5, 6.0), (50.0, 12.25), (20.0, 51.5)];
+
+#[test]
+fn an_add_mask_shows_the_layer_inside_its_path_in_layer_space() {
+    // The solid is moved to (-30, -20); the mask, in the layer's space, moves with it.
+    let pts: Vec<(f32, f32)> = TRI.iter().map(|&(x, y)| (x + 30.0, y + 20.0)).collect();
+    let c = comp(
+        64,
+        64,
+        &[masked_solid(-30.0, -20.0, &[mask("a", &pts, true, "")])],
+    );
+    let e = exact_polygon(&pts, &Affine::translate(-30.0, -20.0));
+    assert!(worst_masked(&c, &[&e], |i| e.coverage[i]) <= 1);
+}
+
+#[test]
+fn masks_combine_in_order_with_their_opacities() {
+    // Add a rectangle, subtract the triangle at 50%, intersect a diamond at 80%; lighten adds.
+    let rect = [(8.0, 8.0), (56.5, 8.0), (56.5, 44.0), (8.0, 44.0)];
+    let diamond = [(32.0, 2.0), (62.0, 30.0), (32.0, 60.0), (2.0, 30.0)];
+    let small = [(40.0, 50.0), (60.0, 50.0), (60.0, 60.0), (40.0, 60.0)];
+    let c = comp(
+        64,
+        64,
+        &[masked_solid(
+            0.0,
+            0.0,
+            &[
+                mask("a", &rect, true, ""),
+                mask("s", &TRI, true, r#","o":{"k":50}"#),
+                mask("i", &diamond, true, r#","o":{"k":80}"#),
+                mask("l", &small, true, ""),
+            ],
+        )],
+    );
+    let id = Affine::IDENTITY;
+    let (r, t, d, s) = (
+        exact_polygon(&rect, &id),
+        exact_polygon(&TRI, &id),
+        exact_polygon(&diamond, &id),
+        exact_polygon(&small, &id),
+    );
+    let m = |i: usize| {
+        let a = r.coverage[i] * (1.0 - 0.5 * t.coverage[i]) * (0.8 * d.coverage[i]);
+        a + s.coverage[i] - a * s.coverage[i]
+    };
+    // Each step rounds to 8 bits once.
+    assert!(worst_masked(&c, &[&r, &t, &d, &s], m) <= 2);
+}
+
+#[test]
+fn a_first_subtract_starts_from_full_coverage() {
+    let c = comp(
+        64,
+        64,
+        &[masked_solid(0.0, 0.0, &[mask("s", &TRI, true, "")])],
+    );
+    let e = exact_polygon(&TRI, &Affine::IDENTITY);
+    assert!(worst_masked(&c, &[&e], |i| 1.0 - e.coverage[i]) <= 1);
+}
+
+#[test]
+fn an_inverted_mask_covers_the_outside_whatever_its_winding() {
+    // The spec's inversion (D31): opacity·(1 − M) everywhere, for either direction of the path.
+    let reversed: Vec<(f32, f32)> = TRI.iter().rev().copied().collect();
+    let one = |pts: &[(f32, f32)]| {
+        comp(
+            64,
+            64,
+            &[masked_solid(
+                0.0,
+                0.0,
+                &[mask("a", pts, true, r#","inv":true,"o":{"k":60}"#)],
+            )],
+        )
+    };
+    let e = exact_polygon(&TRI, &Affine::IDENTITY);
+    assert!(worst_masked(&one(&TRI), &[&e], |i| 0.6 * (1.0 - e.coverage[i])) <= 1);
+    assert_eq!(render(&one(&TRI)), render(&one(&reversed)));
+}
+
+#[test]
+fn an_open_mask_path_has_no_coverage() {
+    // lottie-web writes an empty path: an open add mask hides the layer, even inverted.
+    let c = comp(
+        64,
+        64,
+        &[masked_solid(
+            0.0,
+            0.0,
+            &[mask("a", &TRI, false, r#","inv":true"#)],
+        )],
+    );
+    assert!(render(&c).iter().all(|&b| b == 0));
+}
+
+/// A `w` x `h` rectangle at (`x`, `y`), clockwise.
+fn rect_points(x: f32, y: f32, w: f32, h: f32) -> [(f32, f32); 4] {
+    [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+}
+
+/// Exact coverage of the polygon's outline stroked `width` wide, as lottie-web strokes an
+/// expansion: miter joins (limit 4), and the outline left open where it returns to the first
+/// point, so butt caps meet there.
+fn stroke_exact(points: &[(f32, f32)], width: f32) -> Exact {
+    let mut line = Path::new();
+    for (i, &(x, y)) in points.iter().chain(points.first()).enumerate() {
+        if i == 0 {
+            line.move_to(common::p(x, y));
+        } else {
+            line.line_to(common::p(x, y));
+        }
+    }
+    let mut outline = Path::new();
+    Stroker::new().stroke(
+        &line,
+        &StrokeStyle {
+            width,
+            cap: LineCap::Butt,
+            join: LineJoin::Miter,
+            miter_limit: 4.0,
+        },
+        0.01,
+        &mut outline,
+    );
+    Exact::new(&outline, &Affine::IDENTITY, 0.25, FillRule::NonZero, N, N)
+}
+
+#[test]
+fn a_positive_expansion_adds_a_stroke_at_full_opacity() {
+    // lottie-web strokes the path at twice the expansion, with no stroke opacity: the fill at
+    // the mask's 50% under a stroke 6 wide at 100% (notched at the first corner).
+    let pts = rect_points(15.5, 12.25, 30.0, 25.0);
+    let c = comp(
+        64,
+        64,
+        &[masked_solid(
+            0.0,
+            0.0,
+            &[mask("a", &pts, true, r#","o":{"k":50},"x":{"k":3}"#)],
+        )],
+    );
+    let fill = exact_polygon(&pts, &Affine::IDENTITY);
+    let stroke = stroke_exact(&pts, 6.0);
+    let m = |i: usize| {
+        let (f, s) = (0.5 * fill.coverage[i], stroke.coverage[i]);
+        s + f - s * f
+    };
+    assert!(worst_masked(&c, &[&fill, &stroke], m) <= 2);
+}
+
+#[test]
+fn a_negative_expansion_shrinks_the_path() {
+    // lottie-web erodes the path, stroked at 1 px, by 3.5: the edge moves in by 3.
+    let c = comp(
+        64,
+        64,
+        &[masked_solid(
+            0.0,
+            0.0,
+            &[mask(
+                "a",
+                &rect_points(15.5, 12.25, 30.0, 25.0),
+                true,
+                r#","x":{"k":-3.5}"#,
+            )],
+        )],
+    );
+    // The corners, where the stroke that cuts the edge overlaps itself, are not exact (D17).
+    let pts = rect_points(15.5, 12.25, 30.0, 25.0);
+    let inset = exact_polygon(&rect_points(18.5, 15.25, 24.0, 19.0), &Affine::IDENTITY);
+    let cut = stroke_exact(&pts, 6.0);
+    assert!(worst_masked(&c, &[&inset, &cut], |i| inset.coverage[i]) <= 1);
+}
+
+#[test]
+fn a_mask_covers_overlapping_drawings_as_one_group() {
+    // Two opaque squares overlap; a mask at 50% over the layer halves the group, so the overlap
+    // shows the top square at 50%, not a mix of both (which masking each drawing would give).
+    let sq = |x: f32, rgb: &str| {
+        format!(
+            r#"{{"ty":"gr","it":[{{"ty":"rc","p":{{"k":[{x},32]}},"s":{{"k":[30,30]}},"r":{{"k":0}}}},{{"ty":"fl","c":{{"k":[{rgb},1]}},"o":{{"k":100}},"r":1}}]}}"#
+        )
+    };
+    let whole = rect_points(0.0, 0.0, 64.0, 64.0);
+    let c = comp(
+        64,
+        64,
+        &[shape_layer(
+            &format!("{},{}", sq(24.0, "0,0,1"), sq(40.0, "0,1,0")),
+            &format!(
+                r#","masksProperties":[{}]"#,
+                mask("a", &whole, true, r#","o":{"k":50}"#)
+            ),
+        )],
+    );
+    let px = render(&c);
+    // (32, 32) is inside both; the blue square is above (drawn last first: the first group in
+    // the file is on top).
+    let i = (32 * N + 32) * 4;
+    let want = premul([0.0, 0.0, 1.0], 0.5);
+    for ch in 0..4 {
+        assert!(
+            (px[i + ch] as f64 - want[ch]).abs() <= 1.0,
+            "{:?}",
+            &px[i..i + 4]
+        );
+    }
+}
+
+#[test]
+fn expansion_of_an_inverted_mask_moves_the_hole_the_other_way() {
+    // lottie-web's inverted mask is the outside of the path: the stroke of a positive
+    // expansion eats 3 into the hole, the erosion of a negative one widens it by 3 (the
+    // erosion has no notch: it starts from a 1 px stroke).
+    let pts = rect_points(15.5, 12.25, 30.0, 25.0);
+    let one = |x: &str| {
+        comp(
+            64,
+            64,
+            &[masked_solid(
+                0.0,
+                0.0,
+                &[mask(
+                    "a",
+                    &pts,
+                    true,
+                    &format!(r#","inv":true,"x":{{"k":{x}}}"#),
+                )],
+            )],
+        )
+    };
+    let cut = stroke_exact(&pts, 6.0);
+    let inset = exact_polygon(&rect_points(18.5, 15.25, 24.0, 19.0), &Affine::IDENTITY);
+    assert!(worst_masked(&one("3"), &[&inset, &cut], |i| 1.0 - inset.coverage[i]) <= 1);
+    let outset = exact_polygon(&rect_points(12.5, 9.25, 36.0, 31.0), &Affine::IDENTITY);
+    assert!(worst_masked(&one("-3.5"), &[&outset, &cut], |i| 1.0 - outset.coverage[i]) <= 1);
+}

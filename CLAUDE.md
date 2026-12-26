@@ -65,7 +65,8 @@ crates/lottier-raster   rasterizer (M3 done; R1-R7 in planning.md): coverage ras
                         check NEON with `cargo clippy --target aarch64-unknown-linux-gnu`). tests/common: the exact f64 coverage reference (D17) every
                         pixel test compares with; tests/exit.rs: M3's exit over every primitive; benches/raster.rs (divan, coverage, paint, mask and layer rate)
 crates/lottier          public facade: Composition, Player, Error (first API, M4 S3; final in M6);
-                        backend.rs draws a DisplayList with lottier-raster (D25). Scene evaluation in
+                        backend.rs draws a DisplayList with lottier-raster (D25; layer masks combined
+                        with Spans::combine when a layer pops, D31). Scene evaluation in
                         src/scene/ (M4 steps S1-S6, M5 steps in planning.md): program.rs (load-time
                         compile: one CompProgram per composition, root then each precomp asset
                         once; layers in draw order, parents resolved; per frame, LayerInstances
@@ -75,9 +76,11 @@ crates/lottier          public facade: Composition, Player, Error (first API, M4
                         value.rs (keyframe interpolation, D29: easing, spatial curves, paths and
                         gradient stops mixed straight into their buffers; tests in value/tests.rs),
                         shapes.rs (shape tree -> commands, paint
-                        scope and group opacity as lottie-web's SVG renderer, D24), display.rs
-                        (backend-neutral DisplayList: Fill/Stroke/PushLayer/PopLayer/PushClip/PopClip,
-                        reused path buffers); tests.rs, precomp_tests.rs. tests/render.rs (vs the
+                        scope and group opacity as lottie-web's SVG renderer, D24; masked_scope),
+                        masks.rs (layer masks -> the list's masks, D31), display.rs
+                        (backend-neutral DisplayList: Fill/Stroke/PushLayer (with an optional
+                        LayerMask)/PopLayer/PushClip/PopClip, reused path buffers); tests.rs,
+                        precomp_tests.rs, mask_tests.rs. tests/render.rs (vs the
                         exact reference, sharing lottier-raster/tests/common), tests/alloc.rs
                         (counting allocator: a second render, and a second pass of an animation,
                         allocate nothing), benches/render.rs (per fixture; keyframe lookup cost);

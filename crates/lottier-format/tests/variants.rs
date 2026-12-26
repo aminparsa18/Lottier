@@ -788,6 +788,18 @@ fn masks() {
 }
 
 #[test]
+fn legacy_closed_flag_on_the_mask() {
+    // `cl` closes the path, static or keyframed; without it the path stays open.
+    let c = load("mask-closed-legacy");
+    let closed: Vec<_> = root(&c)[0]
+        .masks
+        .iter()
+        .map(|m| m.path.values().iter().all(|b| b.closed))
+        .collect();
+    assert_eq!(closed, vec![true, false, true]);
+}
+
+#[test]
 fn track_matte_old_style() {
     let c = load("matte-tt-td");
     let l = root(&c);
