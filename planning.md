@@ -371,8 +371,9 @@ primary reference; lottie-web behaviour decides the cases the spec leaves open.
 - **Feature fixtures.** Small hand-written Lottie files, one feature each, in `tests/fixtures/`.
   We write these ourselves, so their licence is never in question.
 - **Golden images.** For every fixture and every corpus file, render chosen frames and compare with
-  stored reference PNGs using a perceptual metric (FLIP or DSSIM) with a per-file threshold, not
-  exact bytes, since anti-aliasing differs slightly between renderers.
+  stored reference PNGs using a perceptual metric (FLIP, our own implementation in `xtask`: D21)
+  with a per-file threshold, not exact bytes, since anti-aliasing differs slightly between
+  renderers.
   - References come from lottie-web (run headless with Playwright), which is the closest to After
     Effects behaviour. rlottie (through its C API, used only by `xtask`, never shipped) is a second
     reference and the speed baseline.
@@ -574,6 +575,39 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   inverted luma is 255 − luma (After Effects; transparent counts as black, so it shows the
   layer). The colour space of Chrome's luminance mask (sRGB values or linear light) is to be
   checked against lottie-web renders by the golden images (M4/M5).
+- **D21. Golden images: lottie-web through Playwright, our own FLIP, the `png` crate** (decided
+  2026-12-26, for M4). References come from lottie-web 5.13.0's SVG renderer in headless
+  Chromium, driven by a Node script in `tools/golden/` (Playwright and lottie-web pinned with a
+  lockfile), called by `cargo xtask golden --update`. References of our own fixtures are
+  committed, so CI and `cargo xtask golden` need no Node; corpus references are downloaded into
+  the cache like the corpus. Rejected: driving Chrome from Rust (chromiumoxide, headless_chrome: a
+  large async dependency tree, and Chrome is still needed) and rlottie references (lottie-web is
+  the behaviour reference, §5). The metric is FLIP for LDR images, written in `xtask` from the
+  published paper (Andersson et al., 2020) with no dependency. Rejected: `dssim-core` (AGPL-3.0,
+  not allowed by `deny.toml`), `nv-flip` (bindings to NVIDIA's C++, so building `xtask` would need
+  a C++ compiler) and `image-compare` (SSIM on top of the large `image` crate). PNG encoding
+  (`lottier render`) and decoding (`xtask golden`) use the `png` crate (MIT OR Apache-2.0),
+  which O4 already picks for image layers in M7. It is not a dependency of the `no_std` crates.
+- **D22. `max_dashes` is a `LoadOptions` field** (decided 2026-12-26, was open in G6). The most
+  dashes one stroke may draw before it is drawn solid (`Dashing::TooManyDashes`), default
+  100 000 per path. It travels with the composition to the scene. §3.8 already lists dash segments
+  per path as a `LoadOptions` limit, and callers tune it as they do the others. Rejected: a fixed
+  constant in the scene (the only limit callers could not tune).
+- **D23. Layer order, transforms and the viewport follow lottie-web's SVG renderer** (decided
+  2026-12-26, in S1). Read from lottie-web 5.13.0: a transform is, applied in this order,
+  translate by minus the anchor, scale by `s/100`, skew (`skewFromAxis(-sk, sa)`: rotate by the
+  axis, shear x by `-tan(sk)`, rotate back), rotate by `r` clockwise, translate by the position
+  (`TransformProperty.js`; its matrices multiply row vectors, so each call appends a later step).
+  A layer's matrix is its own followed by each parent's up the chain; its opacity is its own
+  only, on its own `<g>` (`TransformElement.renderTransform`, `SVGBaseElement`). Layers draw from
+  the last in the list to the first; `hd` and `td` layers do not draw but can be parents; a layer
+  draws when `ip ≤ f < op` in composition frames (`checkLayerLimits` compares local time with
+  `ip - st` and `op - st`); a layer at opacity 0 is not drawn (`hideOnTransparent`). The
+  composition is fitted into the surface as `preserveAspectRatio="xMidYMid meet"` (uniform
+  scale, centred) and clipped to its rectangle (the root `clipPath` in `SVGRendererBase.js`), so
+  margins stay empty. On 3D layers only `rz` is used. Values are divided by 100, not multiplied
+  by 0.01 as lottie-web does in `f64`, so that `f32` gives the nearest value (20% is 0.2, not
+  0.19999999).
 
 ## 8. Open decisions
 
@@ -922,6 +956,90 @@ blending are checked against the `f64` formulas applied to that coverage.
 - `lottier-cli render file.json --frame N -o out.png`.
 - Golden image tooling (`xtask golden`) with lottie-web references.
 - Exit: the static-shape fixtures match the references.
+
+Steps, one PR each (decided 2026-12-26, with D21 and D22). Mark a step "✅ Done" with a line on
+what landed. The scene lives in `crates/lottier/src/scene/` until its boundary is clear (§3.2).
+"Static" means M4 evaluates every property at one value: a `Property::Static` as stored, and an
+animated one at its first keyframe's value until M5 adds interpolation; precompositions, masks,
+mattes and modifiers are M5. Behaviour questions are settled by reading lottie-web's SVG renderer
+(the canvas renderer drops features), each recorded as a decision with its evidence, and checked
+by the golden images in S5-S6.
+- **S1. Render program and transforms.** The load-time compile: the root's layers in draw order
+  (lottie-web draws the list from last to first), skipping hidden layers and matte sources;
+  parent chains resolved to indices (cycles are already broken at load, D9); for each layer its
+  kind (shape, solid and null for M4; others are skipped and stay in the `FeatureReport`) and its
+  visibility range from `ip`/`op`. Per frame: which layers are visible, and each layer's matrix
+  and opacity: the `ks` transform as lottie-web composes it (anchor, scale, skew along the skew
+  axis, rotation, position, split or combined), times the parents' matrices (parents' opacity is
+  not inherited); a composition-to-surface transform that fits the composition into the output
+  size as lottie-web's default `xMidYMid meet` does. Tests: matrices against the formula written
+  out by hand for each property alone and combined, parent chains, visibility at the `ip`/`op`
+  boundaries, every layer kind the compile skips.
+  Landed (rules in D23): `scene::Program::compile` (one node per root layer with its parent
+  index, kind, range and blend mode; the draw order; an evaluation order holding only drawn
+  layers and their ancestors, parents first) and `Program::evaluate(frame, viewport, …)`, which
+  fills a caller-kept list of `LayerInstance`s (matrix to surface pixels, opacity) and reuses
+  its scratch buffers. `scene::transform` builds the matrix with the new
+  `lottier_geom::Affine::skew_axis` (lottie-web's skew in closed form, rounded once);
+  `scene::Viewport::fit` gives the `meet` transform and the clip rectangle. Layers M4 does not
+  draw (precompositions, images, text, …) keep their transform as parents. A matted layer is
+  drawn without its matte and masks are ignored until M5. Tests: each transform property alone
+  and all combined against the formula per point, the order shown to matter (swapping skew and
+  rotation, or parent and child, fails them), parent chains declared before or after the child,
+  hidden and matte layers as parents, `ip`/`op` edges, opacity clamping and NaN, the fit for
+  wider and taller surfaces.
+- **S2. Shapes and paints into a display list.** Each shape layer's tree walked as lottie-web
+  does: a fill or stroke paints the paths before it in its group and in the groups nested there,
+  not those after it; group transforms (`tr`) compose with the layer's; hidden items are
+  skipped. Paths from `lottier-geom`: bezier paths, rectangles, ellipses and polystars, with D15's
+  `reversed_rect()` / `reversed()` and `max_polystar_points`. Paints: fill (colour, opacity,
+  rule), stroke (width, cap, join, miter limit, dashes bounded by `LoadOptions::max_dashes`,
+  D22), gradient fill and stroke (D18; stops split into `ColorStop`/`OpacityStop` by
+  `color_stop_count`). Where group and layer opacity apply (multiplied into each paint, or a group
+  opacity over overlapping content) is read from lottie-web and recorded as a decision. Strokes are
+  outlined where SVG outlines them, in the space of the stroke's own transform, so a non-uniform
+  scale shapes the stroke. The output is a backend-neutral display list (fill a path with a paint
+  and opacity, push and pop a layer with opacity and blend mode) with its paths in one buffer
+  reused from frame to frame. Tests: display lists of small trees (paint scope, order, nested
+  groups, transforms, opacity), each shape's path against `lottier-geom`'s builders, the dash
+  limit.
+- **S3. Raster backend and a first facade.** The display list drawn with `lottier-raster`:
+  `Rasterizer::fill` in device space at 0.25 px, stroke outlines from `Stroker` filled non-zero,
+  `Surface::fill` with the opacity, a `ColorTable` per gradient rebuilt only when its stops change,
+  and `Canvas` layers opened only where needed (opacity over overlapping content, blend modes
+  multiply and screen, §4; M3's cost model: rasterizing is about 10x painting, a layer under
+  opacity 1 about 6x one at opacity 1). A first facade: `lottier::Composition` (parsed model and
+  its options), `Player` (owns the `Rasterizer`, `Spans`, `Layers`, `Stroker`, path buffers and
+  gradient tables), `Player::render(frame, &mut Surface)` and `lottier::Error`; the final API is
+  M6's. Tests: rendered fixtures against the exact coverage reference (D17) composited with the
+  `f64` paint formulas; layers opened only where needed; a counting-allocator test that
+  rendering the same frame a second time allocates nothing (§3.7). Benchmarks: render time per
+  fixture as M6's starting point.
+- **S4. `lottier render`.** `lottier render file.json --frame N [--size WxH] [--background
+  COLOR] -o out.png` on the facade, with the `png` crate (D21); the premultiplied surface turned
+  into straight alpha for PNG. `lottier info` stays on `lottier-format`. Tests: a render of a
+  fixture read back and compared with the facade's pixels; size and argument errors.
+- **S5. Golden image tooling.** `tools/golden/`: a Node script (Playwright and lottie-web
+  5.13.0, pinned with a lockfile) that renders a file with lottie-web's SVG renderer in headless
+  Chromium at chosen frames and size, transparent background. `cargo xtask golden --update` runs
+  it and writes references; `cargo xtask golden` renders the same frames with Lottier, compares
+  them with our own FLIP (D21; `xtask/src/flip.rs`, alpha handled by compositing over black and
+  over white and taking the worse), checks each against its threshold from a manifest
+  (`tests/golden/manifest.toml`: file, frames, size, threshold, a reason for any threshold above
+  the default) and writes an HTML report (reference, ours, FLIP error map, side by side) to
+  `out/golden/<time>/`. References of our own fixtures are committed, so CI runs
+  `cargo xtask golden` without Node; corpus references go in the gitignored cache. Tests: FLIP
+  against values from the paper and NVIDIA's reference implementation (identical images give 0,
+  known pairs give their published mean), and the manifest and report on a toy case.
+- **S6. Static-shape fixtures and exit.** One-feature fixtures for what M4 renders: each shape
+  kind in both directions, both fill rules, strokes with every cap and join, miter limits and
+  dashes, linear and radial gradients with highlight and opacity stops (confirms D18), group and
+  layer transforms including skew and parenting, group and layer opacity over overlapping content,
+  solid and null layers, multiply and screen, hidden items, `ip`/`op`. Each matches its
+  lottie-web reference within the default threshold, or within a recorded per-file one with the
+  reason (§10: review the report rather than raise thresholds). Each difference found becomes a
+  decision. A luma-matte reference is rendered too and its pixels read, to settle D20's colour
+  space before M5 draws mattes. `no_std` wasm build; mark M4 done.
 
 ### M5. Animation
 - Keyframe interpolation (linear, hold, bezier easing, spatial bezier for position), keyframe cursor.
