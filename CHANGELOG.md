@@ -30,6 +30,13 @@ All notable changes to Lottier's public API are recorded here. The format follow
   pattern restarts per sub-path, a dash through a closed sub-path's start is one dash as in Skia,
   zero-length dashes are dots); unusable patterns and patterns that would exceed `max_dashes`
   append the whole path instead.
+- `lottier-raster`: `Rasterizer::fill(path, &transform, FillRule, width, height, &mut Spans)`,
+  which turns a path (a fill, or a stroke outline) into anti-aliased coverage with the non-zero
+  or even-odd `FillRule`, clipped to the surface; curves are flattened in device space within
+  `Rasterizer::set_tolerance` (`DEFAULT_TOLERANCE` = 0.25 px). `Spans` holds the result as sorted
+  runs of equal 8-bit coverage per row (`Span { x, len, coverage }`; `row`, `rows`,
+  `y_start`/`y_end`), and keeps its buffers between fills. Constants `BAND` (rows per band) and
+  `MAX_DIMENSION` (largest surface side a fill covers).
 - `lottier-format`: `parse_json(bytes, &LoadOptions) -> Result<Composition, Error>` and the full
   data model in `lottier_format::model`: every layer type, every shape item, text, effects, masks,
   track mattes, assets, markers, fonts, glyphs and slots; `Property<T>` (static or keyframe

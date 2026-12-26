@@ -51,7 +51,11 @@ crates/lottier-geom     f32 geometry (M2 done, D14): Point, Affine, Rect, Path (
                         (src/dash.rs: PathMeasure::dash, Canvas/SVG rules);
                         float functions via src/math.rs (std, or libm without std);
                         tests/tiny_skia.rs compares stroke output with tiny-skia (M2 exit)
-crates/lottier-raster   rasterizer (empty until M3); unsafe only in src/simd.rs
+crates/lottier-raster   rasterizer (M3, in progress): coverage rasterizer (src/rasterizer.rs:
+                        signed area and cover per cell, bands of 16 rows, clipping in f64) into
+                        sparse Spans (src/spans.rs); math.rs shim (std or libm); unsafe only in
+                        src/simd.rs. tests/common: the exact f64 coverage reference (D17) every
+                        pixel test compares with; benches/raster.rs (divan, coverage rate)
 crates/lottier          public facade (empty until M4); scene evaluation will live in src/scene.rs
 xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed
                         and memory for now; src/bench.rs) with a live dashboard (src/live.rs), statistics
@@ -83,6 +87,8 @@ docs/                   guide
 cargo build --workspace
 cargo test --workspace
 cargo test -p lottier-geom stroke          # one crate, tests matching a name
+cargo test -p lottier-raster --no-default-features   # every no_std crate: test without std too
+cargo bench -p lottier-raster --bench raster        # coverage rate, 64-1024 px
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 cargo deny check                           # licences, advisories, sources (deny.toml)

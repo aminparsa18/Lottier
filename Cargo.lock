@@ -350,6 +350,12 @@ dependencies = [
 [[package]]
 name = "lottier-raster"
 version = "0.0.0"
+dependencies = [
+ "divan",
+ "libm",
+ "lottier-geom",
+ "proptest",
+]
 
 [[package]]
 name = "memchr"

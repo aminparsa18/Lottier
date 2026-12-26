@@ -1,11 +1,11 @@
 //! The CPU rasterizer and compositor for Lottier.
 //!
-//! This crate will hold the coverage rasterizer that turns flattened paths into sparse spans
-//! (non-zero and even-odd), span mask and track matte operations, offscreen layers, solid and
-//! gradient paint, compositing into premultiplied 8-bit surfaces, and the SIMD versions of the
-//! hot loops.
+//! [`Rasterizer`] turns a [`lottier_geom::Path`] (a fill, or a stroke outline from
+//! `lottier_geom::Stroker`) into anti-aliased coverage, as sorted [`Spans`] per row, with the
+//! non-zero or even-odd [`FillRule`] (planning.md §3.5, M3 step R1).
 //!
-//! Nothing is implemented yet (milestone M3 in `planning.md`).
+//! Still to come in M3: surfaces and solid paint (R2), gradients (R3), span masks (R4),
+//! offscreen layers and blend modes (R5), and the SIMD versions of the hot loops (R6).
 //!
 //! `unsafe` is denied in this crate except in the private `simd` module, the only module that
 //! opts back in. Every `unsafe` block there needs a `// SAFETY:` comment, and every SIMD
@@ -19,13 +19,11 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+mod math;
+mod rasterizer;
 #[allow(unsafe_code)]
 mod simd;
+mod spans;
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn crate_builds() {
-        assert_eq!(alloc::vec![0_u8; 4].len(), 4);
-    }
-}
+pub use rasterizer::{BAND, DEFAULT_TOLERANCE, FillRule, MAX_DIMENSION, Rasterizer};
+pub use spans::{Span, Spans};
