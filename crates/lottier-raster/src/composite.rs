@@ -11,6 +11,7 @@
 
 use crate::gradient::{self, Shader, TABLE_SIZE, table_index};
 use crate::paint::Premul;
+use crate::simd;
 use crate::spans::Span;
 
 /// `x / 255`, rounded to nearest, exact for every `x` in `0..=65535`.
@@ -73,12 +74,30 @@ pub(crate) fn fill_solid_row(row: &mut [u8], x0: u32, spans: &[Span], color: Pre
         let Some((_, px)) = span_pixels(row, x0, span) else {
             continue;
         };
-        if span.coverage == 255 && color.0[3] == 255 {
-            px.fill(color.0);
+        if span.coverage == 255 {
+            if color.0[3] == 255 {
+                px.fill(color.0);
+            } else {
+                // Full coverage, translucent: the SIMD loop (equal to `blend_pixel`'s).
+                simd::blend_solid_full(px, color.0);
+            }
         } else {
             for p in px {
                 blend_pixel(p, color, span.coverage);
             }
+        }
+    }
+}
+
+/// A run of layer pixels `src` onto `dst` with factor `f` and `mode`; see
+/// [`blend_layer_pixel`]. Normal at full factor takes the SIMD loop, which gives the same.
+#[inline]
+pub(crate) fn blend_layer_run(dst: &mut [[u8; 4]], src: &[[u8; 4]], f: u8, mode: BlendMode) {
+    if f == 255 && mode == BlendMode::Normal {
+        simd::blend_over_full(dst, src);
+    } else {
+        for (d, s) in dst.iter_mut().zip(src) {
+            blend_layer_pixel(d, *s, f, mode);
         }
     }
 }

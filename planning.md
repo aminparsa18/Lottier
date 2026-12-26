@@ -852,13 +852,30 @@ surface or layer).
   outside the matte's bounds its pixels count as transparent. Baseline (x86_64, whole-surface
   layer at 512 px: clear, paint an ellipse, composite): normal 0.65 ms, multiply 0.97 ms, with a
   luma matte 0.98 ms.
-- **R6. SIMD.** The loops the R1-R5 benchmarks show to be hot (expected: coverage accumulation
+- **R6. SIMD. ✅ Done** The loops the R1-R5 benchmarks show to be hot (expected: coverage accumulation
   into spans, solid and gradient source-over, layer compositing) get NEON (aarch64), SSE2 and
   AVX2 (x86_64; AVX2 detected at run time with `std`, chosen at compile time without it)
   versions in `simd.rs`, the only place with `unsafe`, each block with a `// SAFETY:` comment.
   Every SIMD function is tested for equality with its scalar version on fixed and random input
   (lengths 0-67, unaligned starts), and that test is shown to fail once on a deliberate bug. A
   version is kept only if a divan benchmark shows it faster. wasm SIMD128 waits for M8.
+  Landed: the two loops whose exact formula fits 16-bit lanes, both `s + d·(255 − Sa)/255`
+  rounded once: translucent solid spans at full coverage (`simd::blend_solid_full`) and layer
+  compositing at full factor, normal mode (`simd::blend_over_full`). SSE2, AVX2 (run-time
+  detection with `std`; without `std` compiled only when the build enables AVX2) and NEON, each
+  `#[target_feature]` function called from a safe dispatcher. Equal to scalar on 0-67 pixels,
+  three start offsets and random premultiplied input, and on every alpha against every
+  destination; a broken alpha broadcast (SSE2) and a wrong rounding constant (AVX2) each fail
+  those tests. Measured (x86_64, 512 px; paint, and a whole-surface layer at opacity 1
+  including its clear and paint): translucent paint 203 µs scalar, 63 µs SSE2 (3.2x), 42 µs
+  AVX2 (4.8x); layer 585 µs, 190 µs (3.1x), 114 µs (5.1x). Both kept. NEON compiles and its
+  equality tests run on CI's macOS (aarch64) runner, but it has not been benchmarked on aarch64
+  yet: measure it on Apple silicon before M6's comparison, and drop it if it is not faster.
+  Still scalar: partial coverage and factors below 255 (single rounding there needs 32-bit
+  intermediates), gradients (a table lookup per pixel), multiply and screen, mattes, and the
+  rasterizer's row summing, which pushes one span per pixel and is the next hot spot (the
+  ellipse fill at 512 px is 0.43 ms, ten times its translucent paint); M6 works on those with
+  the same rule: a benchmark first.
 - **R7. Exit.** Pixel tests on primitive shapes (rectangles, rounded rectangles, ellipses,
   stars, thin and wide strokes with every cap and join, dashes, both fill rules, shapes partly
   outside the surface, gradients, masks, layers) against the exact reference (D17): within

@@ -319,11 +319,7 @@ fn composite_layer(
             continue;
         };
         match mask {
-            None => {
-                for (d, s) in d_px.iter_mut().zip(s_px) {
-                    composite::blend_layer_pixel(d, *s, full, blend);
-                }
-            }
+            None => composite::blend_layer_run(d_px, s_px, full, blend),
             Some(mask) => {
                 for span in mask.row(y) {
                     let a = span.x.max(fx0);
@@ -334,9 +330,7 @@ fn composite_layer(
                     let f = factor.get(span.coverage as usize).copied().unwrap_or(0);
                     let range = (a - fx0) as usize..(b - fx0) as usize;
                     if let (Some(d), Some(s)) = (d_px.get_mut(range.clone()), s_px.get(range)) {
-                        for (d, s) in d.iter_mut().zip(s) {
-                            composite::blend_layer_pixel(d, *s, f, blend);
-                        }
+                        composite::blend_layer_run(d, s, f, blend);
                     }
                 }
             }

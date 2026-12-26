@@ -59,7 +59,8 @@ crates/lottier-raster   rasterizer (M3, in progress): coverage rasterizer (src/r
                         loops rounded once (src/composite.rs), Spans::combine mask operations
                         (src/mask.rs; D19), Canvas with offscreen layers, blend modes and
                         track mattes (src/canvas.rs; D20); math.rs shim (std or libm); unsafe only in
-                        src/simd.rs. tests/common: the exact f64 coverage reference (D17) every
+                        src/simd.rs (SSE2/AVX2/NEON blends, each tested equal to its scalar version;
+                        check NEON with `cargo clippy --target aarch64-unknown-linux-gnu`). tests/common: the exact f64 coverage reference (D17) every
                         pixel test compares with; benches/raster.rs (divan, coverage, paint, mask and layer rate)
 crates/lottier          public facade (empty until M4); scene evaluation will live in src/scene.rs
 xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed
