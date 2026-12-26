@@ -568,7 +568,7 @@ Status (2026-12-24, branches `m1-model-parser` and `m1-finish`): done.
 - CI: a 60-second fuzz run per target (`parse`, `parse_json`) on every push and PR, seeded with
   `tests/fixtures` and `fuzz/seeds`; artifacts are uploaded on a crash.
 
-### M2. Geometry
+### M2. Geometry ✅ Done
 Can start: [planning-parser.md](planning-parser.md) is done (D13).
 - Paths, transforms, bezier maths, adaptive flattening, path measuring, trimming.
 - Stroker (caps, joins, miter limit) and dasher.
@@ -627,16 +627,31 @@ Steps, one PR each (decided 2026-12-26). Mark a step "✅ Done" with a line on w
   bounded (`LoadOptions` limit, §3.8). Landed: `PathMeasure::dash`. lottie-web hands dashes to
   Canvas or SVG (every non-offset entry in file order, the `o` entry as the offset), so the rules
   are theirs: odd patterns repeat twice, the offset wraps into one period, the pattern restarts
-  on every sub-path, a dash through a closed sub-path's start is two dashes, zero-length dashes
+  on every sub-path, zero-length dashes
   are dots (round and square caps), and an empty, all-zero, negative or non-finite pattern draws
-  a solid line. Dashes are found in one pass over the segments, and whole segments inside a dash
+  a solid line. (A dash through a closed sub-path's start was first split in two; G7 changed it
+  to one dash joined through the start, as Skia draws it.) Dashes are found in one pass over the segments, and whole segments inside a dash
   keep their points. The dash count is estimated first; over `max_dashes` the path is drawn solid
   (as Skia gives up on huge dash counts) and `Dashing::TooManyDashes` says so. `LoadOptions`
   only bounds pattern entries (`max_dash_segments`), so where the scene gets `max_dashes` (a new
   `LoadOptions` field or a fixed default) is decided in M4.
-- **G7. Exit.** Our stroke outlines and tiny-skia's, both filled by tiny-skia, compared as
+- **G7. Exit. ✅ Done** Our stroke outlines and tiny-skia's, both filled by tiny-skia, compared as
   coverage masks on test shapes; property tests (flattening within tolerance, trim of [0, 1]
-  equals the input, stroking never gives NaN); `no_std` wasm build; mark M2 done.
+  equals the input, stroking never gives NaN); `no_std` wasm build; mark M2 done. Landed:
+  `crates/lottier-geom/tests/tiny_skia.rs`, 82 cases (caps on lines at five angles, every join at
+  seven turns, miter limits either side of the cut-off, short segments under a wide stroke, a
+  stroke wider than a closed triangle, curves, ellipses, rectangles, rounded rectangles and
+  stars in both directions, dots, dashes). Our outline (tolerance 0.05 px) and tiny-skia's
+  stroke are both filled by tiny-skia: no pixel differs by more than 64/255 and the total stays
+  within 2.5% of the stroke's area. Straight-sided shapes match within 0-2 px of coverage over the
+  whole shape; curves differ by up to 1.8%, and a second test shows why: against the exact stroke
+  (points within half the width, sampled 4x4 per pixel), ours is 2-4x closer than tiny-skia's
+  on every curve (ellipse 10 px of coverage against 31, S-curve 5 against 23), so the gap is
+  tiny-skia's curve approximation. Dashes on curves are compared by area only, because tiny-skia
+  measures curves with a 0.5 px tolerance and its dashes drift. The comparison found one rule to
+  change: Skia (and so Chrome's Canvas and SVG, which lottie-web runs on) joins the dash that runs
+  through the start of a closed path into one dash; the dasher now does too, and dashed
+  rectangles match exactly.
 
 ### M3. Rasterizer and compositing
 - Coverage rasterizer with sparse spans, both fill rules, band-based processing.

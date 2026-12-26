@@ -43,13 +43,14 @@ crates/lottier-format   data model (src/model/), JSON parser (src/parse/: a hand
                         crash fixes), dos (tlottie cases), reader; every one checks error offsets
                         (tests/common, feature `test-support`); benches/parse.rs
 crates/lottier-cli      `lottier info <file> [--json]` (binary name `lottier`; std)
-crates/lottier-geom     f32 geometry (M2, D14): Point, Affine, Rect, Path (+ Lottie bezier input),
+crates/lottier-geom     f32 geometry (M2 done, D14): Point, Affine, Rect, Path (+ Lottie bezier input),
                         CubicBez, flattening (src/flatten.rs), PathMeasure + TrimRange
                         (src/measure.rs, src/trim.rs; lottie-web's trim rules), rect/ellipse/
                         polystar builders (src/shapes.rs; lottie-web's point placement),
                         Stroker (src/stroke.rs: flatten, then offset polylines), dashing
                         (src/dash.rs: PathMeasure::dash, Canvas/SVG rules);
-                        float functions via src/math.rs (std, or libm without std)
+                        float functions via src/math.rs (std, or libm without std);
+                        tests/tiny_skia.rs compares stroke output with tiny-skia (M2 exit)
 crates/lottier-raster   rasterizer (empty until M3); unsafe only in src/simd.rs
 crates/lottier          public facade (empty until M4); scene evaluation will live in src/scene.rs
 xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed

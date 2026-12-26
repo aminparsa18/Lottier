@@ -9,7 +9,9 @@ state, with a C API and WebAssembly bindings.
 
 **Status: pre-alpha, nothing renders yet.** The data model and the parser are done:
 `lottier-format` parses Lottie JSON into a validated model with a report of the features a file
-uses, and `lottier info <file>` describes a file. Geometry (M2) is next; frames render from M4.
+uses, and `lottier info <file>` describes a file. `lottier-geom` has the geometry (M2): paths,
+flattening, trimming, the Lottie shape builders, stroking and dashing. The rasterizer (M3) is
+next; frames render from M4.
 
 See [planning.md](planning.md) for goals, architecture, feature scope and milestones.
 
