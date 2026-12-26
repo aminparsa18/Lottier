@@ -1,0 +1,11 @@
+# Per-file exceptions to the corpus check, `cargo xtask golden --corpus` (planning.md M5.2, D27).
+#
+# Every in-scope corpus file is compared at three frames with the default threshold of
+# tests/golden/manifest.toml. A file listed here gets a higher threshold, or is left out of the
+# count, and always says why: what the report in out/golden/corpus-<time>/ showed. Review the
+# report before adding an entry (planning.md §10). An entry naming no corpus file is an error.
+#
+# [[file]]
+# path = "<source>/<path in the source>"   # as the report names it
+# threshold = 0.05                         # or: exclude = true
+# reason = "…"

@@ -84,7 +84,8 @@ xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compar
                         and memory for now; src/bench.rs) with a live dashboard (src/live.rs), statistics
                         (src/stats.rs) and an SVG summary card (src/svg.rs); golden (src/golden.rs:
                         manifest tests/golden/manifest.toml, refs tests/golden/refs/, HTML report in
-                        out/golden/) with our own FLIP (src/flip.rs, checked against NVIDIA's values
+                        out/golden/; --corpus in src/golden_corpus.rs: D27's exit over the corpus,
+                        exceptions in tests/golden/corpus.toml, refs in corpus/cache/golden/) with our own FLIP (src/flip.rs, checked against NVIDIA's values
                         on xtask/tests/flip/)
 tools/golden/           Node + Playwright + lottie-web 5.13.0 (render.mjs) for `golden --update` only
 tools/parse-compare/    timing programs for bench-compare (Lottier, rlottie, tlottie) and the heap
@@ -92,7 +93,8 @@ tools/parse-compare/    timing programs for bench-compare (Lottier, rlottie, tlo
                         workspace into target/bench-compare/
 tests/fixtures/         hand-written one-feature Lottie files (our own; no licence questions); scene-*.json
                         are the golden-image fixtures, written by tests/golden/make_fixtures.py
-tests/golden/           manifest.toml (cases, thresholds) and refs/ (lottie-web PNGs, committed)
+tests/golden/           manifest.toml (cases, thresholds), refs/ (lottie-web PNGs, committed) and
+                        corpus.toml (per-file corpus exceptions, each with a reason)
 corpus/manifest.toml    public animations pinned by commit + SHA-256; corpus/files/ committed (spec
                         samples), everything else downloaded into corpus/cache/ (gitignored)
 fuzz/                   cargo-fuzz targets parse (raw bytes, or a generated Lottie document when the
@@ -138,6 +140,9 @@ cargo xtask bench-compare --ab main        # working tree vs a commit: keep a ch
 cargo xtask bench-watch                    # follow a running bench-compare live, in another terminal
 cargo xtask golden [names…]                # Lottier vs lottie-web references (FLIP); report in out/golden/
 cargo xtask golden --update [names…]       # re-render references (Node: tools/golden/README.md)
+cargo xtask golden --corpus [filters…]     # the corpus at three frames per file (D27); ~4 min;
+                                           # report in out/golden/corpus-<time>/; fails below 90%
+cargo xtask golden --corpus --update       # render missing corpus references into corpus/cache/golden/
 ```
 
 When running bench-compare in the background, tell the user to run `cargo xtask bench-watch` in a

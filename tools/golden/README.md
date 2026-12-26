@@ -22,4 +22,13 @@ cargo xtask golden --update              # every case in tests/golden/manifest.t
 cargo xtask golden --update scene-basic  # only these cases (file stems)
 ```
 
+For the corpus (planning.md M5.2, D27), after `cargo xtask corpus`:
+
+```sh
+cargo xtask golden --corpus --update     # missing references, into corpus/cache/golden/
+```
+
+Corpus references are not committed. lottie-web's errors on a corpus file are kept in a `.err`
+file beside its reference instead of failing the run; each job has a 30 s timeout.
+
 Review the new PNGs before committing them: they define what "correct" means.

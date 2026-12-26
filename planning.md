@@ -663,12 +663,15 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
 - **D27. How M5's exit is measured** (decided 2026-12-26). The files that count are the corpus
   files that load and whose `FeatureReport` uses no feature with `supported_in_v1() == false`
   (text, effects, expressions, 3D, cameras, layer styles, mask feather, offset path and the other
-  later modifiers, blend modes v1 does not draw) and no image layer (M7). Each is rendered at its
-  in-point, its middle frame and 3/4 of the way through, at its own size fitted within 512 px,
-  and passes within the default threshold (0.025) or a per-file one with a reason, as fixtures
-  do. At least 90% of the counted files must pass every frame. Files out of scope are rendered
-  and listed in the report but not counted. Corpus references live in the gitignored cache
-  (D21).
+  later modifiers, blend modes v1 does not draw) and no image, as a layer or an asset (M7;
+  settled in M5.2, where a file holding only an unused image asset showed up). Each is rendered
+  at its in-point, its middle frame and 3/4 of the way through (rounded down, repeats dropped),
+  at its own size fitted within 512 px (never enlarged), and passes within the default
+  threshold (0.025) or a per-file one with a reason (`tests/golden/corpus.toml`), as fixtures
+  do. At least 90% of the counted files must pass every frame. A reference lottie-web raised
+  errors on counts as a failure unless `tests/golden/corpus.toml` excludes the file with a
+  reason. Files out of scope are rendered and listed in the report but not counted. Corpus
+  references live in the gitignored cache (D21).
 - **D28. `lottier` gets its own `math.rs` over `libm`** (decided 2026-12-26, for M5).
   Interpolation needs `sqrt` (spatial bezier lengths), `atan2` (auto-orient) and `floor` (time
   remapping, frame rounding) in the facade crate, and `core` has none of them; `f32::floor` and
@@ -1320,12 +1323,53 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
   allocates nothing; an allocation slipped into `sample_bezier` fails it. Six golden fixtures
   (`scene-anim-transform`, `-easing`, `-spatial`, `-path`, `-paint`, `-shapes`) at 5-7 frames
   each, on keyframes and inside segments: all 33 frames pass, mean FLIP 0.0000-0.0115.
-- **M5.2. Corpus golden images.** Extend `cargo xtask golden` to the corpus (D27): pick the
-  in-scope files from their `FeatureReport`, render their references with lottie-web into
-  `corpus/cache/golden/` (`--update --corpus`), compare at the three frames, and write the
+- **M5.2. Corpus golden images.** ✅ Done. Extend `cargo xtask golden` to the corpus (D27):
+  pick the in-scope files from their `FeatureReport`, render their references with lottie-web
+  into `corpus/cache/golden/` (`--update --corpus`), compare at the three frames, and write the
   report with a summary (counted, passing, failing by FLIP, out of scope by feature). A corpus
   manifest holds per-file thresholds and reasons. Done early so each later step reports the pass
   rate it reaches; this step records the starting rate.
+  Landed:
+  - `cargo xtask golden --corpus [--update] [filters…]` (`xtask/src/golden_corpus.rs`). It sorts
+    every corpus file into counted, out of scope (with the features), excluded and rejected,
+    renders and compares the three frames of each loaded file on all cores, and exits with
+    failure while D27's 90% is not met.
+    - `--update` renders only missing references, into
+      `corpus/cache/golden/<source>/<path>-f<frame>-<w>x<h>.png`.
+    - The report is `out/golden/corpus-<time>/`: `index.html` (failing counted files first,
+      worst first, then passing, out of scope, excluded, rejected) and `summary.txt`.
+    - Filters keep the files whose `source/path` contains one of them.
+  - `tests/golden/corpus.toml`: per-file thresholds above the default, or `exclude = true`, each
+    with a required reason. An entry naming no corpus file is an error.
+  - `tools/golden/render.mjs`:
+    - a 30 s timeout per job, with a fresh page after a failure;
+    - an optional `error_file` per job: corpus jobs keep lottie-web's errors in a `.err` file
+      beside the reference instead of failing the run, while fixtures still must render
+      cleanly;
+    - every job still loads its file afresh, so a reference never depends on the frames rendered
+      before it.
+  - `golden.rs` now shares `compare_one`, the report rows and `update_refs` with the corpus
+    mode. Fixture behaviour is unchanged (all 55 frames pass).
+  - xtask and the PNG crates build optimized in the dev profile (`Cargo.toml`): scoring went from
+    13 s to 2 s for three 512 px frames. No library crate depends on them, so the workspace's
+    debug builds are unchanged.
+  - Times: the 1 534 references take 5 minutes to render; comparing takes 4 minutes on 10
+    cores.
+
+  **Starting rate: 130 of 286 counted files pass (45.5%).**
+  - Of the 531 files, 244 are out of scope: fonts 97, text 96, effects 89, images 65, 3D 30,
+    expressions 29, … One is rejected (a malformed rlottie crash case).
+  - 128 of the 156 failing files use a feature later steps add: precompositions 55, trim 50,
+    masks 35, alpha mattes 23, merge paths 20, repeaters 8, time remapping 6, time stretch 5,
+    round corners 3, luma mattes 2.
+  - The other 28 use only what M4 and M5.1 draw, and go to M5.8. Two causes are found so far:
+    - lottie-web draws nothing for a layer without `st`: `ip − st` is NaN, so the layer is never
+      in range (the lottie-spec `metadata.json` samples). Lottier reads a missing `st` as 0.
+    - lottie-web leaves the minified Skottie `phonehub` files blank without an error, and no
+      layer element is built. Adding the missing transform and fill properties, names or `ddd`
+      does not change it; not yet explained.
+  - Only 3 files raise lottie-web errors. None is counted: an unused image asset with an invalid
+    data URL, a footage file that times out, and a lottie-ios issue file that throws.
 - **M5.3. Precompositions and time.** Nested programs: a precomposition layer compiles its
   asset's layers once, and each use becomes an instance with its own time, bounded by
   `LoadOptions::max_precomp_instances` and depth (already checked at load, D10). Time: start
