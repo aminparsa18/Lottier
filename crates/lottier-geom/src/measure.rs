@@ -17,36 +17,36 @@ use crate::{CubicBez, Path, PathEl, Point, TrimRange};
 /// of a single move have no length and are dropped.
 #[derive(Clone, Debug, Default)]
 pub struct PathMeasure {
-    segments: Vec<Segment>,
-    subpaths: Vec<Subpath>,
+    pub(crate) segments: Vec<Segment>,
+    pub(crate) subpaths: Vec<Subpath>,
     total: f64,
 }
 
 #[derive(Clone, Copy, Debug)]
-enum Kind {
+pub(crate) enum Kind {
     Line(Point, Point),
     Cubic(CubicBez),
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Segment {
-    kind: Kind,
+pub(crate) struct Segment {
+    pub(crate) kind: Kind,
     /// Distance from the start of the path to the start of this segment.
-    start: f64,
-    length: f64,
+    pub(crate) start: f64,
+    pub(crate) length: f64,
     /// Whether this is the line a close draws back to the sub-path's start.
     closing: bool,
 }
 
 impl Segment {
-    fn end(&self) -> f64 {
+    pub(crate) fn end(&self) -> f64 {
         self.start + self.length
     }
 }
 
 #[derive(Clone, Debug)]
-struct Subpath {
-    segments: Range<usize>,
+pub(crate) struct Subpath {
+    pub(crate) segments: Range<usize>,
     closed: bool,
 }
 
@@ -277,7 +277,7 @@ impl PathMeasure {
 }
 
 /// The part of `seg` between distances `a` and `b` from its start.
-fn cut(seg: &Segment, a: f64, b: f64) -> Kind {
+pub(crate) fn cut(seg: &Segment, a: f64, b: f64) -> Kind {
     let a = a.max(0.0);
     let b = b.min(seg.length);
     match seg.kind {
