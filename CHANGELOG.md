@@ -58,6 +58,8 @@ All notable changes to Lottier's public API are recorded here. The format follow
   InvertedLuma}`, `LayerError` and `MAX_LAYER_DEPTH`.
 - `lottier-geom`: `Affine::skew_axis(skew_degrees, axis_degrees)`, Lottie's skew along a skew
   axis as lottie-web builds it, in closed form.
+- `lottier-format`: `LoadOptions::max_dashes` (default 100 000), the most dashes one stroke
+  draws before it is drawn solid.
 - `lottier-format`: `parse_json(bytes, &LoadOptions) -> Result<Composition, Error>` and the full
   data model in `lottier_format::model`: every layer type, every shape item, text, effects, masks,
   track mattes, assets, markers, fonts, glyphs and slots; `Property<T>` (static or keyframe
