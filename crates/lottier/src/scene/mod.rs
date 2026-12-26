@@ -23,7 +23,7 @@ mod viewport;
 
 use alloc::vec::Vec;
 
-use lottier_format::model::{FillRule, Layer};
+use lottier_format::model::{BlendMode, FillRule, Layer, MatteMode};
 use lottier_format::{Composition, LoadOptions};
 use lottier_geom::{Affine, Point};
 
@@ -96,59 +96,148 @@ fn draw_comp(
         &mut scratch.instances,
     );
     let end = scratch.instances.len();
-    let cx = Ctx {
-        comp: env.comp,
-        options: env.options,
+    let at = At {
+        cp,
         frame,
+        outer,
+        world,
+        depth,
     };
     for k in start..end {
         let Some(&inst) = scratch.instances.get(k) else {
             continue;
         };
-        let Some(node) = cp.nodes.get(inst.node as usize) else {
-            continue;
-        };
-        // A layer is a `<g opacity>` (with its blend mode and masks) around what it draws.
-        let layer = env.comp.layer(node.layer);
-        let mask = layer.filter(|l| masks::has_masks(l)).map(|l| {
-            move |list: &mut DisplayList| masks::push(env.comp, l, frame, inst.matrix, list)
-        });
-        masked_scope(
-            list,
-            inst.opacity,
-            node.blend_mode,
-            mask,
-            |list| match node.kind {
-                NodeKind::Shape(range) => scratch.shapes.layer(&cx, range, inst.matrix, list),
-                NodeKind::Solid {
-                    color,
-                    width,
-                    height,
-                } => solid(color, width, height, inst.matrix, list),
-                NodeKind::Precomp {
-                    comp,
-                    width,
-                    height,
-                } => {
-                    let (Some(child), Some(layer)) =
-                        (env.program.comp(comp), env.comp.layer(node.layer))
-                    else {
-                        return;
-                    };
-                    if depth >= env.options.max_precomp_depth {
-                        return;
-                    }
-                    let inner = inner_time(env.comp, layer, frame);
-                    clip(list, width, height, inst.matrix, |list| {
-                        draw_comp(env, child, inner, inst.matrix, depth + 1, scratch, list);
-                    });
-                }
-                NodeKind::None => {}
-            },
-        );
+        draw_node(env, &at, inst, 0, scratch, list);
     }
     scratch.instances.truncate(start);
     scratch.world.truncate(world);
+}
+
+/// Where a composition is being drawn: what [`draw_comp`] shares with the layers it draws.
+struct At<'a> {
+    /// The composition's program.
+    cp: &'a CompProgram,
+    /// Its time.
+    frame: f32,
+    /// Its space to surface pixels.
+    outer: Affine,
+    /// Where its matrices start in [`Scratch::world`].
+    world: usize,
+    /// Precompositions around it.
+    depth: usize,
+}
+
+/// The most track mattes inside one another: a matte source that has a matte of its own draws
+/// it, up to this depth, and without it past (a chain of mattes, or a cycle, ends there).
+const MAX_MATTE_DEPTH: usize = 4;
+
+/// Draws a layer, through its track matte when it has one (D20, D32).
+///
+/// lottie-web puts a matted layer's `<g>` (its transform, opacity and masks) inside a group
+/// masked by the matte source, and the blend mode on that group. The source is the layer as it
+/// draws itself, in the same composition at the same time (its transform, parents, opacity,
+/// masks and range; hidden or `td`, it is still drawn here), and draws nothing at a frame out
+/// of its range or at opacity 0: an alpha or luma matte then hides the layer.
+fn draw_node(
+    env: &Env<'_>,
+    at: &At<'_>,
+    inst: LayerInstance,
+    mattes: usize,
+    scratch: &mut Scratch,
+    list: &mut DisplayList,
+) {
+    let Some(node) = at.cp.nodes.get(inst.node as usize) else {
+        return;
+    };
+    let Some(matte) = node.matte.filter(|_| mattes < MAX_MATTE_DEPTH) else {
+        draw_layer(env, at, inst, node.blend_mode, scratch, list);
+        return;
+    };
+    let mark = list.commands.len();
+    list.commands.push(Command::PushLayer {
+        opacity: 1.0,
+        blend: node.blend_mode,
+        mask: None,
+    });
+    draw_layer(env, at, inst, BlendMode::Normal, scratch, list);
+    if list.commands.len() == mark + 1 {
+        list.commands.truncate(mark);
+        return;
+    }
+    let matte_mark = list.commands.len();
+    list.commands.push(Command::PushMatte);
+    let world = scratch.world.get(at.world..).unwrap_or(&[]);
+    if let Some(source) = at
+        .cp
+        .instance(env.comp, matte.source, at.frame, at.outer, world)
+    {
+        draw_node(env, at, source, mattes + 1, scratch, list);
+    }
+    let source_drew = list
+        .commands
+        .get(matte_mark + 1..)
+        .is_some_and(|rest| rest.iter().any(Command::is_draw));
+    if !source_drew {
+        list.commands.truncate(matte_mark);
+        // Nothing keeps an alpha or luma matted layer; nothing takes away from an inverted
+        // one, whose group then only carries the blend mode.
+        if matches!(matte.mode, MatteMode::Alpha | MatteMode::Luma) {
+            list.commands.truncate(mark);
+            return;
+        }
+    } else {
+        list.commands.push(Command::PopMatte { mode: matte.mode });
+    }
+    list.commands.push(Command::PopLayer);
+}
+
+/// Draws a layer by itself: a `<g opacity>` with `blend` and its masks around what it draws.
+fn draw_layer(
+    env: &Env<'_>,
+    at: &At<'_>,
+    inst: LayerInstance,
+    blend: BlendMode,
+    scratch: &mut Scratch,
+    list: &mut DisplayList,
+) {
+    let Some(node) = at.cp.nodes.get(inst.node as usize) else {
+        return;
+    };
+    let frame = at.frame;
+    let cx = Ctx {
+        comp: env.comp,
+        options: env.options,
+        frame,
+    };
+    let layer = env.comp.layer(node.layer);
+    let mask = layer
+        .filter(|l| masks::has_masks(l))
+        .map(|l| move |list: &mut DisplayList| masks::push(env.comp, l, frame, inst.matrix, list));
+    masked_scope(list, inst.opacity, blend, mask, |list| match node.kind {
+        NodeKind::Shape(range) => scratch.shapes.layer(&cx, range, inst.matrix, list),
+        NodeKind::Solid {
+            color,
+            width,
+            height,
+        } => solid(color, width, height, inst.matrix, list),
+        NodeKind::Precomp {
+            comp,
+            width,
+            height,
+        } => {
+            let (Some(child), Some(layer)) = (env.program.comp(comp), layer) else {
+                return;
+            };
+            if at.depth >= env.options.max_precomp_depth {
+                return;
+            }
+            let inner = inner_time(env.comp, layer, frame);
+            clip(list, width, height, inst.matrix, |list| {
+                draw_comp(env, child, inner, inst.matrix, at.depth + 1, scratch, list);
+            });
+        }
+        NodeKind::None => {}
+    });
 }
 
 /// The time inside a precomposition layer at `frame` of the composition holding it.
@@ -239,6 +328,8 @@ fn solid(
 
 #[cfg(test)]
 mod mask_tests;
+#[cfg(test)]
+mod matte_tests;
 #[cfg(test)]
 mod precomp_tests;
 #[cfg(test)]

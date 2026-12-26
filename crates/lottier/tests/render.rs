@@ -589,3 +589,71 @@ fn expansion_of_an_inverted_mask_moves_the_hole_the_other_way() {
     let outset = exact_polygon(&rect_points(12.5, 9.25, 36.0, 31.0), &Affine::IDENTITY);
     assert!(worst_masked(&one("-3.5"), &[&outset, &cut], |i| 1.0 - outset.coverage[i]) <= 1);
 }
+
+// --- Track mattes (planning.md M5.5, D20, D32) ----------------------------------------------
+
+/// A shape layer filling the polygon `points` with `rgb`, with `ind` and extra keys.
+fn polygon_layer(ind: u32, points: &[(f32, f32)], rgb: &str, extra: &str) -> String {
+    let v: Vec<String> = points.iter().map(|(x, y)| format!("[{x},{y}]")).collect();
+    let z = vec!["[0,0]"; points.len()].join(",");
+    format!(
+        r#"{{"ty":4,"ind":{ind},"ip":0,"op":10,"st":0,"ks":{{}}{extra},"shapes":[{{"ty":"sh","ks":{{"k":{{"c":true,"v":[{}],"i":[{z}],"o":[{z}]}}}}}},{{"ty":"fl","c":{{"k":[{rgb},1]}},"o":{{"k":100}},"r":1}}]}}"#,
+        v.join(",")
+    )
+}
+
+/// The red solid matted by `source` with matte mode `tt`.
+fn matted(source: String, tt: u32) -> Composition {
+    comp(
+        64,
+        64,
+        &[
+            source,
+            format!(
+                r##"{{"ty":1,"ind":2,"ip":0,"op":10,"st":0,"sc":"#ff0000","sw":64,"sh":64,"ks":{{}},"tt":{tt}}}"##
+            ),
+        ],
+    )
+}
+
+#[test]
+fn alpha_mattes_keep_the_layer_inside_or_outside_the_source() {
+    // The source is moved by its own transform, and does not draw by itself (`td`).
+    let src = |tt| {
+        matted(
+            polygon_layer(1, &TRI, "0,0,1", r#","td":1,"ks":{"p":{"k":[3,4]}}"#),
+            tt,
+        )
+    };
+    let e = exact_polygon(&TRI, &Affine::translate(3.0, 4.0));
+    assert!(worst_masked(&src(1), &[&e], |i| e.coverage[i]) <= 1);
+    assert!(worst_masked(&src(2), &[&e], |i| 1.0 - e.coverage[i]) <= 1);
+}
+
+#[test]
+fn luma_mattes_keep_the_layer_by_the_sources_luminance() {
+    // D20: the luminance of the premultiplied source (CSS weights on the stored values); a grey
+    // of 0.6 (rgb 153) keeps 153/255 of the layer inside the triangle, and nothing outside.
+    // Inverted luma keeps the rest: 102/255 inside, all outside.
+    let src = |tt| matted(polygon_layer(1, &TRI, "0.6,0.6,0.6", r#","td":1"#), tt);
+    let e = exact_polygon(&TRI, &Affine::IDENTITY);
+    let g = 153.0 / 255.0;
+    assert!(worst_masked(&src(3), &[&e], |i| g * e.coverage[i]) <= 1);
+    assert!(worst_masked(&src(4), &[&e], |i| 1.0 - g * e.coverage[i]) <= 1);
+}
+
+#[test]
+fn a_source_without_td_mattes_and_draws_by_itself() {
+    // The spec's reading (D32). The green source draws over the red layer it mattes, so where
+    // it covers fully only green shows; outside it nothing does.
+    let c = matted(polygon_layer(1, &TRI, "0,1,0", ""), 1);
+    let e = exact_polygon(&TRI, &Affine::IDENTITY);
+    let px = render(&c);
+    for (i, &cov) in e.coverage.iter().enumerate() {
+        if cov == 1.0 {
+            assert_eq!(&px[i * 4..i * 4 + 4], &[0, 255, 0, 255]);
+        } else if cov == 0.0 {
+            assert_eq!(&px[i * 4..i * 4 + 4], &[0, 0, 0, 0]);
+        }
+    }
+}

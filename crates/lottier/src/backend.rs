@@ -15,17 +15,20 @@
 //!   reach when the mask cannot cover more), not the surface;
 //! - a layer's masks (M5.4, D31) are combined into one coverage when the layer is popped
 //!   (`Spans::combine`, D19), and the layer is composited through it;
+//! - a track matte (M5.5, D32) is its source drawn into a layer of its own, which then scales
+//!   the layer under it (`Canvas::pop_matte`, D20); a matte source never adds to the bounds of
+//!   the layer it mattes;
 //! - blend modes other than normal, multiply and screen draw as normal (§4: the others are
 //!   after v1; the `FeatureReport` lists them).
 
 use alloc::vec::Vec;
 
-use lottier_format::model::{BlendMode as LottieBlend, FillRule as LottieRule};
+use lottier_format::model::{BlendMode as LottieBlend, FillRule as LottieRule, MatteMode};
 use lottier_geom::{Affine, LineCap, LineJoin, Path, Point, Rect, StrokeStyle, Stroker};
 use lottier_raster::{
     BlendMode, Canvas, Color, ColorStop, ColorTable, DEFAULT_TOLERANCE, FillRule, Layers,
-    LinearGradient, MaskMode, MaskOp, OpacityStop, Paint, RadialGradient, Rasterizer, Spans,
-    Surface,
+    LinearGradient, MaskMode, MaskOp, MatteKind, OpacityStop, Paint, RadialGradient, Rasterizer,
+    Spans, Surface,
 };
 
 use crate::scene::display::{
@@ -91,8 +94,8 @@ pub(crate) struct RasterBackend {
     /// A stroke's outline.
     outline: Path,
     layers: Layers,
-    /// For each open `PushLayer`: whether a layer was really pushed (false past the depth
-    /// limit, when its content is drawn without the layer).
+    /// For each open `PushLayer` or `PushMatte`: whether a layer was really pushed (false past
+    /// the depth limit, when its content is drawn without the layer).
     pushed: Vec<bool>,
     tables: Vec<Table>,
     color_stops: Vec<ColorStop>,
@@ -256,6 +259,21 @@ impl RasterBackend {
                     // An empty layer still has to be pushed and popped; it costs nothing.
                     let bounds = bounds.unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
                     pushed.push(canvas.push_layer(Some(bounds)).is_ok());
+                }
+                Command::PushMatte => {
+                    let clip_rect = clip_stack.last().map_or(clip_rect, |l| l.rect);
+                    let bounds = layer_bounds(list, i).and_then(|b| intersect(b, clip_rect));
+                    let bounds = bounds.unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
+                    pushed.push(canvas.push_layer(Some(bounds)).is_ok());
+                }
+                Command::PopMatte { mode } => {
+                    if pushed.pop() != Some(true) {
+                        continue;
+                    }
+                    if canvas.pop_matte(matte_kind(mode)).is_err() {
+                        // No layer under it (that one was past the depth limit): drop the matte.
+                        let _ = canvas.pop_layer(0.0, BlendMode::Normal, None);
+                    }
                 }
                 Command::PopLayer => {
                     let Some(was_pushed) = pushed.pop() else {
@@ -641,10 +659,13 @@ fn matching_push(list: &DisplayList, pop: usize) -> Option<Command> {
     None
 }
 
-/// The surface bounds of everything drawn inside the layer pushed at `push`, or `None` if
-/// nothing is drawn (or nothing has finite bounds).
+/// The surface bounds of everything drawn inside the layer or matte pushed at `push`, or
+/// `None` if nothing is drawn (or nothing has finite bounds). Matte sources inside it are
+/// skipped: a matte only takes away from the layer it applies to.
 fn layer_bounds(list: &DisplayList, push: usize) -> Option<Rect> {
     let mut depth = 0_usize;
+    // Open matte sections, at any depth.
+    let mut mattes = 0_usize;
     let mut bounds: Option<Rect> = None;
     for c in list.commands.get(push + 1..)? {
         let b = match c {
@@ -652,12 +673,23 @@ fn layer_bounds(list: &DisplayList, push: usize) -> Option<Rect> {
                 depth += 1;
                 continue;
             }
-            Command::PopLayer if depth == 0 => break,
+            Command::PushMatte => {
+                depth += 1;
+                mattes += 1;
+                continue;
+            }
+            Command::PopLayer | Command::PopMatte { .. } if depth == 0 => break,
             Command::PopLayer => {
                 depth -= 1;
                 continue;
             }
+            Command::PopMatte { .. } => {
+                depth -= 1;
+                mattes = mattes.saturating_sub(1);
+                continue;
+            }
             Command::PushClip { .. } | Command::PopClip => continue,
+            _ if mattes > 0 => continue,
             Command::Fill {
                 path, transform, ..
             } => list
@@ -730,6 +762,15 @@ fn rect_path(p: &mut Path, r: Rect) {
 
 fn distance(a: Point, b: Point) -> f32 {
     (b - a).length()
+}
+
+fn matte_kind(m: MatteMode) -> MatteKind {
+    match m {
+        MatteMode::Alpha => MatteKind::Alpha,
+        MatteMode::AlphaInverted => MatteKind::InvertedAlpha,
+        MatteMode::Luma => MatteKind::Luma,
+        MatteMode::LumaInverted => MatteKind::InvertedLuma,
+    }
 }
 
 fn blend_mode(b: LottieBlend) -> BlendMode {

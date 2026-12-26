@@ -202,3 +202,18 @@ size = [200, 200]
 file = "tests/fixtures/scene-mask-precomp.json"
 frames = [0]
 size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-luma-matte.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-matte-modes.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-matte-source.json"
+frames = [0, 10, 14, 15, 20]
+size = [200, 200]

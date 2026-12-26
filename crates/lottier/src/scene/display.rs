@@ -6,7 +6,7 @@
 
 use alloc::vec::Vec;
 
-use lottier_format::model::{BlendMode, Color, FillRule};
+use lottier_format::model::{BlendMode, Color, FillRule, MatteMode};
 use lottier_geom::{Affine, Path, Point, Rect, StrokeStyle};
 
 /// A range of [`DisplayList::stops`].
@@ -156,6 +156,16 @@ pub(crate) enum Command {
     },
     /// End the innermost clip.
     PopClip,
+    /// Start a track matte for the layer being drawn (the innermost open
+    /// [`Command::PushLayer`]): what follows up to the matching [`Command::PopMatte`] is the
+    /// matte source, drawn offscreen (planning.md D20, D32). Its drawings only ever take away
+    /// from the layer.
+    PushMatte,
+    /// End the matte: scale the layer under it by the matte's alpha or luma, by `mode`.
+    PopMatte {
+        /// `tt`.
+        mode: MatteMode,
+    },
 }
 
 impl Command {

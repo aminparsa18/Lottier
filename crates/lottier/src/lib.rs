@@ -18,9 +18,9 @@
 //!
 //! This is a first API (milestone M4): it renders shape, solid, null and precomposition layers
 //! (with time remapping, stretch and offsets) with groups, transforms, fills, strokes,
-//! gradients, opacity and layer masks, animated by their keyframes (M5.1-M5.4). Mattes and
-//! shape modifiers come later in M5; the final API (dynamic properties, dirty rectangles) in
-//! M6. See `planning.md`.
+//! gradients, opacity, layer masks and track mattes, animated by their keyframes
+//! (M5.1-M5.5). Shape modifiers come later in M5; the final API (dynamic properties, dirty
+//! rectangles) in M6. See `planning.md`.
 //!
 //! Scene evaluation lives in this crate for now and moves to its own `lottier-scene` crate once
 //! its boundary is clear.

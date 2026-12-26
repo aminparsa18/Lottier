@@ -340,8 +340,8 @@ write("scene-stroke-scale", [shape_layer(1, "shapes", [
           p=(50, 72)),
 ])])
 
-# Not compared yet (mattes are M5): a luma matte of grey and primary bands over opaque white,
-# whose lottie-web render settles D20's colour space (planning.md M4 S6). The output alpha in
+# A luma matte of grey and primary bands over opaque white, whose lottie-web render settled
+# D20's colour space (planning.md M4 S6; compared since M5.5). The output alpha in
 # each band is the matte's luminance.
 BANDS = [(0.2, 0.2, 0.2), (0.4, 0.4, 0.4), (0.5, 0.5, 0.5), (0.6, 0.6, 0.6), (0.8, 0.8, 0.8),
          (1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 1), (0, 0, 0)]
@@ -694,5 +694,81 @@ write("scene-mask-precomp", [
     precomp_layer(1, "masked", "tile", 60, 60, k=ks(p=(50, 50), a=(30, 30), s=(130, 130), r=15),
                   hasMask=True, masksProperties=masks(mask("i", circle(30, 30, 26)))),
 ], assets=[tile])
+
+
+# --- Track mattes (planning.md M5.5, D20, D32) ------------------------------------------------------
+
+
+def cell(c, r, step=33):
+    return (3 + step * c, 3 + step * r)
+
+
+def matte_pair(ind, c, r, tt, source_shapes, color="#2648e6", source_extra=None, **extra):
+    """A source (`td`) over a 28 x 28 solid at cell (`c`, `r`) matted by it with `tt`. The
+    source is a shape layer in the cell's space."""
+    x, y = cell(c, r)
+    src = shape_layer(ind, f"matte {ind}", source_shapes, k=ks(p=(x, y)), td=1)
+    src.update(source_extra or {})
+    layer = solid_layer(ind + 1, f"matted {ind + 1}", color, 28, 28, k=ks(p=(x, y)), tt=tt)
+    layer.update(extra)
+    return [src, layer]
+
+
+# Modes: alpha, inverted alpha and luma, each with a disc at full opacity and a ring at 50%
+# (alpha), and for luma a grey ramp of four bars and a coloured disc. Inverted luma is left out:
+# lottie-web has no code for it (D20 follows After Effects).
+disc_ring = [group("disc", [ellipse((10, 10), (14, 14)), fill((1, 1, 1))]),
+             group("ring", [ellipse((18, 18), (16, 16)), stroke((1, 1, 1), 4, o=50)])]
+bars = [group(f"bar {i}", [rect((4 + 7 * i, 10), (6, 16)), fill((v, v, v))])
+        for i, v in enumerate((0.2, 0.4, 0.6, 0.8))] + [
+    group("red", [ellipse((7, 23), (8, 8)), fill((1, 0, 0))]),
+    group("green", [ellipse((14, 23), (8, 8)), fill((0, 1, 0))]),
+    group("blue", [ellipse((21, 23), (8, 8)), fill((0, 0, 1))])]
+write("scene-matte-modes",
+      matte_pair(1, 0, 0, 1, disc_ring)
+      + matte_pair(3, 1, 0, 2, disc_ring)
+      + matte_pair(5, 2, 0, 3, bars)
+      + [backdrop(7, [(0, 0), (1, 0), (2, 0)])])
+
+# Sources: `tp` naming a layer further up; a source parented to a turning null, with a mask;
+# a source that moves and leaves its range at frame 15 (the matted square then disappears); a
+# precomposition as the source; a matte inside a precomposition, between its own layers.
+star_src = [star((14, 14), 13, 6, 5), fill((1, 1, 1))]
+x0, y0 = cell(0, 0)
+x1, y1 = cell(1, 0)
+x2, y2 = cell(2, 0)
+x3, y3 = cell(0, 1)
+x4, y4 = cell(1, 1)
+dots = asset("dots", [
+    shape_layer(1, "dots", [group(f"dot {i}", [ellipse((6 + 8 * i, 6 + 8 * i), (9, 9)), fill((1, 1, 1))])
+                            for i in range(3)]),
+])
+inside = asset("inside", [
+    shape_layer(1, "src", [ellipse((14, 14), (22, 12)), fill((1, 1, 1))], td=1),
+    solid_layer(2, "matted", "#33b24d", 28, 28, tt=1),
+])
+write("scene-matte-source", [
+    # tp: layer 3 is matted by layer 1, past layer 2 (which draws itself).
+    shape_layer(1, "tp source", star_src, k=ks(p=(x0, y0)), td=1),
+    solid_layer(2, "between", "#f0c020", 10, 10, k=ks(p=(x0 + 18, y0 + 18))),
+    solid_layer(3, "tp matted", "#2648e6", 28, 28, k=ks(p=(x0, y0)), tt=1, tp=1),
+    # A parented, masked source.
+    null_layer(4, "turner", {"a": prop([0, 0]), "p": prop([x1 + 14, y1 + 14]), "s": prop([100, 100]),
+                             "o": prop(100), "r": anim(kf(0, 0), kf(20, 90, last=True))}),
+    shape_layer(5, "parented source", [rect((0, 0), (24, 10)), fill((1, 1, 1))], parent=4, td=1,
+                hasMask=True, masksProperties=masks(mask("s", circle(8, 0, 4)))),
+    solid_layer(6, "parented matted", "#e6331f", 28, 28, k=ks(p=(x1, y1)), tt=1),
+    # A moving source that ends at frame 15.
+    shape_layer(7, "moving source", [ellipse((0, 0), (16, 16)), fill((1, 1, 1))], op=15, td=1, k={
+        "a": prop([0, 0]), "s": prop([100, 100]), "r": prop(0), "o": prop(100),
+        "p": anim(kf(0, [x2 + 6, y2 + 8]), kf(20, [x2 + 22, y2 + 20], last=True))}),
+    solid_layer(8, "moving matted", "#2648e6", 28, 28, k=ks(p=(x2, y2)), tt=1),
+    # A precomposition as the source.
+    precomp_layer(9, "precomp source", "dots", 28, 28, k=ks(p=(x3, y3)), td=1),
+    solid_layer(10, "precomp matted", "#e6331f", 28, 28, k=ks(p=(x3, y3)), tt=1),
+    # A matte inside a precomposition.
+    precomp_layer(11, "matte inside", "inside", 28, 28, k=ks(p=(x4, y4))),
+    backdrop(12, [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1)]),
+], assets=[dots, inside])
 
 print("wrote fixtures to", os.path.normpath(OUT))

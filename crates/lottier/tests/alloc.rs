@@ -276,3 +276,60 @@ fn a_second_pass_of_masked_layers_allocates_nothing() {
     }
     assert_ne!(first[0], first[frames.len() - 1]);
 }
+
+#[test]
+fn a_second_pass_of_track_mattes_allocates_nothing() {
+    // Track mattes (planning.md M5.5): every mode, a moving source that leaves its range, a
+    // source with a mask and a matte of its own, a hidden source, and a precomposition as the
+    // source of a matte inside another precomposition.
+    let ease = r#""o":{"x":[0.333],"y":[0]},"i":{"x":[0.667],"y":[1]}"#;
+    let solid = |ind: u32, color: &str, extra: &str| {
+        format!(
+            r##"{{"ty":1,"ind":{ind},"ip":0,"op":40,"st":0,"sc":"{color}","sw":30,"sh":24,"ks":{{}}{extra}}}"##
+        )
+    };
+    let moving = format!(
+        r#","ks":{{"p":{{"a":1,"k":[{{"t":0,"s":[0,0],{ease}}},{{"t":20,"s":[30,20]}}]}}}}"#
+    );
+    let mask = r#","masksProperties":[{"mode":"a","pt":{"k":{"c":true,"v":[[0,0],[20,0],[10,20]],"i":[[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0]]}},"o":{"k":100},"x":{"k":0}}]"#;
+    let inner = [
+        solid(1, "#808080", &format!(r#","td":1{moving}"#)),
+        solid(2, "#ff0000", r#","tt":1"#),
+    ]
+    .join(",");
+    let layers = [
+        solid(1, "#808080", &format!(r#","td":1,"op":12{moving}"#)),
+        solid(2, "#ff0000", r#","tt":1"#),
+        solid(3, "#20a040", &format!(r#","td":1,"tt":2{mask}"#)),
+        solid(4, "#3366cc", r#","tt":3,"tp":3,"ks":{"p":{"k":[20,10]}}"#),
+        solid(5, "#ffffff", r#","hd":true,"ks":{"r":{"k":30}}"#),
+        solid(6, "#cc3366", r#","tt":4,"tp":5"#),
+        r#"{"ty":0,"ind":7,"refId":"inner","w":40,"h":30,"ip":0,"op":40,"st":0,"td":1,"ks":{"p":{"k":[10,10]}}}"#.into(),
+        solid(8, "#22aa44", r#","tt":2,"ks":{"p":{"k":[15,12]}}"#),
+    ]
+    .join(",");
+    let json = format!(
+        r#"{{"v":"5.7.4","fr":30,"ip":0,"op":21,"w":64,"h":48,
+          "assets":[{{"id":"inner","layers":[{inner}]}}],"layers":[{layers}]}}"#
+    );
+    let comp = Composition::from_slice(json.as_bytes()).unwrap();
+    let mut player = Player::new(comp);
+    let mut px = vec![0_u8; 96 * 96 * 4];
+    let mut surface = Surface::new(&mut px, 96, 96, 96 * 4, PixelFormat::Rgba8Premul).unwrap();
+    let frames: Vec<f32> = (0..=80).map(|i| i as f32 * 0.25).collect();
+    let mut first = Vec::new();
+    for &f in &frames {
+        player.render(f, &mut surface).unwrap();
+        first.push(surface.data().to_vec());
+    }
+    for (i, &f) in frames.iter().enumerate() {
+        let n = count(|| player.render(f, &mut surface).unwrap());
+        assert_eq!(n, 0, "allocations rendering frame {f} again");
+        assert_eq!(
+            surface.data(),
+            &first[i][..],
+            "frame {f} renders the same pixels"
+        );
+    }
+    assert_ne!(first[0], first[frames.len() - 1]);
+}
