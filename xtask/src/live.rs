@@ -39,10 +39,25 @@ impl Sample {
     }
 }
 
+/// Heap use of one parse of one file (tools/parse-compare/alloc-count.c).
+#[derive(Clone, Copy)]
+pub struct Memory {
+    /// Calls that allocate or resize.
+    pub calls: u64,
+    /// Bytes asked for in those calls.
+    pub asked: u64,
+    /// The most in use at once.
+    pub peak: u64,
+    /// In use once parsing is done: the result.
+    pub held: u64,
+}
+
 /// What the run is doing now.
 pub enum Phase {
     Building(String),
     Timing,
+    /// Counting the allocations of an engine, after the timing.
+    Counting(String),
     Done,
     Failed(String),
 }
@@ -77,6 +92,8 @@ pub struct State {
     pub best: Vec<BTreeMap<String, Sample>>,
     /// `[round][col]`: each pass's fastest time per file it loaded.
     pub per_round: Vec<Vec<BTreeMap<String, u64>>>,
+    /// `[col]`: heap use per file it loaded; empty where it was not counted.
+    pub memory: Vec<BTreeMap<String, Memory>>,
     pub current: Option<Current>,
     pub log: Vec<String>,
     pub started: Instant,
@@ -101,6 +118,7 @@ impl State {
             pass_time: vec![None; n],
             best: vec![BTreeMap::new(); n],
             per_round: vec![vec![BTreeMap::new(); n]; rounds],
+            memory: vec![BTreeMap::new(); n],
             current: None,
             log: Vec::new(),
             started: Instant::now(),
@@ -182,6 +200,33 @@ pub fn median(sorted: &[f64]) -> Option<f64> {
     } else {
         Some((sorted.get(n / 2 - 1)? + hi) / 2.0)
     }
+}
+
+/// The median of `f` over the files in `files`, for column `col`; `None` if it was not counted.
+pub fn memory_median(
+    state: &State,
+    col: usize,
+    files: &[String],
+    f: impl Fn(&Memory) -> u64,
+) -> Option<f64> {
+    let counted = state.memory.get(col)?;
+    let mut v: Vec<f64> = files
+        .iter()
+        .filter_map(|p| Some(f(counted.get(p)?) as f64))
+        .collect();
+    v.sort_by(f64::total_cmp);
+    median(&v)
+}
+
+/// The sum of `f` over the files in `files`, for column `col`; `None` if it was not counted.
+pub fn memory_total(
+    state: &State,
+    col: usize,
+    files: &[String],
+    f: impl Fn(&Memory) -> u64,
+) -> Option<u64> {
+    let counted = state.memory.get(col).filter(|m| !m.is_empty())?;
+    Some(files.iter().filter_map(|p| counted.get(p)).map(f).sum())
 }
 
 fn quantile(sorted: &[f64], q: f64) -> f64 {
@@ -511,6 +556,9 @@ pub fn render(state: &State) -> String {
     match &state.phase {
         Phase::Building(what) => {
             let _ = writeln!(f, " {CYAN}▸{RESET} building {what}…\n");
+        }
+        Phase::Counting(what) => {
+            let _ = writeln!(f, " {CYAN}▸{RESET} counting the allocations of {what}…\n");
         }
         Phase::Timing => {
             if let Some(cur) = &state.current {

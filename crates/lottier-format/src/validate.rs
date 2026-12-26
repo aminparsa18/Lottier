@@ -34,8 +34,16 @@ pub(crate) fn finish(mut cx: Ctx, root: RawRoot) -> Result<Composition, Error> {
         }
     }
     break_parent_cycles(&mut cx, &links);
-    break_precomp_cycles(&mut cx, &links);
-    check_precomp_size(&cx, root_layers)?;
+    // Most files have no precomposition layers: then there is no cycle to look for, and the
+    // expanded size is the root list's own.
+    let precomps = cx
+        .layers
+        .iter()
+        .any(|l| matches!(l.kind, LayerKind::Precomp { asset: Some(_), .. }));
+    if precomps {
+        break_precomp_cycles(&mut cx, &links);
+    }
+    check_precomp_size(&cx, root_layers, precomps)?;
     check_repeaters(&cx, &links)?;
     check_fonts(&mut cx, &links, &root.fonts);
     check_slots(&mut cx, &root.slots);
@@ -75,9 +83,21 @@ fn id_u32(i: usize) -> u32 {
     u32::try_from(i).unwrap_or(u32::MAX)
 }
 
+/// Up to this many assets are searched one by one, without an index (which would be an allocation).
+const FEW_ASSETS: usize = 8;
+
 /// Asset positions sorted by asset id, then by position, so the first asset with an id comes first
-/// and wins, as a linear search would find it.
+/// and wins, as a linear search would find it. Empty for up to [`FEW_ASSETS`] assets.
 fn asset_index(cx: &mut Ctx) -> Vec<usize> {
+    if cx.assets.len() <= FEW_ASSETS {
+        for (i, a) in cx.assets.iter().enumerate() {
+            if cx.assets.iter().take(i).any(|b| b.id == a.id) {
+                cx.report
+                    .warn(WarningKind::DuplicateAssetId, || format!("assets[{i}]"));
+            }
+        }
+        return Vec::new();
+    }
     let mut order: Vec<usize> = (0..cx.assets.len()).collect();
     let id = |i: usize| cx.assets.get(i).map(|a| a.id.as_str());
     order.sort_unstable_by(|&a, &b| id(a).cmp(&id(b)).then(a.cmp(&b)));
@@ -99,6 +119,10 @@ fn asset_index(cx: &mut Ctx) -> Vec<usize> {
 
 /// The first asset with an id, from [`asset_index`]'s order.
 fn find_asset(cx: &Ctx, order: &[usize], id: &str) -> Option<AssetId> {
+    if cx.assets.len() <= FEW_ASSETS {
+        let i = cx.assets.iter().position(|a| a.id == id)?;
+        return Some(AssetId(id_u32(i)));
+    }
     let id_at = |i: usize| cx.assets.get(i).map_or("", |a| a.id.as_str());
     let at = order.partition_point(|&i| id_at(i) < id);
     let i = *order.get(at)?;
@@ -357,9 +381,10 @@ fn break_precomp_cycles(cx: &mut Ctx, links: &Links) {
     }
 }
 
-/// Depth and expanded layer count of the precomposition DAG, memoized per asset.
-fn check_precomp_size(cx: &Ctx, root: LayerRange) -> Result<(), Error> {
-    let n = cx.assets.len();
+/// Depth and expanded layer count of the precomposition DAG, memoized per asset. `precomps`: whether
+/// any layer draws a precomposition.
+fn check_precomp_size(cx: &Ctx, root: LayerRange, precomps: bool) -> Result<(), Error> {
+    let n = if precomps { cx.assets.len() } else { 0 };
     // (depth, instances) per asset, computed in post-order.
     let mut memo: Vec<Option<(usize, usize)>> = vec![None; n];
     let mut order: Vec<(usize, bool)> = Vec::new();

@@ -5,13 +5,37 @@ use alloc::string::String;
 
 use super::layer::LayerList;
 use super::prim::borrowed_string;
-use super::reader::{Reader, Result};
-use super::{Ctx, Read, base64, expect_object, fields, read};
+use super::reader::{Kind, Reader, Result};
+use super::{Ctx, Read, base64, elements, expect_object, fields, read};
 use crate::model::{Asset, AssetKind, AssetSource, LayerRange, Name};
 use crate::report::{Feature, WarningKind};
 
+/// The asset list (`assets`), read straight into `Ctx::assets`; `null` is an empty list and `null`
+/// elements are skipped.
+pub(crate) struct AssetList;
+
+impl Read for AssetList {
+    fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {
+        match r.kind()? {
+            Kind::Null => {
+                r.null()?;
+                return Ok(Self);
+            }
+            Kind::Array => {}
+            _ => return Err(r.wrong_type("expected an array")),
+        }
+        elements(cx, r, |cx, r| {
+            if let Some(RawAsset(asset)) = read(cx, r)? {
+                cx.assets.push(asset);
+            }
+            Ok(())
+        })?;
+        Ok(Self)
+    }
+}
+
 /// An asset entry. Precomposition layers go straight into `Ctx::layers`.
-pub(crate) struct RawAsset(pub Asset);
+struct RawAsset(Asset);
 
 impl Read for RawAsset {
     fn read(cx: &mut Ctx, r: &mut Reader<'_>) -> Result<Self> {

@@ -895,22 +895,38 @@ fn precomp_cycles_are_broken() {
 /// file (`null` elements count), however the parser stores the paths.
 #[test]
 fn reference_warnings_name_the_first_place() {
-    let c = parse_json(
-        br#"{"w":10,"h":10,"fr":30,"ip":0,"op":60,
+    // A few assets are searched one by one, more through an index: the same result either way.
+    for extra in [0, 20] {
+        reference_warnings(extra);
+    }
+}
+
+fn reference_warnings(extra_assets: usize) {
+    let extra: String = (0..extra_assets)
+        .map(|i| format!(r#",{{"id":"x{i}","layers":[]}}"#))
+        .collect();
+    let json = r#"{"w":10,"h":10,"fr":30,"ip":0,"op":60,
         "assets":[
             {"id":"b","layers":[null,{"ty":3,"ks":{},"ind":7},{"ty":3,"ks":{},"ind":2},
                 {"ty":3,"ks":{},"ind":7,"parent":99},{"ty":3,"ks":{},"ind":2}]},
             {"id":"a","layers":[{"ty":0,"ks":{},"refId":"b"}]},
             {"id":"b","layers":[]},
             {"id":"a","layers":[]},
-            {"id":"b","layers":[]}],
+            {"id":"b","layers":[]}EXTRA],
         "layers":[null,{"ty":0,"ks":{},"refId":"a","ind":1,"parent":2},
             {"ty":3,"ks":{},"ind":2,"parent":1},{"ty":0,"ks":{},"refId":"b"},
             {"ty":2,"ks":{},"refId":"a"},{"ty":0,"ks":{},"refId":"none"},
-            {"ty":3,"ks":{},"tt":1,"tp":50}]}"#,
-        &LoadOptions::default(),
-    )
-    .unwrap();
+            {"ty":3,"ks":{},"tt":1,"tp":50}]}"#
+        .replace("EXTRA", &extra);
+    let c = parse_json(json.as_bytes(), &LoadOptions::default()).unwrap();
+    let assets: Vec<_> = root(&c)
+        .iter()
+        .filter_map(|l| match l.kind {
+            LayerKind::Precomp { asset, .. } => Some(asset.map(|a| a.0)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(assets, [Some(1), Some(0), None]);
     let got: Vec<_> = c
         .report
         .warnings

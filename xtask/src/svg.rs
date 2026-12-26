@@ -8,7 +8,7 @@
 
 use std::fmt::Write as _;
 
-use crate::live::{self, BUCKETS, State, Summary};
+use crate::live::{self, BUCKETS, Memory, State, Summary};
 
 const WIDTH: f64 = 800.0;
 const LEFT: f64 = 28.0;
@@ -57,12 +57,12 @@ pub struct Text<'a> {
 struct Group {
     label: String,
     detail: String,
+    unit: Unit,
     values: Vec<Option<f64>>,
 }
 
 struct Section {
     title: String,
-    unit: Unit,
     groups: Vec<Group>,
 }
 
@@ -70,6 +70,10 @@ struct Section {
 enum Unit {
     /// Nanoseconds, shown as µs or ms.
     Time,
+    /// Bytes, shown as KB or MB.
+    Bytes,
+    /// A plain number.
+    Count,
 }
 
 fn esc(s: &str) -> String {
@@ -106,6 +110,9 @@ fn format_value(v: f64, scale: f64, unit: Unit) -> String {
                 format!("{} µs", thousands(us.round() as u64))
             }
         }
+        Unit::Bytes if scale >= 10e6 => format!("{:.1} MB", v / 1e6),
+        Unit::Bytes => format!("{:.1} KB", v / 1e3),
+        Unit::Count => thousands(v.round() as u64),
     }
 }
 
@@ -119,8 +126,14 @@ fn ellipsize(s: &str, max: usize) -> String {
     }
 }
 
-/// "2.3× faster", "6% slower", "same" (ratio = this / reference, for times).
-fn format_ratio(r: f64) -> String {
+/// "2.3× faster", "6% slower", "same" (ratio = this / reference); "fewer" and "more" for counts,
+/// "less" and "more" for bytes.
+fn format_ratio(r: f64, unit: Unit) -> String {
+    let (below, above) = match unit {
+        Unit::Time => ("faster", "slower"),
+        Unit::Bytes => ("less", "more"),
+        Unit::Count => ("fewer", "more"),
+    };
     if !r.is_finite() || r <= 0.0 {
         return String::new();
     }
@@ -130,14 +143,14 @@ fn format_ratio(r: f64) -> String {
     if r < 1.0 {
         let factor = 1.0 / r;
         if factor >= 1.1 {
-            format!("{factor:.1}× faster")
+            format!("{factor:.1}× {below}")
         } else {
-            format!("{:.0}% faster", (1.0 - r) * 100.0)
+            format!("{:.0}% {below}", (1.0 - r) * 100.0)
         }
     } else if r >= 1.1 {
-        format!("{r:.1}× slower")
+        format!("{r:.1}× {above}")
     } else {
-        format!("{:.0}% slower", (r - 1.0) * 100.0)
+        format!("{:.0}% {above}", (r - 1.0) * 100.0)
     }
 }
 
@@ -193,10 +206,10 @@ pub fn summary(state: &State, s: &Summary, text: &Text) -> Option<String> {
     // Total.
     sections.push(Section {
         title: "Total parse time".into(),
-        unit: Unit::Time,
         groups: vec![Group {
             label: format!("{} files", thousands(s.common.len() as u64)),
             detail: format!("all load, {:.1} MB", s.common_bytes as f64 / 1e6),
+            unit: Unit::Time,
             values: order
                 .iter()
                 .map(|&c| s.totals.get(c).copied().flatten().map(|t| t as f64))
@@ -229,12 +242,12 @@ pub fn summary(state: &State, s: &Summary, text: &Text) -> Option<String> {
         groups.push(Group {
             label: name.to_string(),
             detail: format!("{} files, median file time", files.len()),
+            unit: Unit::Time,
             values,
         });
     }
     sections.push(Section {
         title: "Typical file, by size".into(),
-        unit: Unit::Time,
         groups,
     });
 
@@ -254,14 +267,52 @@ pub fn summary(state: &State, s: &Summary, text: &Text) -> Option<String> {
         groups.push(Group {
             label: label.to_string(),
             detail: format!("{}, {:.1} KB", ellipsize(name, 22), size(p) as f64 / 1e3),
+            unit: Unit::Time,
             values: order.iter().map(|&c| ns(c, p)).collect(),
         });
     }
     sections.push(Section {
         title: "Single files".into(),
-        unit: Unit::Time,
         groups,
     });
+
+    // Heap use of one parse per file, when it was counted.
+    if state.memory.iter().any(|m| !m.is_empty()) {
+        let median = |f: fn(&Memory) -> u64| {
+            order
+                .iter()
+                .map(|&c| live::memory_median(state, c, &s.common, f))
+                .collect()
+        };
+        sections.push(Section {
+            title: "Memory while parsing".into(),
+            groups: vec![
+                Group {
+                    label: "Allocations".into(),
+                    detail: format!("{} files, total", thousands(s.common.len() as u64)),
+                    unit: Unit::Count,
+                    values: order
+                        .iter()
+                        .map(|&c| {
+                            live::memory_total(state, c, &s.common, |m| m.calls).map(|n| n as f64)
+                        })
+                        .collect(),
+                },
+                Group {
+                    label: "Allocations".into(),
+                    detail: "median file".into(),
+                    unit: Unit::Count,
+                    values: median(|m| m.calls),
+                },
+                Group {
+                    label: "Peak heap memory".into(),
+                    detail: "median file".into(),
+                    unit: Unit::Bytes,
+                    values: median(|m| m.peak),
+                },
+            ],
+        });
+    }
 
     Some(render(state, &order, class_of, &sections, text))
 }
@@ -327,12 +378,12 @@ fn render(
                     );
                     continue;
                 };
-                let value = format_value(v, max, section.unit);
+                let value = format_value(v, max, g.unit);
                 let ratio = refv.filter(|&r| r > 0.0).map(|r| v / r);
                 let ratio_text = if is_ref {
                     String::new()
                 } else {
-                    ratio.map(format_ratio).unwrap_or_default()
+                    ratio.map(|r| format_ratio(r, g.unit)).unwrap_or_default()
                 };
                 let len = v * scale;
                 let tspan = if ratio_text.is_empty() {
@@ -437,15 +488,21 @@ mod tests {
 
     #[test]
     fn ratio_wording() {
-        assert_eq!(format_ratio(0.5), "2.0× faster");
-        assert_eq!(format_ratio(0.95), "5% faster");
-        assert_eq!(format_ratio(1.0), "same");
-        assert_eq!(format_ratio(1.06), "6% slower");
-        assert_eq!(format_ratio(1.62), "1.6× slower");
+        assert_eq!(format_ratio(0.5, Unit::Time), "2.0× faster");
+        assert_eq!(format_ratio(0.95, Unit::Time), "5% faster");
+        assert_eq!(format_ratio(1.0, Unit::Time), "same");
+        assert_eq!(format_ratio(1.06, Unit::Time), "6% slower");
+        assert_eq!(format_ratio(1.62, Unit::Time), "1.6× slower");
+        assert_eq!(format_ratio(0.5, Unit::Count), "2.0× fewer");
+        assert_eq!(format_ratio(0.95, Unit::Bytes), "5% less");
+        assert_eq!(format_ratio(1.62, Unit::Bytes), "1.6× more");
     }
 
     #[test]
     fn values() {
+        assert_eq!(format_value(139_103.0, 139_103.0, Unit::Count), "139,103");
+        assert_eq!(format_value(51_200.0, 90_000.0, Unit::Bytes), "51.2 KB");
+        assert_eq!(format_value(9e6, 12e6, Unit::Bytes), "9.0 MB");
         assert_eq!(format_value(3_040.0, 3_040.0, Unit::Time), "3.0 µs");
         assert_eq!(
             format_value(1_437_000.0, 1_437_000.0, Unit::Time),

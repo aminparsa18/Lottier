@@ -3,10 +3,13 @@
 // Same method and output as timing.rs: all files in memory first; per file, repeat until 30 ms
 // and at least 5 runs, keep the fastest; the Animation is destroyed outside the timed region.
 // One line per file, flushed as it goes:  path \t bytes \t ok \t best_ns \t runs \t median_ns
+// With `--allocs`, counts heap allocations instead, as timing.rs does.
+#include <dlfcn.h>
 #include <rlottie.h>
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -24,6 +27,25 @@ int main(int argc, char **argv) {
         if (!f) { std::fprintf(stderr, "%s: cannot read\n", p.c_str()); return 1; }
         std::stringstream ss; ss << f.rdbuf();
         files.emplace_back(p, ss.str());
+    }
+    if (argc > 2 && std::strcmp(argv[2], "--allocs") == 0) {
+        auto reset = (void (*)())dlsym(RTLD_DEFAULT, "alloc_count_reset");
+        auto read = (void (*)(long long *))dlsym(RTLD_DEFAULT, "alloc_count_read");
+        if (!reset || !read) {
+            std::fprintf(stderr, "alloc-count is not loaded (DYLD_INSERT_LIBRARIES)\n");
+            return 1;
+        }
+        for (auto &[path, data] : files) {
+            bool ok = rlottie::Animation::loadFromData(data, path, "", false) != nullptr;
+            long long n[4];
+            reset();
+            auto a = rlottie::Animation::loadFromData(data, path, "", false);
+            read(n);
+            a.reset();
+            std::printf("%s\t%zu\t%d\t%lld\t%lld\t%lld\t%lld\n", path.c_str(), data.size(),
+                        ok ? 1 : 0, n[0], n[1], n[2], n[3]);
+        }
+        return 0;
     }
     std::vector<Clock::duration> times;
     times.reserve(1 << 16);

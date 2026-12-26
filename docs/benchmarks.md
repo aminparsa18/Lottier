@@ -1,7 +1,7 @@
 # Benchmarks
 
-**Latest parse comparison:** [after C2](#three-way-after-c2-2026-12-25).
-Per-file median 0.716x rlottie and 0.829x tlottie. The sections below are in the order they were
+**Latest parse comparison:** [the final measurement](#final-measurement-2026-12-26-d2).
+Per-file median 0.752x rlottie and 0.807x tlottie. The sections below are in the order they were
 measured.
 
 ## Parse time against rlottie and tlottie (M1, 2026-12-24)
@@ -547,6 +547,99 @@ instead of 552. `cargo xtask bench-compare --ab main` (main includes C2), 6 roun
 0.986 (0.984-0.989), total 104.3 → 101.2 ms (0.970, 0.953-0.987), faster in every round. By size:
 under 10 KB 0.992, 10-100 KB 0.984, 100 KB-1 MB 0.976, 1 MB and over 0.958. Not yet timed again
 against rlottie and tlottie.
+
+### Tiny files with assets (2026-12-26)
+
+`malformed-embedded-image.json` (314 bytes) was the one row of the summary card where Lottier was slower
+than rlottie. Two thirds of its time was `malloc` and `free`: 14 allocations, half of them for things
+the file does not have. Now the precomposition checks run only if a layer draws a precomposition,
+up to 8 assets are searched without a sorted index, assets are read straight into their arena, and
+an empty layer list keeps no path. That leaves 6 allocations, and 1.0 µs against rlottie's 1.3 µs.
+
+The gain is limited to such files. `cargo xtask bench-compare --ab main` (main includes C4), 3 rounds,
+mains power, load average 1.7-2.3 (`out/bench-compare/20261226-111732/`, not committed): per-file
+median 0.993 (0.978-1.008), total 95.1 → 95.0 ms, both within noise. The first version made files
+that are mostly one embedded image up to 1.2x slower, because the compiler had inlined the base64
+decoder into the asset reader; it is now kept out of line, and `base64Test.json` measured 0.91x main.
+
+### Final measurement (2026-12-26, D2)
+
+![Parse speed and memory: Lottier, rlottie and tlottie](images/parse-final.svg)
+
+`cargo xtask bench-compare` twice in a row, 3 rounds each, mains power, network off, editor and
+browser closed, load average 1.5-2.6. Reports, not committed: `out/bench-compare/20261226-111914/`
+(run 1) and `20261226-112216/` (run 2, the card above). The 500 files all three load (30.9 MB):
+
+| | Total, run 1 | Total, run 2 | Throughput, run 2 |
+|---|---:|---:|---:|
+| Lottier | 77.3 ms | 76.9 ms | 402 MB/s |
+| rlottie | 193.4 ms | 194.2 ms | 159 MB/s |
+| tlottie | 138.8 ms | 137.4 ms | 225 MB/s |
+
+| Lottier / other | Median, run 1 (95% interval) | Median, run 2 (95% interval) | Total ratio, run 2 | Lottier slower on (runs 1, 2) | Verdict |
+|---|---:|---:|---:|---:|---|
+| rlottie | 0.755 (0.720-0.790) | 0.752 (0.724-0.780) | 0.396 (0.281-0.511) | 47, 38 of 500 | faster |
+| tlottie | 0.815 (0.742-0.888) | 0.807 (0.766-0.849) | 0.559 (0.474-0.645) | 171, 172 of 500 | faster |
+
+| Size (run 2) | Files | Median / rlottie | Median / tlottie |
+|---|---:|---:|---:|
+| under 10 KB | 181 | 0.794 | 0.918 |
+| 10-100 KB | 248 | 0.720 | 0.770 |
+| 100 KB-1 MB | 66 | 0.627 | 0.646 |
+| 1 MB and over | 5 | 0.528 | 0.447 |
+
+The median against rlottie was 0.716 after C2. Lottier did not get slower (total 84.2 → 76.9 ms): all
+three ran faster on the quieter machine, and rlottie gained the most per file. The worst files against
+rlottie in both runs are `blend-mode.json` (1.26x, 1.44x) and `unknown-layer.json` (1.27x, 1.25x).
+
+**Files slower than 1.5x tlottie: 80 and 82** of the 521 both load, up to 4.6x. In all of them tlottie
+does less work, which is the exception planning-parser.md §1 allows:
+
+| Files | Count | Median / tlottie (runs 1, 2) | Over 1.5x (runs 1, 2) |
+|---|---:|---:|---:|
+| With text, fonts, effects, images, layer styles or slots, which tlottie skips | 206 | 1.313, 1.310 | 77, 79 |
+| Without | 315 | 0.718, 0.715 | 3, 3 |
+
+The three without are 6 µs or less each: `unknown-layer.json` (2.35x) and `unknown-shape.json` (1.55x)
+consist of a layer and a shape that tlottie drops and Lottier keeps, and in `issue_1687.json` (1.64x)
+every shape is hidden, which tlottie also drops.
+
+#### Memory
+
+Heap use of one parse per file, the same 500 files. Every `malloc`, `calloc`, `realloc` and aligned
+allocation of the process is counted, in Rust and C++ alike, in a separate pass after the timing
+(`tools/parse-compare/alloc-count.c`, macOS only). The counts were the same in both runs.
+
+| | Allocations, total | Bytes asked for, total | Allocations, median file | Peak, median file | Held after parsing, median file | Highest peak |
+|---|---:|---:|---:|---:|---:|---:|
+| Lottier | 89,202 | 63.2 MB | 73 | 22.3 KB | 18.4 KB | 2.0 MB |
+| rlottie | 191,622 | 216.2 MB | 98 | 31.2 KB | 12.7 KB | 22.5 MB |
+| tlottie | 378,461 | 94.8 MB | 82 | 28.0 KB | 26.5 KB | 3.1 MB |
+
+- Per file, Lottier makes 0.620x rlottie's allocations and 0.688x tlottie's (medians), and its peak is
+  0.715x and 0.548x. It makes more than rlottie on 113 files and more than tlottie on 189.
+- rlottie holds less once parsing is done (12.7 against 18.4 KB on the median file): Lottier's model
+  keeps the whole format, names included.
+- rlottie copies the input first and decodes embedded images, which is most of its highest peak.
+- Peak includes the allocator's rounding. A `realloc` is counted as growing in place, so a moment with
+  both the old and the new block is not in it.
+
+### simd-json (2026-12-26, D1)
+
+Would simd-json be a faster base than Lottier's own reader? simd-json 0.19.0 (AVX2, chosen at run time)
+was timed on its first stage alone: copy the input, which it needs to modify, and build the tape. Best
+of 5 per file, the 530 files Lottier loads, a one-off program:
+
+| | Total | Per-file median, against Lottier's whole parse |
+|---|---:|---:|
+| simd-json tape, buffers reused between files | 93.8 ms | 0.47 |
+| simd-json tape, fresh buffers | 107.4 ms | |
+| Lottier's reader skipping the whole file (all syntax checked) | 70.9 ms | 0.46 |
+| Lottier, whole parse | 115.5 ms | 1 |
+
+The tape is no faster to build than the file is to walk with our reader, and the model would still have
+to be built from it. Not used (planning-parser.md PD6). (The laptop was on battery, so compare these
+only with each other.)
 
 ### What a full switch would take (done: B1-B4)
 

@@ -95,6 +95,10 @@ fn sextet(c: u8) -> u8 {
 
 /// Decodes base64 text; `None` if it contains other characters. A trailing partial group that
 /// cannot form a whole byte is dropped, as most decoders do. Decoding stops at the first `=`.
+///
+/// Never inlined: inside the asset reader the compiler makes slower code of the loop (12% on a file
+/// that is one large image), and a call per image costs nothing.
+#[inline(never)]
 pub(crate) fn decode(text: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(text.len() / 4 * 3 + 3);
     let mut acc = 0u32;

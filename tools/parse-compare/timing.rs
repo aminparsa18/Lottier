@@ -9,6 +9,12 @@
 //     path \t bytes \t ok (1 or 0) \t best_ns \t runs \t median_ns
 // The median run is there to spot files measured noisily (median far above the fastest).
 
+//
+// With `--allocs` as the second argument it counts heap allocations instead: each file is parsed
+// once to warm up, then once with the counters of alloc-count.c, which must be loaded:
+//     path \t bytes \t ok \t calls \t bytes asked for \t peak bytes \t bytes held by the result
+
+use std::ffi::{CStr, c_char, c_void};
 use std::io::Write;
 use std::time::{Duration, Instant};
 
@@ -42,8 +48,57 @@ pub fn best<T>(times: &mut Vec<Duration>, mut f: impl FnMut() -> T) -> (Duration
     (best, runs as u32, median)
 }
 
+unsafe extern "C" {
+    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
+}
+
+/// The counters of alloc-count.c: reset and read.
+struct Counters {
+    reset: extern "C" fn(),
+    read: extern "C" fn(*mut [i64; 4]),
+}
+
+impl Counters {
+    fn find() -> Self {
+        let find = |name: &CStr| {
+            // SAFETY: a C string and RTLD_DEFAULT (-2 on macOS): search every loaded library.
+            let p = unsafe { dlsym(-2isize as *mut c_void, name.as_ptr()) };
+            assert!(!p.is_null(), "alloc-count is not loaded (DYLD_INSERT_LIBRARIES)");
+            p
+        };
+        // SAFETY: the two functions have these signatures in alloc-count.c.
+        unsafe {
+            Self {
+                reset: std::mem::transmute::<*mut c_void, extern "C" fn()>(find(
+                    c"alloc_count_reset",
+                )),
+                read: std::mem::transmute::<*mut c_void, extern "C" fn(*mut [i64; 4])>(find(
+                    c"alloc_count_read",
+                )),
+            }
+        }
+    }
+}
+
+fn count<T, E>(mut parse: impl FnMut(&[u8]) -> Result<T, E>) {
+    let counters = Counters::find();
+    for (path, bytes) in &read_files() {
+        let ok = parse(bytes).is_ok() as u8;
+        let mut n = [0; 4];
+        (counters.reset)();
+        let r = std::hint::black_box(parse(bytes));
+        (counters.read)(&mut n);
+        drop(r);
+        let [calls, asked, peak, held] = n;
+        println!("{path}\t{}\t{ok}\t{calls}\t{asked}\t{peak}\t{held}", bytes.len());
+    }
+}
+
 /// Times `parse` on every file in the list given as the first argument and prints one line each.
 pub fn run<T, E>(mut parse: impl FnMut(&[u8]) -> Result<T, E>) {
+    if std::env::args().nth(2).as_deref() == Some("--allocs") {
+        return count(parse);
+    }
     let files = read_files();
     let mut out = std::io::stdout().lock();
     let mut times = Vec::with_capacity(1 << 16);

@@ -445,8 +445,8 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   parser descends, none on skipped values; a syntax error points at the first byte where the
   input stops being valid JSON, any other error at where the value its JSON path names starts;
   syntax messages keep serde_json's wording, wrong-type errors read "expected X, found Y".
-  Checked by an independent JSON grammar checker, a path resolver and fuzzing. `simd-json` is
-  left to planning-parser.md D1; speed work continues there (Phase C).
+  Checked by an independent JSON grammar checker, a path resolver and fuzzing. `simd-json` was
+  measured and rejected (planning-parser.md D1, PD6): its first stage alone is no faster.
 - **D7. Static vs animated is decided from the shape of `k`, not from `a`** (decided 2026-12-24),
   as lottie-web does: a number, string, object or array of numbers is static; an array of objects
   is a keyframe list. Colours: 0-255 for exporter versions before 4.1.9 (lottie-web's rule), and
@@ -486,7 +486,8 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
 - **D13. The parser is optimized fully before M2 starts** (decided 2026-12-25). The work, its
   exit criteria (faster than rlottie and tlottie per file on the shared corpus, no weak size
   bucket, nothing lost) and its results log are in [planning-parser.md](planning-parser.md).
-  M2 starts when that plan is marked done.
+  M2 starts when that plan is marked done. **Done on 2026-12-26:** per-file median 0.752x rlottie and
+  0.807x tlottie, total 77 ms against 194 and 137 ms ([docs/benchmarks.md](docs/benchmarks.md)).
 
 ## 8. Open decisions
 
@@ -549,7 +550,7 @@ Status (2026-12-24, branches `m1-model-parser` and `m1-finish`): done.
   `tests/fixtures` and `fuzz/seeds`; artifacts are uploaded on a crash.
 
 ### M2. Geometry
-Starts after [planning-parser.md](planning-parser.md) is done (D13).
+Can start: [planning-parser.md](planning-parser.md) is done (D13).
 - Paths, transforms, bezier maths, adaptive flattening, path measuring, trimming.
 - Stroker (caps, joins, miter limit) and dasher.
 - Shape builders for rectangle (with roundness), ellipse and polystar (matching lottie-web point

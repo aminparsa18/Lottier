@@ -259,9 +259,8 @@ impl Read for LayerList {
             Kind::Array => {}
             _ => return Err(r.wrong_type("expected an array of layers")),
         }
+        // The list's path is added below, once it has a layer that can refer to it.
         let list = cx.links.lists.len();
-        let path = cx.path_string();
-        cx.links.lists.push(path);
         // Straight into the arena: layer lists never nest (a precomposition's is in its asset),
         // so a list's layers are contiguous.
         let start = cx.layers.len();
@@ -276,6 +275,10 @@ impl Read for LayerList {
             index += 1;
             Ok(())
         })?;
+        if cx.layers.len() > start {
+            let path = cx.path_string();
+            cx.links.lists.push(path);
+        }
         let len = u32::try_from(cx.layers.len() - start).unwrap_or(u32::MAX);
         let start = u32::try_from(start).unwrap_or(u32::MAX);
         Ok(LayerList(LayerRange { start, len }))
