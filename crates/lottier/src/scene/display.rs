@@ -137,7 +137,9 @@ impl DisplayList {
         self.commands.clear();
         self.stops.clear();
         self.clip = clip;
-        for mut p in self.paths.drain(..) {
+        // In reverse, so that `take_path` (which pops) hands each path the buffer it had last
+        // frame and a steady state never grows one.
+        for mut p in self.paths.drain(..).rev() {
             p.clear();
             self.free.push(p);
         }
@@ -157,6 +159,12 @@ impl DisplayList {
     /// Stores `path` and returns its index.
     pub(crate) fn push_path(&mut self, path: Path) -> u32 {
         self.paths.push(path);
+        // Make room now for every path to come back to the free list at the next `clear`, so
+        // the free list grows while this frame is built, not while the next one starts.
+        let needed = self.paths.len() + self.free.len();
+        if self.free.capacity() < needed {
+            self.free.reserve(needed - self.free.len());
+        }
         (self.paths.len() - 1) as u32
     }
 

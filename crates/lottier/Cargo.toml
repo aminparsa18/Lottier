@@ -17,3 +17,11 @@ lottier-raster.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+# Benchmark harness (planning.md §5), already in the workspace.
+divan = "0.1.21"
+
+[[bench]]
+name = "render"
+harness = false
