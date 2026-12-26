@@ -9,6 +9,7 @@
 //!
 //! The channel order does not matter here: the paint colour is given in the surface's order.
 
+use crate::gradient::{self, Shader, TABLE_SIZE, table_index};
 use crate::paint::Premul;
 use crate::spans::Span;
 
@@ -61,6 +62,62 @@ pub(crate) fn fill_solid_row(row: &mut [u8], spans: &[Span], color: Premul) {
         } else {
             for p in px {
                 blend_pixel(p, color, span.coverage);
+            }
+        }
+    }
+}
+
+/// Paints through `spans` (one row, `y`) into `row`, each pixel's colour looked up in `table`
+/// (premultiplied, in the surface's order) at the position `shader` gives.
+pub(crate) fn fill_table_row(
+    row: &mut [u8],
+    spans: &[Span],
+    y: u32,
+    shader: &Shader,
+    table: &[[u8; 4]; TABLE_SIZE],
+) {
+    // One loop per kind of shader, so the choice is made once per row, not per pixel.
+    match *shader {
+        Shader::Constant(t) => fill_table_row_with(row, spans, table, |_| t),
+        Shader::Linear { ax, ay, c } => {
+            let row_c = ay * (y as f32 + 0.5) + c;
+            fill_table_row_with(row, spans, table, |x| ax * (x as f32 + 0.5) + row_c);
+        }
+        Shader::Radial {
+            inv,
+            focal,
+            f,
+            c,
+            k,
+        } => {
+            let py = y as f32 + 0.5;
+            fill_table_row_with(row, spans, table, |x| {
+                gradient::radial_t(inv, focal, f, c, k, x as f32 + 0.5, py)
+            });
+        }
+    }
+}
+
+#[inline(always)]
+fn fill_table_row_with(
+    row: &mut [u8],
+    spans: &[Span],
+    table: &[[u8; 4]; TABLE_SIZE],
+    t_at: impl Fn(u32) -> f32,
+) {
+    for span in spans {
+        let start = (span.x as usize).saturating_mul(4);
+        let end = start.saturating_add((span.len as usize).saturating_mul(4));
+        let Some(px) = row.get_mut(start..end.min(row.len())) else {
+            continue;
+        };
+        let (px, _) = px.as_chunks_mut::<4>();
+        for (x, p) in (span.x..).zip(px) {
+            let color = table.get(table_index(t_at(x))).copied().unwrap_or_default();
+            if span.coverage == 255 && color[3] == 255 {
+                *p = color;
+            } else if color[3] != 0 {
+                blend_pixel(p, Premul(color), span.coverage);
             }
         }
     }

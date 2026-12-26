@@ -42,6 +42,12 @@ All notable changes to Lottier's public API are recorded here. The format follow
   `Bgra8Premul`), with `clear(Color)`, `fill(&Spans, &Paint, opacity)` (source-over),
   `pixel(x, y)` and accessors. `Color` (straight RGBA in [0, 1]; `from_rgba8`, `TRANSPARENT`,
   `BLACK`, `WHITE`) and `Paint::Solid(Color)`.
+- `lottier-raster`: gradients. `ColorTable::new(&[ColorStop], &[OpacityStop])` (256 entries,
+  colour and opacity stops interpolated separately and multiplied; `set`, `get`, `TABLE_SIZE`),
+  and `Paint::LinearGradient(LinearGradient { table, start, end, transform })` and
+  `Paint::RadialGradient(RadialGradient { table, center, radius, focal, transform })`, with
+  `RadialGradient::lottie_focal(start, end, highlight_length, highlight_angle)`. `Paint` now has
+  a lifetime (`Paint<'a>`) and is no longer `PartialEq`.
 - `lottier-format`: `parse_json(bytes, &LoadOptions) -> Result<Composition, Error>` and the full
   data model in `lottier_format::model`: every layer type, every shape item, text, effects, masks,
   track mattes, assets, markers, fonts, glyphs and slots; `Property<T>` (static or keyframe

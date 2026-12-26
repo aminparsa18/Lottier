@@ -1,5 +1,7 @@
 //! Colours and paint.
 
+use crate::gradient::{LinearGradient, RadialGradient};
+
 /// A colour with straight (not premultiplied) alpha, each channel from 0 to 1, in the stored
 /// (sRGB-encoded) values, as Lottie files give them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -66,10 +68,14 @@ impl Premul {
 }
 
 /// What a fill paints with.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Paint {
+#[derive(Clone, Copy, Debug)]
+pub enum Paint<'a> {
     /// One colour everywhere.
     Solid(Color),
+    /// A linear gradient.
+    LinearGradient(LinearGradient<'a>),
+    /// A radial gradient, with an optional highlight (focal point).
+    RadialGradient(RadialGradient<'a>),
 }
 
 #[cfg(test)]

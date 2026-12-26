@@ -533,6 +533,21 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   sub-scanline rasterizer like Skia's (slower, and inexact on plain edges). `lottier-raster`
   depends on `lottier-geom` and on `libm` through its own `math.rs` (as D14); its dev-only
   dependencies are `proptest` and `divan`, both already in the workspace.
+- **D18. Gradients follow lottie-web's SVG renderer** (decided 2026-12-26, in R3). Colour stops
+  and opacity stops are two independent gradients, each interpolated in straight values, then
+  multiplied. lottie-web merges the opacity into `stop-opacity` when the two stop lists share
+  their positions and otherwise draws the opacity as a separate gradient in a mask; with Chrome
+  interpolating stops unpremultiplied (Skia's default for SVG and Canvas), both come to
+  `colour(t) × opacity(t)`. lottie-web's canvas renderer drops opacity stops that do not match
+  the colour stops; that is not followed. Stops are clamped to [0, 1] and an offset below the
+  previous one is raised to it (SVG); positions are not rounded to whole percent and colours not
+  to 8 bits before interpolating, as lottie-web does. Extend is pad. The radial highlight is
+  lottie-web's: focal point at `s + |e − s|·clamp(h/100, ±0.99)` in the direction of the angle
+  from `s` to `e` plus `a`, focal radius 0, circle centred on `s` through `e`. A zero-length
+  or zero-radius gradient paints its last colour (SVG); a singular transform paints nothing. The
+  256-entry table (§3.5) is checked against the paint as stored, as solid fills are; against
+  the continuous gradient it is within 2/255 (R3). To be confirmed against lottie-web renders by
+  the golden images (M4).
 
 ## 8. Open decisions
 
@@ -749,13 +764,29 @@ surface or layer).
   rasterized and painted over a varying background are within 1/255 of the `f64` composite of
   the exact coverage. Baseline (x86_64, an ellipse's spans at 512 px): opaque 23 µs (mostly a
   copy), translucent 0.20 ms (every pixel blended; 1.3 Gpixel/s of surface).
-- **R3. Gradients.** Linear and radial with highlight (Lottie `h`, `a`: a focal point inside
+- **R3. Gradients. ✅ Done** Linear and radial with highlight (Lottie `h`, `a`: a focal point inside
   the circle, as lottie-web draws it), pad extend, mapped through the inverse of the paint
   transform. A 256-entry premultiplied colour table per gradient, built from colour stops with
   opacity stops merged in (the interpolation space follows lottie-web on Chrome: checked here
   and recorded as a decision), rebuilt only when stops change. Degenerate gradients (zero length,
   zero radius, NaN) paint the last stop's colour, as Canvas does, or nothing. Tests against a
   per-pixel `f64` evaluation.
+  Landed (rules in D18): `ColorTable::new(&[ColorStop], &[OpacityStop])` (256 premultiplied
+  `f32` entries; rounded to 8 bits with the opacity, once per fill), `Paint::LinearGradient` and
+  `Paint::RadialGradient` (centre, radius, focal point, transform; `RadialGradient::lottie_focal`
+  gives lottie-web's focal point from `h` and `a`). A radial position is
+  `(b + √(b² − a·c)) / (r² − |f|²)` per pixel: no division by zero, since the focal point is
+  kept inside the circle. Tests against an independent `f64` evaluation (stops interpolated
+  directly, the transform inverted in `f64`, the ray-circle quadratic solved), composited with
+  the exact coverage: every pixel within 1/255 of the paint as stored (the table entry nearest
+  the pixel, rounded to 8 bits once, as for solid fills); against the continuous gradient,
+  within 1/255 too, except gradients whose alpha varies, drawn over a background, which reach
+  2/255 (the table's half-entry offset plus its 8-bit colours rounded once more by the blend).
+  A property test on random linear and radial gradients with highlights, transforms, opacity
+  stops and opacities checks both, failing on two broken shaders. Choosing the shader's kind once
+  per row instead of per pixel measured 17-24% faster for linear gradients and 4-12% for radial
+  ones, so it was kept. Baseline (x86_64, an ellipse at 512 px): linear 0.55 ms, radial 1.2 ms
+  (a square root per pixel).
 - **R4. Span masks.** Operations on two span lists: add, subtract, intersect, difference (Lottie
   mask modes), each with an opacity, and inversion; alpha and inverted-alpha track mattes become
   the same operations on the matte's coverage. Results stay sparse. Mask expansion is geometry
@@ -777,7 +808,8 @@ surface or layer).
   stars, thin and wide strokes with every cap and join, dashes, both fill rules, shapes partly
   outside the surface, gradients, masks, layers) against the exact reference (D17): within
   1/255 where the winding stays within 0 and ±1; on overlapping outlines, error only in pixels
-  holding an overlap edge, with the measured maximum and total-area bound recorded here; fill-rate benchmarks (Mpixel/s for solid and gradient fills, strokes, masks and layers, at
+  holding an overlap edge, with the measured maximum and total-area bound recorded here; paint
+  checked as stored, 8-bit (D18); fill-rate benchmarks (Mpixel/s for solid and gradient fills, strokes, masks and layers, at
   64, 256, 512 and 1024 px) recorded in `docs/benchmarks.md`; Miri on the non-SIMD code; `no_std`
   wasm build; mark M3 done.
 
