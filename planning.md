@@ -488,6 +488,17 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   bucket, nothing lost) and its results log are in [planning-parser.md](planning-parser.md).
   M2 starts when that plan is marked done. **Done on 2026-12-26:** per-file median 0.752x rlottie and
   0.807x tlottie, total 77 ms against 194 and 137 ms ([docs/benchmarks.md](docs/benchmarks.md)).
+- **D14. Own `f32` geometry types in `lottier-geom`** (decided 2026-12-26, was O3;
+  [ADR 0009](docs/adr/0009-own-f32-geometry.md)). `Point`, `Affine`, `Rect`, `Path` and the
+  bezier, flattening, stroking, dashing and trimming code are ours, with no runtime dependency.
+  Rejected: `kurbo`, which is excellent but `f64`-based and broader than we need, while the
+  rasterizer wants `f32`. kurbo's flattening and stroker, tiny-skia's stroker and tlottie are read
+  as references, credited where an algorithm is adapted closely. Tests use two dev-only
+  dependencies: `proptest` (property tests, §5) and `tiny-skia` (the stroke comparison in M2's
+  exit criterion; BSD-3-Clause). `core` has no `sqrt`, `sin`, `cos`…, so `no_std` builds call
+  `libm` (pure Rust, MIT OR Apache-2.0) and `std` builds the standard library, behind one internal
+  `math` module; `libm` is a plain dependency because Cargo cannot enable one only when a feature
+  is off. Declaring the C functions, as tlottie does, would need `unsafe`.
 
 ## 8. Open decisions
 
@@ -495,7 +506,6 @@ Each has a recommendation; confirm or change before the milestone that needs it.
 
 | # | Question | Recommendation | Needed by |
 |---|---|---|---|
-| O3 | Geometry types | Own small `f32` types in `lottier-geom`. `kurbo` is excellent but `f64`-based and broader than we need; read its stroker and flattening as references | M2 |
 | O4 | Image decoding | `png` + `zune-jpeg` + `image-webp`, each behind its own feature | M7 |
 | O5 | Zip and gzip | `miniz_oxide` for gzip; `zip` (deflate only) for dotLottie | M7 |
 | O6 | Text shaping | `skrifa` for glyph outlines, simple left-to-right layout first; `rustybuzz` only if complex scripts are needed | M9 |
@@ -556,6 +566,30 @@ Can start: [planning-parser.md](planning-parser.md) is done (D13).
 - Shape builders for rectangle (with roundness), ellipse and polystar (matching lottie-web point
   placement).
 - Exit: unit and property tests; stroke output compared with tiny-skia on test shapes.
+
+Steps, one PR each (decided 2026-12-26). Mark a step "✅ Done" with a line on what landed.
+- **G1. Core types. ✅ Done** `Point`, `Affine`, `Rect`, `Path` (move, line, cubic, close) that
+  keeps its capacity when cleared, element iteration, transform and bounds, and building a path
+  from Lottie's vertices with tangents relative to them. Landed: a segment whose two tangents are
+  zero becomes a line, and a straight closing segment becomes only the close;
+  `Affine::rotate_degrees` is exact at multiples of 90°; property tests for inversion and
+  composition; tests pass with and without `std` (libm).
+- **G2. Bezier maths and adaptive flattening.** Evaluation, derivatives, splitting; the number of
+  line segments chosen from the curve's shape for a tolerance in device pixels (0.25 px default,
+  §3.5); a property test that the flattened output stays within that tolerance.
+- **G3. Path measuring and trimming.** Segment lengths summed in `f64`; a sub-path between two
+  distances; Lottie start/end/offset with wraparound (the per-shape and simultaneous modes
+  themselves are scene work in M5).
+- **G4. Shape builders.** Rectangle with roundness, ellipse and polystar, with lottie-web's point
+  placement, start point and direction.
+- **G5. Stroker.** Butt/round/square caps, miter/round/bevel joins, miter limit; output is a path
+  filled with the non-zero rule. Degenerate input (zero length, coincident points, cusps) gives
+  no NaN.
+- **G6. Dasher.** Lottie dash/gap/offset semantics, with the number of dash segments bounded
+  (`LoadOptions` limit, §3.8).
+- **G7. Exit.** Our stroke outlines and tiny-skia's, both filled by tiny-skia, compared as
+  coverage masks on test shapes; property tests (flattening within tolerance, trim of [0, 1]
+  equals the input, stroking never gives NaN); `no_std` wasm build; mark M2 done.
 
 ### M3. Rasterizer and compositing
 - Coverage rasterizer with sparse spans, both fill rules, band-based processing.

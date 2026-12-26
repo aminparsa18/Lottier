@@ -12,3 +12,12 @@ std = []
 
 [lints]
 workspace = true
+
+[dependencies]
+# sqrt, sin, cos... for no_std builds, where `core` has none (src/math.rs). Std builds call the
+# standard library instead; Cargo cannot make a dependency conditional on a feature being off.
+libm = { version = "0.2.16", default-features = false }
+
+[dev-dependencies]
+# Property tests (planning.md §5, D14).
+proptest = "1.12.0"
