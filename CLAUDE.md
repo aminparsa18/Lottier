@@ -54,8 +54,9 @@ crates/lottier-geom     f32 geometry (M2 done, D14): Point, Affine, Rect, Path (
 crates/lottier-raster   rasterizer (M3, in progress): coverage rasterizer (src/rasterizer.rs:
                         signed area and cover per cell, bands of 16 rows, clipping in f64) into
                         sparse Spans (src/spans.rs); Surface (src/surface.rs: caller's RGBA8/BGRA8
-                        premul buffer), Color/Paint (src/paint.rs), source-over loops rounded once
-                        (src/composite.rs); math.rs shim (std or libm); unsafe only in
+                        premul buffer), Color/Paint (src/paint.rs), gradients with a 256-entry
+                        ColorTable (src/gradient.rs; D18: lottie-web's SVG rules), source-over
+                        loops rounded once (src/composite.rs); math.rs shim (std or libm); unsafe only in
                         src/simd.rs. tests/common: the exact f64 coverage reference (D17) every
                         pixel test compares with; benches/raster.rs (divan, coverage and paint rate)
 crates/lottier          public facade (empty until M4); scene evaluation will live in src/scene.rs
