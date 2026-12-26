@@ -223,6 +223,10 @@ fn mask_subtract_inverted(bencher: Bencher, size: u32) {
 /// A whole-surface layer (R5): cleared, an ellipse painted into it, composited at half
 /// opacity. With `matte`, a star in a second layer is used as a luma matte first.
 fn bench_layer(bencher: Bencher, size: u32, blend: BlendMode, matte: bool) {
+    bench_layer_with(bencher, size, blend, matte, 0.5);
+}
+
+fn bench_layer_with(bencher: Bencher, size: u32, blend: BlendMode, matte: bool, opacity: f32) {
     let mut raster = Rasterizer::new();
     let (mut ellipse, mut star) = (Spans::new(), Spans::new());
     let id = Affine::IDENTITY;
@@ -260,7 +264,7 @@ fn bench_layer(bencher: Bencher, size: u32, blend: BlendMode, matte: bool) {
                 canvas.fill(&star, &white, 1.0);
                 canvas.pop_matte(MatteKind::Luma).unwrap();
             }
-            canvas.pop_layer(0.5, blend, None).unwrap();
+            canvas.pop_layer(opacity, blend, None).unwrap();
             canvas.finish();
         });
 }
@@ -278,4 +282,10 @@ fn layer_multiply(bencher: Bencher, size: u32) {
 #[divan::bench(args = SIZES)]
 fn layer_luma_matte(bencher: Bencher, size: u32) {
     bench_layer(bencher, size, BlendMode::Normal, true);
+}
+
+/// Opacity 1: the layer composite at full factor (the R6 SIMD path).
+#[divan::bench(args = SIZES)]
+fn layer_normal_opaque(bencher: Bencher, size: u32) {
+    bench_layer_with(bencher, size, BlendMode::Normal, false, 1.0);
 }
