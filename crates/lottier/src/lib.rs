@@ -7,7 +7,7 @@
 //! Scene evaluation (load-time compile and per-frame evaluation into a display list) lives in
 //! this crate for now and moves to its own `lottier-scene` crate once its boundary is clear.
 //!
-//! Nothing works yet; see `planning.md` for the roadmap.
+//! Nothing is public yet: milestone M4 is building the scene (planning.md, M4).
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -17,10 +17,7 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
-// The lower crates are not used yet; these keep the dependency edges (and the unused-dependency
-// check quiet) until real code uses them.
-use lottier_format as _;
-use lottier_geom as _;
+// Not used until S3 draws the display list; this keeps the dependency edge.
 use lottier_raster as _;
 
 mod scene;

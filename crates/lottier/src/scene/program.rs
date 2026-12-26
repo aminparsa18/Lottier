@@ -1,0 +1,407 @@
+//! The render program: a composition's layers compiled once into draw order with their parent
+//! chains resolved, and the per-frame evaluation of which layers draw, where and how opaque.
+
+use alloc::vec::Vec;
+
+use lottier_format::Composition;
+use lottier_format::model::{BlendMode, Color, LayerId, LayerKind, ShapeRange};
+use lottier_geom::Affine;
+
+use super::transform;
+
+/// What a layer of the program draws.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum NodeKind {
+    /// A shape layer's top-level shape items.
+    Shape(ShapeRange),
+    /// A solid layer: a `width` x `height` rectangle at the origin in `color`.
+    Solid {
+        /// `sc`.
+        color: Color,
+        /// `sw`.
+        width: f32,
+        /// `sh`.
+        height: f32,
+    },
+    /// Draws nothing, but its transform can be a parent's: null layers, hidden layers, matte
+    /// sources, and the kinds M4 does not draw yet (precompositions and time remapping in M5,
+    /// images in M7, text in M9; audio, cameras and data layers never draw).
+    None,
+}
+
+/// One layer of the program's composition.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Node {
+    /// The layer in the composition.
+    pub(crate) layer: LayerId,
+    /// The parent's index in [`Program::nodes`].
+    pub(crate) parent: Option<u32>,
+    /// What it draws.
+    pub(crate) kind: NodeKind,
+    /// `ip`: first composition frame the layer draws.
+    pub(crate) in_point: f32,
+    /// `op`: composition frame where it stops drawing.
+    pub(crate) out_point: f32,
+    /// `bm`.
+    pub(crate) blend_mode: BlendMode,
+}
+
+impl Node {
+    /// Whether the layer draws at composition frame `frame`: `ip <= frame < op`.
+    ///
+    /// lottie-web tests `ip - st <= f - st < op - st` with `f - st` the layer's local frame
+    /// (`RenderableElement.checkLayerLimits`), which is the same; the time stretch does not
+    /// enter.
+    pub(crate) fn visible_at(&self, frame: f32) -> bool {
+        self.in_point <= frame && frame < self.out_point
+    }
+}
+
+/// A layer to draw at one frame, bottom first.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct LayerInstance {
+    /// Index in [`Program::nodes`].
+    pub(crate) node: u32,
+    /// Layer coordinates to surface pixels: the layer's transform, its parents', then the
+    /// viewport's.
+    pub(crate) matrix: Affine,
+    /// The layer's own opacity, in (0, 1]; parents' opacity is not inherited.
+    pub(crate) opacity: f32,
+}
+
+/// The root composition compiled for rendering. Built once per composition; holds no
+/// per-playback state.
+///
+/// Read from lottie-web's SVG renderer: layers are drawn from the last in the list to the
+/// first (`SVGRendererBase.renderFrame`, `appendElementInPos`); a hidden layer (`hd`) and a matte
+/// source (`td`, built into `<defs>` by `SVGBaseElement.createContainerElements`) are not drawn
+/// but stay usable as parents; a layer's matrix is its own transform followed by each parent's
+/// up the chain (`TransformElement.renderTransform`), while its opacity is its own only (set on
+/// its own `<g>`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Program {
+    /// One per root layer, in file order (top first).
+    pub(crate) nodes: Vec<Node>,
+    /// Nodes whose matrix a frame needs (drawn ones and their parents), parents first.
+    eval_order: Vec<u32>,
+    /// Nodes that draw, bottom first.
+    draw_order: Vec<u32>,
+}
+
+impl Program {
+    /// Compiles the root composition of `comp`.
+    pub(crate) fn compile(comp: &Composition) -> Self {
+        let root = comp.root;
+        let layers = comp.layer_slice(root);
+        let len = layers.len();
+        let nodes: Vec<Node> = layers
+            .iter()
+            .zip(root.ids())
+            .map(|(layer, id)| {
+                // The model resolves parents within the same layer list; anything else is
+                // dropped (it cannot happen, but the program never indexes out of range).
+                let parent = layer
+                    .parent
+                    .and_then(|p| p.0.checked_sub(root.start))
+                    .filter(|&p| (p as usize) < len);
+                let drawn = !layer.hidden && !layer.is_matte_source;
+                let kind = match &layer.kind {
+                    LayerKind::Shape { shapes } if drawn => NodeKind::Shape(*shapes),
+                    LayerKind::Solid {
+                        color,
+                        width,
+                        height,
+                    } if drawn => NodeKind::Solid {
+                        color: *color,
+                        width: *width,
+                        height: *height,
+                    },
+                    _ => NodeKind::None,
+                };
+                Node {
+                    layer: id,
+                    parent,
+                    kind,
+                    in_point: layer.in_point,
+                    out_point: layer.out_point,
+                    blend_mode: layer.blend_mode,
+                }
+            })
+            .collect();
+
+        let draw_order: Vec<u32> = (0..len as u32)
+            .rev()
+            .filter(|&i| {
+                nodes
+                    .get(i as usize)
+                    .is_some_and(|n| n.kind != NodeKind::None)
+            })
+            .collect();
+        let eval_order = eval_order(&nodes, &draw_order);
+        Self {
+            nodes,
+            eval_order,
+            draw_order,
+        }
+    }
+
+    /// The layers drawn at `frame`, bottom first, into `out` (cleared first). `world` is
+    /// scratch space for every node's matrix, kept by the caller so a steady state allocates
+    /// nothing.
+    pub(crate) fn evaluate(
+        &self,
+        comp: &Composition,
+        frame: f32,
+        viewport: Affine,
+        world: &mut Vec<Affine>,
+        out: &mut Vec<LayerInstance>,
+    ) {
+        out.clear();
+        world.clear();
+        world.resize(self.nodes.len(), Affine::IDENTITY);
+        for &i in &self.eval_order {
+            let Some(node) = self.nodes.get(i as usize) else {
+                continue;
+            };
+            let Some(layer) = comp.layer(node.layer) else {
+                continue;
+            };
+            let local = transform::matrix(&layer.transform, frame);
+            let m = match node.parent.and_then(|p| world.get(p as usize)) {
+                Some(&parent) => local.then(parent),
+                None => local,
+            };
+            if let Some(w) = world.get_mut(i as usize) {
+                *w = m;
+            }
+        }
+        for &i in &self.draw_order {
+            let Some(node) = self.nodes.get(i as usize) else {
+                continue;
+            };
+            if !node.visible_at(frame) {
+                continue;
+            }
+            let Some(layer) = comp.layer(node.layer) else {
+                continue;
+            };
+            // A fully transparent layer draws nothing (lottie-web hides it too, with its
+            // default `hideOnTransparent`).
+            let opacity = transform::opacity(&layer.transform, frame);
+            if opacity <= 0.0 {
+                continue;
+            }
+            let Some(&m) = world.get(i as usize) else {
+                continue;
+            };
+            out.push(LayerInstance {
+                node: i,
+                matrix: m.then(viewport),
+                opacity,
+            });
+        }
+    }
+}
+
+/// The nodes `draw_order` needs a matrix for, each after its parent.
+///
+/// Parent links have no cycles (the model breaks them at load, planning.md D9); a walk still
+/// stops after `nodes.len()` steps, so a cycle could not loop forever.
+fn eval_order(nodes: &[Node], draw_order: &[u32]) -> Vec<u32> {
+    let mut queued = alloc::vec![false; nodes.len()];
+    let mut order = Vec::new();
+    let mut chain = Vec::new();
+    for &start in draw_order {
+        // Walk up to the first queued ancestor (or the root), then queue the chain top down.
+        chain.clear();
+        let mut at = Some(start);
+        while let Some(i) = at {
+            if queued.get(i as usize).copied().unwrap_or(true) || chain.len() >= nodes.len() {
+                break;
+            }
+            chain.push(i);
+            at = nodes.get(i as usize).and_then(|n| n.parent);
+        }
+        for &i in chain.iter().rev() {
+            if let Some(q) = queued.get_mut(i as usize) {
+                *q = true;
+            }
+            order.push(i);
+        }
+    }
+    order
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::format;
+    use alloc::string::String;
+    use lottier_format::LoadOptions;
+    use lottier_geom::Point;
+
+    /// A layer as JSON: `ty`, `ind`, extra keys (each starting with a comma).
+    fn layer(ty: u32, ind: u32, extra: &str) -> String {
+        let body = match ty {
+            1 => r##","sc":"#ff0000","sw":10,"sh":20"##,
+            4 => r#","shapes":[]"#,
+            _ => "",
+        };
+        format!(r#"{{"ty":{ty},"ind":{ind},"ip":0,"op":10,"st":0,"ks":{{}}{body}{extra}}}"#)
+    }
+
+    fn comp(layers: &[String]) -> Composition {
+        let json = format!(
+            r#"{{"v":"5.7.4","fr":30,"ip":0,"op":10,"w":100,"h":100,"layers":[{}]}}"#,
+            layers.join(",")
+        );
+        lottier_format::parse_json(json.as_bytes(), &LoadOptions::default()).unwrap()
+    }
+
+    fn drawn(c: &Composition, frame: f32) -> Vec<LayerInstance> {
+        let p = Program::compile(c);
+        let (mut world, mut out) = (Vec::new(), Vec::new());
+        p.evaluate(c, frame, Affine::IDENTITY, &mut world, &mut out);
+        out
+    }
+
+    fn inds(c: &Composition, frame: f32) -> Vec<i64> {
+        let p = Program::compile(c);
+        drawn(c, frame)
+            .iter()
+            .map(|l| {
+                let node = &p.nodes[l.node as usize];
+                c.layer(node.layer).unwrap().index.unwrap()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn draws_last_layer_first_and_skips_what_does_not_draw() {
+        let c = comp(&[
+            layer(4, 1, ""),
+            layer(1, 2, ""),
+            layer(3, 3, ""),                // null
+            layer(4, 4, r#","hd":true"#),   // hidden
+            layer(4, 5, r#","td":1"#),      // matte source
+            layer(4, 6, r#","tt":1"#),      // matted by 5: drawn (mattes are M5)
+            layer(0, 7, r#","refId":"x""#), // precomposition: M5
+            layer(2, 8, ""),                // image: M7
+            layer(5, 9, ""),                // text: M9
+            layer(6, 10, ""),               // audio
+            layer(13, 11, ""),              // camera
+            layer(99, 12, ""),              // unknown
+        ]);
+        assert_eq!(inds(&c, 0.0), [6, 2, 1]);
+    }
+
+    #[test]
+    fn visibility_range() {
+        let c = comp(&[
+            layer(4, 1, r#","ip":5,"op":8"#),
+            // `st` shifts local time, not the range.
+            layer(4, 2, r#","ip":2,"op":4,"st":3"#),
+        ]);
+        for (frame, want) in [
+            (0.0, &[][..]),
+            (1.9, &[]),
+            (2.0, &[2][..]),
+            (3.9, &[2]),
+            (4.0, &[]),
+            (5.0, &[1]),
+            (7.999, &[1]),
+            (8.0, &[]),
+        ] {
+            assert_eq!(inds(&c, frame), want, "frame {frame}");
+        }
+    }
+
+    #[test]
+    fn parents_compose_matrices_not_opacity() {
+        // 3 is a child of 2, a child of 1 (a null); 1 comes after its children in the file.
+        let c = comp(&[
+            layer(4, 3, r#","parent":2,"ks":{"p":{"k":[1,0]},"o":{"k":50}}"#),
+            layer(4, 2, r#","parent":1,"ks":{"r":{"k":90},"o":{"k":20}}"#),
+            layer(3, 1, r#","ks":{"p":{"k":[10,20]},"s":{"k":[200,200]}}"#),
+        ]);
+        let out = drawn(&c, 0.0);
+        assert_eq!(out.len(), 2);
+        // Bottom first: layer 2, then layer 3.
+        let (l2, l3) = (out[0], out[1]);
+        assert_eq!((l2.opacity, l3.opacity), (0.2, 0.5));
+        // Layer 3's origin: translate (1, 0), rotate 90° → (0, 1), scale 2 → (0, 2),
+        // translate (10, 20) → (10, 22).
+        let p = l3.matrix.apply(Point::new(0.0, 0.0));
+        assert!(
+            (p.x - 10.0).abs() < 1e-5 && (p.y - 22.0).abs() < 1e-5,
+            "{p:?}"
+        );
+        let p = l2.matrix.apply(Point::new(1.0, 0.0));
+        assert!(
+            (p.x - 10.0).abs() < 1e-5 && (p.y - 22.0).abs() < 1e-5,
+            "{p:?}"
+        );
+    }
+
+    #[test]
+    fn hidden_and_matte_layers_still_parent() {
+        let c = comp(&[
+            layer(4, 1, r#","parent":2"#),
+            layer(4, 2, r#","hd":true,"ks":{"p":{"k":[5,6]}}"#),
+        ]);
+        let out = drawn(&c, 0.0);
+        assert_eq!(out.len(), 1);
+        assert_eq!(
+            out[0].matrix.apply(Point::new(0.0, 0.0)),
+            Point::new(5.0, 6.0)
+        );
+    }
+
+    #[test]
+    fn transparent_layers_are_skipped() {
+        let c = comp(&[
+            layer(4, 1, r#","ks":{"o":{"k":0}}"#),
+            layer(4, 2, r#","ks":{"o":{"k":-5}}"#),
+            layer(4, 3, r#","ks":{"o":{"k":0.5}}"#),
+        ]);
+        assert_eq!(inds(&c, 0.0), [3]);
+    }
+
+    #[test]
+    fn viewport_comes_last() {
+        let c = comp(&[layer(4, 1, r#","ks":{"p":{"k":[10,0]}}"#)]);
+        let p = Program::compile(&c);
+        let (mut world, mut out) = (Vec::new(), Vec::new());
+        p.evaluate(&c, 0.0, Affine::scale(2.0, 2.0), &mut world, &mut out);
+        assert_eq!(
+            out[0].matrix.apply(Point::new(1.0, 0.0)),
+            Point::new(22.0, 0.0)
+        );
+    }
+
+    #[test]
+    fn eval_order_has_parents_first_and_only_what_is_needed() {
+        // 1 -> 2 -> 3 (parents); 4 is an unused null; 5 draws with no parent.
+        let c = comp(&[
+            layer(4, 1, r#","parent":2"#),
+            layer(3, 2, r#","parent":3"#),
+            layer(3, 3, ""),
+            layer(3, 4, ""),
+            layer(4, 5, ""),
+        ]);
+        let p = Program::compile(&c);
+        assert_eq!(p.draw_order, [4, 0]);
+        assert_eq!(p.eval_order, [4, 2, 1, 0]);
+    }
+
+    #[test]
+    fn steady_state_keeps_buffers() {
+        let c = comp(&[layer(4, 1, ""), layer(4, 2, "")]);
+        let p = Program::compile(&c);
+        let (mut world, mut out) = (Vec::new(), Vec::new());
+        p.evaluate(&c, 0.0, Affine::IDENTITY, &mut world, &mut out);
+        let (wp, op) = (world.as_ptr(), out.as_ptr());
+        p.evaluate(&c, 1.0, Affine::IDENTITY, &mut world, &mut out);
+        assert_eq!((world.as_ptr(), out.as_ptr()), (wp, op));
+    }
+}

@@ -95,6 +95,27 @@ impl Affine {
         Self::new(1.0, ky, kx, 1.0, 0.0, 0.0)
     }
 
+    /// Lottie's skew (`sk`) along a skew axis (`sa`), both in degrees, as lottie-web builds it
+    /// (`Matrix.skewFromAxis(-sk, sa)`): rotate by the axis, shear x by `-tan(skew)`, rotate
+    /// back. Written in closed form, so it is rounded once:
+    ///
+    /// ```text
+    /// k = -tan(skew), c = cos(axis), s = sin(axis)
+    /// a = 1 + k·c·s   c = k·c²
+    /// b = -k·s²       d = 1 - k·c·s
+    /// ```
+    ///
+    /// A skew of 0 is exactly the identity, whatever the axis. A skew of ±90° is not finite.
+    pub fn skew_axis(skew_degrees: f32, axis_degrees: f32) -> Self {
+        if skew_degrees == 0.0 {
+            return Self::IDENTITY;
+        }
+        let k = -math::tan(skew_degrees.to_radians());
+        let (s, c) = math::sin_cos(axis_degrees.to_radians());
+        let kcs = k * c * s;
+        Self::new(1.0 + kcs, -k * s * s, k * c * c, 1.0 - kcs, 0.0, 0.0)
+    }
+
     /// The transform that applies `self` first, then `next`.
     #[inline]
     pub fn then(self, next: Self) -> Self {
@@ -231,6 +252,46 @@ mod tests {
         assert_eq!((s * t).apply(p), Point::new(22.0, 0.0));
         // Scale then translate: 1 * 2 + 10.
         assert_eq!(s.then(t).apply(p), Point::new(12.0, 0.0));
+    }
+
+    #[test]
+    fn skew_axis_matches_lottie_web_composition() {
+        // lottie-web: rotate(axis), then shear x by tan(-skew), then rotate(-axis), each a
+        // separate matrix; the closed form must agree.
+        for (sk, sa) in [
+            (30.0f32, 0.0f32),
+            (-20.0, 45.0),
+            (45.0, 90.0),
+            (10.0, -135.0),
+            (60.0, 33.0),
+        ] {
+            let k = -sk.to_radians().tan();
+            let composed = Affine::rotate(sa.to_radians())
+                .then(Affine::skew(k, 0.0))
+                .then(Affine::rotate(-sa.to_radians()));
+            let closed = Affine::skew_axis(sk, sa);
+            for p in [
+                Point::new(1.0, 0.0),
+                Point::new(0.0, 1.0),
+                Point::new(3.0, -2.0),
+            ] {
+                assert!(
+                    close(closed.apply(p), composed.apply(p), 1e-5),
+                    "sk {sk} sa {sa}"
+                );
+            }
+        }
+        // Along the x axis, a positive skew moves points below the origin to the left.
+        assert_eq!(
+            Affine::skew_axis(45.0, 0.0).apply(Point::new(0.0, 1.0)).y,
+            1.0
+        );
+        assert!(close(
+            Affine::skew_axis(45.0, 0.0).apply(Point::new(0.0, 1.0)),
+            Point::new(-1.0, 1.0),
+            1e-6
+        ));
+        assert_eq!(Affine::skew_axis(0.0, 37.0), Affine::IDENTITY);
     }
 
     #[test]
