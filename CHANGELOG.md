@@ -11,6 +11,9 @@ All notable changes to Lottier's public API are recorded here. The format follow
   exact at right angles), `Rect`, and `Path` (move, line, cubic, close; `elements()` yielding
   `PathEl`; `transform`, `extend_transformed`, `bounds`; `clear` keeps capacity) with
   `Path::push_bezier` building a sub-path from Lottie vertices (`BezierVertex`).
+- `lottier-geom`: `CubicBez` (`eval`, `deriv`, `deriv2`, `split`, `subsegment`,
+  `flatten_segments` with `MAX_FLATTEN_SEGMENTS`) and `Path::flatten(tolerance, callback)`, which
+  turns curves into lines within a given tolerance without allocating.
 - `lottier-format`: `parse_json(bytes, &LoadOptions) -> Result<Composition, Error>` and the full
   data model in `lottier_format::model`: every layer type, every shape item, text, effects, masks,
   track mattes, assets, markers, fonts, glyphs and slots; `Property<T>` (static or keyframe

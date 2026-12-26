@@ -198,7 +198,12 @@ impl Path {
     }
 
     /// Appends every element of `other`, transformed by `transform`.
+    ///
+    /// Appending an empty path changes nothing; in particular, the current sub-path stays open.
     pub fn extend_transformed(&mut self, other: &Path, transform: &Affine) {
+        if other.is_empty() {
+            return;
+        }
         // Moves do not collapse across the two paths here, so `other`'s structure is kept as is.
         self.verbs.extend_from_slice(&other.verbs);
         self.points
@@ -440,6 +445,23 @@ mod tests {
         assert!(path.is_empty());
         path.push_bezier(true, [v(3.0, 4.0, 0.0, 0.0, 0.0, 0.0)]);
         assert_eq!(els(&path), vec![PathEl::MoveTo(p(3.0, 4.0))]);
+    }
+
+    #[test]
+    fn extending_with_an_empty_path_keeps_the_sub_path_open() {
+        let mut path = Path::new();
+        path.move_to(p(5.0, 5.0));
+        path.line_to(p(10.0, 5.0));
+        path.extend_transformed(&Path::new(), &Affine::translate(100.0, 100.0));
+        path.line_to(p(10.0, 10.0));
+        assert_eq!(
+            els(&path),
+            vec![
+                PathEl::MoveTo(p(5.0, 5.0)),
+                PathEl::LineTo(p(10.0, 5.0)),
+                PathEl::LineTo(p(10.0, 10.0)),
+            ]
+        );
     }
 
     #[test]
