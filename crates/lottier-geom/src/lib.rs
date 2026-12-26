@@ -23,6 +23,7 @@ use libm as _;
 
 mod affine;
 mod cubic;
+mod dash;
 mod flatten;
 mod math;
 mod measure;
@@ -35,6 +36,7 @@ mod trim;
 
 pub use affine::Affine;
 pub use cubic::CubicBez;
+pub use dash::Dashing;
 pub use measure::PathMeasure;
 pub use path::{BezierVertex, Elements, Path, PathEl};
 pub use point::Point;

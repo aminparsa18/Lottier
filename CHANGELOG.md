@@ -25,6 +25,10 @@ All notable changes to Lottier's public API are recorded here. The format follow
   into its stroke outline (to fill with the non-zero rule), with `LineCap` (butt, round,
   square), `LineJoin` (miter, round, bevel) and a Canvas-style miter limit; the scratch buffer
   is kept between calls.
+- `lottier-geom`: `PathMeasure::dash(pattern, offset, max_dashes, out) -> Dashing`, which cuts a
+  path into the dashes of a Canvas/SVG dash pattern (odd patterns repeat, the offset wraps, the
+  pattern restarts per sub-path, zero-length dashes are dots); unusable patterns and patterns that
+  would exceed `max_dashes` append the whole path instead.
 - `lottier-format`: `parse_json(bytes, &LoadOptions) -> Result<Composition, Error>` and the full
   data model in `lottier_format::model`: every layer type, every shape item, text, effects, masks,
   track mattes, assets, markers, fonts, glyphs and slots; `Property<T>` (static or keyframe

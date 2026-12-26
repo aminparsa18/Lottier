@@ -623,8 +623,17 @@ Steps, one PR each (decided 2026-12-26). Mark a step "✅ Done" with a line on w
   NaN and nothing beyond the widest join or cap; and, with round caps and joins, the non-zero
   fill covers exactly the points within half the width of the path (checked at sample points;
   a deliberately broken inner join fails it).
-- **G6. Dasher.** Lottie dash/gap/offset semantics, with the number of dash segments bounded
-  (`LoadOptions` limit, §3.8).
+- **G6. Dasher. ✅ Done** Lottie dash/gap/offset semantics, with the number of dash segments
+  bounded (`LoadOptions` limit, §3.8). Landed: `PathMeasure::dash`. lottie-web hands dashes to
+  Canvas or SVG (every non-offset entry in file order, the `o` entry as the offset), so the rules
+  are theirs: odd patterns repeat twice, the offset wraps into one period, the pattern restarts
+  on every sub-path, a dash through a closed sub-path's start is two dashes, zero-length dashes
+  are dots (round and square caps), and an empty, all-zero, negative or non-finite pattern draws
+  a solid line. Dashes are found in one pass over the segments, and whole segments inside a dash
+  keep their points. The dash count is estimated first; over `max_dashes` the path is drawn solid
+  (as Skia gives up on huge dash counts) and `Dashing::TooManyDashes` says so. `LoadOptions`
+  only bounds pattern entries (`max_dash_segments`), so where the scene gets `max_dashes` (a new
+  `LoadOptions` field or a fixed default) is decided in M4.
 - **G7. Exit.** Our stroke outlines and tiny-skia's, both filled by tiny-skia, compared as
   coverage masks on test shapes; property tests (flattening within tolerance, trim of [0, 1]
   equals the input, stroking never gives NaN); `no_std` wasm build; mark M2 done.
