@@ -14,14 +14,15 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::live::{self, BUCKETS, Current, Display, Phase, Sample, State};
+use crate::live::{self, BUCKETS, Current, Display, Memory, Phase, Sample, State};
 use crate::stats::{self, Verdict};
 
 const HELP: &str = "\
 usage: cargo xtask bench-compare [options]
 
 Times parsing of every corpus file, per file: repeat until 30 ms and at least 5 runs, keep the
-fastest; over several rounds, keep the best per file. Follow it live from another terminal with
+fastest; over several rounds, keep the best per file. Then counts each engine's heap allocations in
+one more pass (macOS only). Follow it live from another terminal with
 `cargo xtask bench-watch`.
 
 modes:
@@ -288,6 +289,17 @@ fn run_inner(
         loads.push(live::load_average().first().copied().unwrap_or(f64::NAN));
     }
 
+    if cfg!(target_os = "macos") {
+        let lib = build_counter(root, &build, state, display)?;
+        for (col, engine) in engines.iter().enumerate() {
+            state.phase = Phase::Counting(engine.label.clone());
+            display.show(state, true);
+            let tsv = out_dir.join(format!("allocs-{}.tsv", engine.label));
+            count_allocations(engine, col, &lib, &list, &tsv, state)?;
+        }
+        log(state, display, "counted allocations".into());
+    }
+
     // Best per file, then the report.
     for (col, e) in engines.iter().enumerate() {
         let mut s = String::new();
@@ -446,8 +458,75 @@ fn time_engine(
     Ok(())
 }
 
+/// Runs one timing program with `--allocs` and the allocation counter loaded.
+fn count_allocations(
+    engine: &Engine,
+    col: usize,
+    lib: &Path,
+    list: &Path,
+    tsv: &Path,
+    state: &mut State,
+) -> Result<(), String> {
+    let out = Command::new(&engine.bin)
+        .arg(list)
+        .arg("--allocs")
+        .env("DYLD_INSERT_LIBRARIES", lib)
+        .output()
+        .map_err(|e| format!("{}: {e}", engine.bin.display()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "{} allocation count failed ({}):\n{}",
+            engine.label,
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    std::fs::write(tsv, text.as_bytes()).map_err(|e| format!("{}: {e}", tsv.display()))?;
+    let Some(counted) = state.memory.get_mut(col) else {
+        return Ok(());
+    };
+    for line in text.lines() {
+        let mut parts = line.split('\t');
+        let (Some(path), Some(_bytes), Some(ok)) = (parts.next(), parts.next(), parts.next())
+        else {
+            continue;
+        };
+        let numbers: Vec<u64> = parts.filter_map(|n| n.parse().ok()).collect();
+        if ok == "1"
+            && let [calls, asked, peak, held] = *numbers.as_slice()
+        {
+            let m = Memory {
+                calls,
+                asked,
+                peak,
+                held,
+            };
+            counted.insert(path.to_string(), m);
+        }
+    }
+    Ok(())
+}
+
 // ---------------------------------------------------------------------------------------------
 // Building the timing programs.
+
+/// The library that counts allocations (macOS).
+fn build_counter(
+    root: &Path,
+    build: &Path,
+    state: &mut State,
+    display: &mut Display,
+) -> Result<PathBuf, String> {
+    let lib = build.join("alloc-count.dylib");
+    let mut cmd = Command::new("cc");
+    cmd.args(["-O2", "-dynamiclib", "-o"])
+        .arg(&lib)
+        .arg(root.join("tools/parse-compare/alloc-count.c"));
+    state.phase = Phase::Building("allocation counter".into());
+    wait_with_display(cmd, state, display)?;
+    Ok(lib)
+}
 
 fn toml_str(p: &Path) -> String {
     let s = p
@@ -887,6 +966,7 @@ fn report(state: &State, meta: &Meta) -> String {
         }
     }
 
+    memory(&mut r, state, &s);
     noisy_files(&mut r, state, &s);
 
     if meta.ab.is_none() {
@@ -1067,6 +1147,72 @@ fn significance(r: &mut String, state: &State, s: &live::Summary) {
     }
 }
 
+/// Heap use of one parse, over the files every engine loads.
+fn memory(r: &mut String, state: &State, s: &live::Summary) {
+    if state.memory.iter().all(|m| m.is_empty()) {
+        return;
+    }
+    let _ = writeln!(
+        r,
+        "\n## Memory ({} files all load)\n\nHeap allocations of one parse per file, counted in a \
+         separate pass (tools/parse-compare/alloc-count.c). Peak: the most in use at once, with the \
+         allocator's rounding. Held: still in use when the parse returns, which is the result.\n\n\
+         | | Allocations, total | Bytes asked for, total | Allocations, median file | Peak, median \
+         file | Held, median file | Highest peak |\n|---|---:|---:|---:|---:|---:|---:|",
+        s.common.len()
+    );
+    let kb = |v: f64| format!("{:.1} KB", v / 1e3);
+    for (c, name) in state.columns.iter().enumerate() {
+        let median =
+            |f: fn(&Memory) -> u64| live::memory_median(state, c, &s.common, f).unwrap_or(f64::NAN);
+        let total = |f: fn(&Memory) -> u64| live::memory_total(state, c, &s.common, f).unwrap_or(0);
+        let highest = s
+            .common
+            .iter()
+            .filter_map(|p| state.memory.get(c)?.get(p))
+            .map(|m| m.peak)
+            .max()
+            .unwrap_or(0);
+        let _ = writeln!(
+            r,
+            "| {name} | {} | {:.1} MB | {:.0} | {} | {} | {:.1} MB |",
+            total(|m| m.calls),
+            total(|m| m.asked) as f64 / 1e6,
+            median(|m| m.calls),
+            kb(median(|m| m.peak)),
+            kb(median(|m| m.held)),
+            highest as f64 / 1e6
+        );
+    }
+    let subject = state.columns.get(state.subject).map_or("", String::as_str);
+    for (c, name) in state.columns.iter().enumerate() {
+        if c == state.subject {
+            continue;
+        }
+        let ratio = |f: fn(&Memory) -> u64| {
+            let mut v: Vec<f64> = s
+                .common
+                .iter()
+                .filter_map(|p| {
+                    let a = state.memory.get(state.subject)?.get(p)?;
+                    let b = state.memory.get(c)?.get(p)?;
+                    Some(f(a) as f64 / f(b).max(1) as f64)
+                })
+                .collect();
+            v.sort_by(f64::total_cmp);
+            let more = v.iter().filter(|&&x| x > 1.0).count();
+            (live::median(&v).unwrap_or(f64::NAN), more)
+        };
+        let (calls, calls_more) = ratio(|m| m.calls);
+        let (peak, peak_more) = ratio(|m| m.peak);
+        let _ = writeln!(
+            r,
+            "\nPer file, {subject} / {name}: allocations median {calls:.3} (more on {calls_more} \
+             files), peak median {peak:.3} (higher on {peak_more})."
+        );
+    }
+}
+
 /// Files whose runs scattered or whose rounds disagreed.
 fn noisy_files(r: &mut String, state: &State, s: &live::Summary) {
     let _ = writeln!(
@@ -1148,19 +1294,21 @@ fn summary_card(state: &State, meta: &Meta) -> Option<String> {
         if state.rounds == 1 { "" } else { "s" }
     );
     let note = if state.columns.iter().any(|c| c == "rlottie") {
-        "rlottie's time includes decoding embedded images and building its renderer tree; \
+        "rlottie's numbers include decoding embedded images and building its renderer tree; \
          tlottie reads a smaller, shape-only model."
     } else {
         ""
+    };
+    let what = if state.memory.iter().any(|m| !m.is_empty()) {
+        "parse speed and memory"
+    } else {
+        "parse speed"
     };
     let (title, subtitle) = match (&meta.ab, &meta.old_rev) {
         (Some(rev), Some(sha)) => {
             let verdict = s.versus.first().map(headline).unwrap_or_default();
             (
-                format!(
-                    "Lottier parse speed: {rev} ({}) → working tree",
-                    short_sha(sha)
-                ),
+                format!("Lottier {what}: {rev} ({}) → working tree", short_sha(sha)),
                 format!("Lower is better; relative to the old commit. {verdict}"),
             )
         }
@@ -1173,7 +1321,7 @@ fn summary_card(state: &State, meta: &Meta) -> Option<String> {
                 .map(|(_, n)| n.as_str())
                 .collect();
             (
-                format!("Lottier parse speed vs {}", others.join(" and ")),
+                format!("Lottier {what} vs {}", others.join(" and ")),
                 format!(
                     "{} Lottie files. Lower is better; bars and ratios are relative to {}.",
                     s.common.len(),

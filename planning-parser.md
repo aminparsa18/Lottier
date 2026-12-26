@@ -1,4 +1,6 @@
-# Lottier: parser optimization plan
+# Lottier: parser optimization plan ✅ Done
+
+**Done on 2026-12-26:** every exit criterion in §1 holds (D2). M2 can start.
 
 This file is the source of truth for making the Lottie parser (`lottier-format`) as fast as we
 can. [planning.md](planning.md) stays the source of truth for everything else, and it records
@@ -50,6 +52,7 @@ Per-file timing, Intel Core i5-1038NG7, macOS. Details in [docs/benchmarks.md](d
 | After B4 (reader is `parse_json`; battery, load 2-2.5) | 118.3 ms (rlottie 208.8, tlottie 158.5) | 0.971 | 1.121 |
 | After C1, C3, C6-C9 (mains, load 2.3-2.7) | 95.9 ms (rlottie 211.2, tlottie 157.6) | 0.830 | 0.962 (0.899-1.025: within noise) |
 | After C2 (mains, load 2.1-2.4) | 84.2 ms (rlottie 214.0, tlottie 158.5) | 0.716 | 0.829 (0.789-0.869) |
+| Final, second of two runs (D2; mains, quiet machine, load 1.7-2.6) | 76.9 ms (rlottie 194.2, tlottie 137.4) | 0.752 | 0.807 (0.766-0.849) |
 
 - **On main:** serde_json with hand-written visitors (D6), plus the first pass: base64 four
   characters at a time, borrowed keys, inline shape type strings, pooled shape lists, and the
@@ -365,8 +368,29 @@ model changes are approved. C8 and C1 touch only reader code and could start bef
 - **D1. simd-json (option 2):** confirm it does not fit (it needs `std`, a mutable copy of the
   input, and SIMD that wasm32 lacks by default; through serde it keeps the per-value cost), and
   drop it from D6.
+  **✅ Done (2026-12-26), rejected (PD6).** Measured with simd-json 0.19.0 (AVX2 chosen at run time)
+  on the 530 files Lottier loads, best of 5 per file: its first stage alone (copy the input, build
+  the tape; no Lottie model yet) takes 93.8 ms with buffers reused between files and 107.4 ms with
+  fresh ones. Lottier's reader walks the same files, checking all their syntax, in 70.9 ms, and its
+  whole parse in the same run took 115.5 ms. Per file the median tape is 0.47 of Lottier's whole
+  parse and the walk 0.46, so on a typical file there is nothing to gain, and on the total it loses.
 - **D2. Final measurement:** run the full three-way comparison twice, update docs/benchmarks.md,
   check the exit criteria in §1 one by one, and record the result here and in planning.md (D13).
+  **✅ Done (2026-12-26).** Before it, one more cost was cut: small files with assets no longer allocate
+  for checks they do not need (results log, docs/benchmarks.md). bench-compare now also counts heap
+  allocations and peak memory. Two runs on a quiet machine, against §1:
+  1. *Faster than both:* ✅ median 0.755 and 0.752 against rlottie, 0.815 and 0.807 against tlottie,
+     all intervals below 1; total 77 ms against 194 and 138 ms.
+  2. *No weak spot:* ✅ medians by size against rlottie 0.794, 0.720, 0.627, 0.528 (run 2). 80 and 82
+     files are over 1.5x tlottie, all through the exception: tlottie skips part of what is in them.
+     docs/benchmarks.md has the numbers.
+  3. *Nothing lost:* ✅ 530 files load and the same 1 is rejected; the last change gives the same
+     result as main on 686,056 comparisons; tests, `no_std` build and both fuzz targets (60 s) clean.
+  4. *Stop rule:* ✅ the last three attempted changes gained less than 2% each on the median: C4
+     (0.986), C4's boxed `Transform` (slower) and the asset change (0.993, within noise).
+
+  Memory: 89,202 allocations against rlottie's 191,622 and tlottie's 378,461; peak on the median file
+  22.3 KB against 31.2 and 28.0 KB.
 
 ---
 
@@ -404,6 +428,11 @@ model changes are approved. C8 and C1 touch only reader code and could start bef
 - **PD5. Rare large model records are boxed** (decided 2026-12-25; the user asked for C4 to be kept
   if it measured faster, and it did; closes P2). See C4 for the types. The cost, accepted: a
   small speed gain for a `Box` in these public fields, which reading code mostly does not notice.
+
+- **PD6. simd-json is not used** (decided 2026-12-26, D1). It would not be faster: building its tape
+  takes as long as Lottier's reader needs to walk the file on the median, and longer in total (D1).
+  It also needs `std` (version 0.19.0 has no `no_std` build), a mutable copy of the input, the
+  `simd128` target feature on wasm32 to use SIMD there, and `unsafe` code on untrusted input.
 
 ## Open decisions
 
@@ -455,6 +484,8 @@ Every attempted change, kept or reverted. Ratios are new/old; below 1 is faster.
 | 2026-12-25 | C2: keys matched as byte strings, not `str` (cycles for fixed work, on top of the row above; files under 10 KB / 10-100 KB) | | 1.03 / 1.02 | no |
 | 2026-12-25 | C4: rare large records boxed, shapes read without an `Option` copy (`--ab main`, 6 rounds, load 2.3-2.6; a first run of 3 rounds at load 2.7-4.3 gave 0.989 (0.981-0.997)) | 0.986 (0.984-0.989) | 0.970 (0.953-0.987) | yes |
 | 2026-12-25 | C4: a shape's `Transform` boxed too (cycles for fixed work, against main; files under 10 KB / 10-100 KB) | | 1.07 / 1.03 | no |
+| 2026-12-26 | Fewer allocations for assets and validation, first version (`--ab main`, mains, 3 rounds, load 2.3-2.7) | 1.002 (1.000-1.005) | 1.014 (noise) | no: files with large embedded images up to 1.2x slower (base64 decoder inlined), fixed below |
+| 2026-12-26 | The same with the base64 decoder kept out of line (`--ab main`, mains, 3 rounds, load 1.7-2.3) | 0.993 (0.978-1.008) | 0.999 (noise) | yes: 0.6-0.8x on files of about 300 bytes with an asset, the only row where the summary card had Lottier behind rlottie |
 
 Don't retry the reverted ones without a new reason: allocation and path bookkeeping are not
 where the time goes.

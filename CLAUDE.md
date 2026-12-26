@@ -10,7 +10,7 @@ rlottie, safe on untrusted input, and free of global state.
 
 **[planning.md](planning.md) is the source of truth** for goals, architecture, feature scope,
 decisions and milestones. Parser speed work has its own plan, exit criteria and results log in
-**[planning-parser.md](planning-parser.md)**, which must be finished before M2 (D13). Read the relevant section before starting work, and keep it current in
+**[planning-parser.md](planning-parser.md)**, finished on 2026-12-26 (D13), so M2 can start. Read the relevant section before starting work, and keep it current in
 the same change:
 - a finished milestone is **marked "✅ Done"** in its heading in "Milestones", not deleted;
 - an "Open decision" that gets settled moves to "Decisions" with its reason;
@@ -46,18 +46,19 @@ crates/lottier-cli      `lottier info <file> [--json]` (binary name `lottier`; s
 crates/lottier-geom     f32 geometry (empty until M2)
 crates/lottier-raster   rasterizer (empty until M3); unsafe only in src/simd.rs
 crates/lottier          public facade (empty until M4); scene evaluation will live in src/scene.rs
-xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed for
-                        now; src/bench.rs) with a live dashboard (src/live.rs), statistics
+xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed
+                        and memory for now; src/bench.rs) with a live dashboard (src/live.rs), statistics
                         (src/stats.rs) and an SVG summary card (src/svg.rs); golden is a stub
-tools/parse-compare/    timing programs for bench-compare (Lottier, rlottie, tlottie), built by the
-                        xtask outside the workspace into target/bench-compare/
+tools/parse-compare/    timing programs for bench-compare (Lottier, rlottie, tlottie) and the heap
+                        allocation counter (alloc-count.c, macOS), built by the xtask outside the
+                        workspace into target/bench-compare/
 tests/fixtures/         hand-written one-feature Lottie files (our own; no licence questions)
 corpus/manifest.toml    public animations pinned by commit + SHA-256; corpus/files/ committed (spec
                         samples), everything else downloaded into corpus/cache/ (gitignored)
 fuzz/                   cargo-fuzz targets parse (raw bytes, or a generated Lottie document when the
                         first byte is >= 0x80: src/lottie_gen.rs) and parse_json (own workspace,
                         nightly); seeds in fuzz/seeds; CI runs each for 60 s
-docs/benchmarks.md      parse-speed comparison with rlottie and tlottie (method, machine, numbers)
+docs/benchmarks.md      parse speed and memory comparison with rlottie and tlottie (method, machine, numbers)
 docs/adr/               architecture decision records
 ```
 
@@ -85,7 +86,7 @@ cargo xtask corpus                         # download + verify the corpus into c
 cargo xtask corpus --check                 # ...then parse every file: loads / rejections
 cargo bench -p lottier-format --bench parse  # divan parse speed (corpus needs the cache)
 cargo run -p lottier-cli -- info anim.json [--json]
-cargo xtask bench-compare                  # parse speed vs rlottie and tlottie (3 rounds, ~5 min);
+cargo xtask bench-compare                  # parse speed and memory vs rlottie and tlottie (~5 min);
                                            # report.md + summary.svg in out/bench-compare/<time>/
 cargo xtask bench-compare --ab main        # working tree vs a commit: keep a change only if it measures
 cargo xtask bench-watch                    # follow a running bench-compare live, in another terminal

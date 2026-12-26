@@ -7,11 +7,25 @@ scratch in Rust. It parses `.json`, `.tgs` and `.lottie` files and renders any f
 buffer you provide. It aims to be faster than rlottie, safe on untrusted input, and free of global
 state, with a C API and WebAssembly bindings.
 
-**Status: pre-alpha, nothing renders yet.** Milestone M1 (data model and parser) is in progress:
+**Status: pre-alpha, nothing renders yet.** The data model and the parser are done:
 `lottier-format` parses Lottie JSON into a validated model with a report of the features a file
-uses, and `lottier info <file>` describes a file. Rendering starts in M2–M4.
+uses, and `lottier info <file>` describes a file. Geometry (M2) is next; frames render from M4.
 
 See [planning.md](planning.md) for goals, architecture, feature scope and milestones.
+
+## Parse speed and memory
+
+On 500 public Lottie files that all three parsers load, Lottier takes 2.5x less time than
+[rlottie](https://github.com/Samsung/rlottie) in total and 1.8x less than
+[tlottie](https://github.com/dkaraush/tlottie), with 2.1x and 4.2x fewer heap allocations.
+
+![Parse time, allocations and peak memory of Lottier, rlottie and tlottie](docs/images/parse-final.svg)
+
+The three do different amounts of work: rlottie also decodes embedded images and builds its
+render tree, and tlottie reads only shapes. Not every file is faster: Lottier is slower than rlottie
+on 38 of the 500 and slower than tlottie on 172, mostly files with text, effects or images, which
+tlottie skips. Method, machine and all numbers: [docs/benchmarks.md](docs/benchmarks.md). To
+repeat it: `cargo xtask bench-compare`.
 
 ## Licence
 

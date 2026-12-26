@@ -3,7 +3,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use super::asset::RawAsset;
+use super::asset::AssetList;
 use super::layer::LayerList;
 use super::reader::{Kind, Num, Reader, Result};
 use super::text::FontList;
@@ -87,10 +87,8 @@ impl Read for RawRoot {
                         read::<Option<LayerList>>(cx, r)?.map_or_else(LayerRange::default, |l| l.0),
                     );
                 }
-                // Read straight into `Ctx::assets`.
                 "assets" => {
-                    let list: Vec<RawAsset> = read(cx, r)?;
-                    cx.assets.extend(list.into_iter().map(|a| a.0));
+                    read::<AssetList>(cx, r)?;
                 }
                 "markers" => root.markers = read(cx, r)?,
                 "fonts" => {
