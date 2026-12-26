@@ -25,12 +25,16 @@ mod affine;
 mod cubic;
 mod flatten;
 mod math;
+mod measure;
 mod path;
 mod point;
 mod rect;
+mod trim;
 
 pub use affine::Affine;
 pub use cubic::CubicBez;
+pub use measure::PathMeasure;
 pub use path::{BezierVertex, Elements, Path, PathEl};
 pub use point::Point;
 pub use rect::Rect;
+pub use trim::TrimRange;
