@@ -582,9 +582,16 @@ Steps, one PR each (decided 2026-12-26). Mark a step "✅ Done" with a line on w
   segments (kurbo's parabola approximation) wait for a benchmark showing they pay (§6). At most
   1024 segments per curve, so huge or non-finite coordinates cannot make it unbounded.
   `Path::flatten` passes elements to a callback and allocates nothing.
-- **G3. Path measuring and trimming.** Segment lengths summed in `f64`; a sub-path between two
-  distances; Lottie start/end/offset with wraparound (the per-shape and simultaneous modes
-  themselves are scene work in M5).
+- **G3. Path measuring and trimming. ✅ Done** Segment lengths summed in `f64`; a sub-path
+  between two distances; Lottie start/end/offset with wraparound (the per-shape and simultaneous
+  modes themselves are scene work in M5). Landed: `TrimRange::lottie` follows lottie-web's
+  `TrimModifier` (clamp to [0, 1], add the offset folded into one turn, swap, round to 1e-4;
+  equal is empty, 0-1 is untouched, past 1 wraps, and on a closed path the wrapped pieces join).
+  `PathMeasure` samples each curve at a count set by its shape, not its size (tolerance 1e-4 of
+  the control polygon, at most ~120 points; lottie-web always uses 200), and uses the same
+  samples to find where to cut, so lengths and cuts agree. Whole segments keep their points; a
+  sub-path stays closed only when kept whole. Property tests: trim of [0, 1] equals the input,
+  and a piece is as long as asked (within 1e-3 of the length, cusps included).
 - **G4. Shape builders.** Rectangle with roundness, ellipse and polystar, with lottie-web's point
   placement, start point and direction.
 - **G5. Stroker.** Butt/round/square caps, miter/round/bevel joins, miter limit; output is a path

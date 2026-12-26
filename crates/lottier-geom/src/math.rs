@@ -10,6 +10,10 @@ mod imp {
     pub(crate) fn sin_cos(x: f32) -> (f32, f32) {
         x.sin_cos()
     }
+
+    pub(crate) fn floor64(x: f64) -> f64 {
+        x.floor()
+    }
 }
 
 #[cfg(not(feature = "std"))]
@@ -21,6 +25,10 @@ mod imp {
     pub(crate) fn sin_cos(x: f32) -> (f32, f32) {
         libm::sincosf(x)
     }
+
+    pub(crate) fn floor64(x: f64) -> f64 {
+        libm::floor(x)
+    }
 }
 
-pub(crate) use imp::{sin_cos, sqrt};
+pub(crate) use imp::{floor64, sin_cos, sqrt};
