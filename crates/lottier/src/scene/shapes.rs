@@ -21,7 +21,7 @@
 //!   hidden group (it never tests `hd` on groups); that is not followed. A group's transform is
 //!   used even when marked hidden, as lottie-web does (After Effects cannot hide one).
 //!
-//! Not in M4: modifiers (trim, round corners, repeater, merge paths, offset, …; M5) leave paths
+//! Not yet: modifiers (trim, round corners, repeater, merge paths, offset, …; M5) leave paths
 //! unchanged, and blend modes on shape items are ignored.
 
 use alloc::vec::Vec;
@@ -34,9 +34,9 @@ use lottier_format::model::{
 use lottier_format::{Composition, LoadOptions};
 use lottier_geom::{self as geom, Affine, Path, PathMeasure, Point, StrokeStyle};
 
-use super::display::{Command, DisplayList, GradientStops, Paint};
+use super::display::{Command, DisplayList, Paint};
 use super::transform;
-use super::value::sample;
+use super::value::{sample, sample_bezier, sample_stops};
 
 /// Scratch space for building display lists, kept between frames.
 #[derive(Debug, Default)]
@@ -206,19 +206,7 @@ impl ShapeBuilder {
         match kind {
             ShapeKind::Path { path, .. } => {
                 // lottie-web ignores `d` on bezier paths (D15).
-                let b = sample(path, f);
-                let pts = cx.comp.bezier(&b);
-                let vertices = pts
-                    .vertices
-                    .iter()
-                    .zip(pts.in_tangents)
-                    .zip(pts.out_tangents)
-                    .map(|((v, i), o)| geom::BezierVertex {
-                        point: point(*v),
-                        in_tangent: point(*i),
-                        out_tangent: point(*o),
-                    });
-                self.shape.push_bezier(pts.closed, vertices);
+                sample_bezier(cx.comp, path, f, &mut self.shape);
             }
             ShapeKind::Rect {
                 position,
@@ -372,12 +360,7 @@ fn group_transform(cx: &Ctx<'_>, items: ShapeRange) -> (Affine, f32) {
 /// (conic).
 fn gradient(cx: &Ctx<'_>, g: &Gradient, list: &mut DisplayList) -> Option<Paint> {
     let f = cx.frame;
-    let value = sample(&g.stops, f);
-    let (colors, opacities) = cx.comp.gradient_stops(&value);
-    let stops = GradientStops {
-        colors: list.push_stops(colors),
-        opacities: list.push_stops(opacities),
-    };
+    let stops = sample_stops(cx.comp, &g.stops, f, list);
     let (start, end) = (point(sample(&g.start, f)), point(sample(&g.end, f)));
     match g.kind {
         GradientKind::Linear => Some(Paint::Linear { start, end, stops }),

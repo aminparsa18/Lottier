@@ -324,7 +324,7 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
-    /// Starts an object; read its keys with [`Reader::next_key`].
+    /// Starts an object; read its keys with [`Reader::next_key_only`].
     #[inline]
     pub fn begin_object(&mut self) -> Result<()> {
         if self.peek() != Some(b'{') {
@@ -346,8 +346,9 @@ impl<'a> Reader<'a> {
         Ok(key)
     }
 
-    /// As [`Reader::next_key`] but leaves the `:` to [`Reader::colon`], so the caller can put
-    /// the key on the JSON path first (a missing `:` then reports the key, as serde_json does).
+    /// As `Reader::next_key` (tests only) but leaves the `:` to [`Reader::colon`], so the
+    /// caller can put the key on the JSON path first (a missing `:` then reports the key, as
+    /// serde_json does).
     #[inline]
     pub fn next_key_only(&mut self, first: &mut bool) -> Result<Option<Cow<'a, str>>> {
         // Same checks and messages as serde_json's `MapAccess`.

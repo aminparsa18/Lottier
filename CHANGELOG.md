@@ -86,6 +86,12 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - `lottier-format`: `WarningKind::InvalidUtf8`.
 
 ### Changed
+- `lottier`: `Player::render` animates (M5.1): keyframes are interpolated as lottie-web does
+  (linear, hold, bezier and per-axis easing; points, colours, paths and gradient stops; spatial
+  tangents by arc length) and auto-oriented layers turn along their motion. Before, an animated
+  property kept its first keyframe's value at every frame.
+- `lottier-format`: `Feature::MergePaths` is documented as drawn the way lottie-web draws it:
+  ignored, the shapes painted as if the modifier were absent (planning.md D26).
 - `lottier-format`: `Direction` keeps the shape's `d` as written (`Missing`, `Clockwise`, `Two`,
   `CounterClockwise`, `Other`) instead of `Normal`/`Reversed`; `Direction::reversed_rect()` and
   `Direction::reversed()` give lottie-web's reading for rectangles and for ellipses and stars

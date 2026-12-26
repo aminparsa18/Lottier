@@ -166,7 +166,7 @@ impl Program {
             let Some(layer) = comp.layer(node.layer) else {
                 continue;
             };
-            let local = transform::matrix(&layer.transform, frame);
+            let local = transform::oriented_matrix(&layer.transform, layer.auto_orient, frame);
             let m = match node.parent.and_then(|p| world.get(p as usize)) {
                 Some(&parent) => local.then(parent),
                 None => local,

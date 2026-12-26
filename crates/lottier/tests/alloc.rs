@@ -100,3 +100,66 @@ fn a_second_render_allocates_nothing() {
     );
     assert!(first.iter().any(|&b| b != 0));
 }
+
+#[test]
+fn a_second_pass_of_an_animation_allocates_nothing() {
+    // Animated properties of every kind (planning.md M5.1): eased, per-axis, hold and spatial
+    // keyframes, auto-orient, a path morph whose vertex count changes, gradient stops, a dash
+    // offset, colours, opacities and a polystar's point count. After playing once, playing
+    // again allocates nothing.
+    let ease = r#""o":{"x":[0.333],"y":[0]},"i":{"x":[0.667],"y":[1]}"#;
+    let shape = |v: &str, n: usize| {
+        let z = vec!["[0,0]"; n].join(",");
+        format!(r#"[{{"c":true,"v":{v},"i":[{z}],"o":[{z}]}}]"#)
+    };
+    let square = shape("[[10,10],[40,10],[40,40],[10,40]]", 4);
+    let five = shape("[[25,5],[45,20],[38,45],[12,45],[5,20]]", 5);
+    let shapes = format!(
+        r#"
+      {{"ty":"gr","it":[
+        {{"ty":"sh","ks":{{"a":1,"k":[{{"t":0,"s":{square},{ease}}},{{"t":10,"s":{five},{ease}}},{{"t":20,"s":{square}}}]}}}},
+        {{"ty":"st","c":{{"a":1,"k":[{{"t":0,"s":[0,0,1,1],{ease}}},{{"t":20,"s":[1,0,0,1]}}]}},"o":{{"k":100}},
+         "w":{{"a":1,"k":[{{"t":0,"s":[1],"h":1}},{{"t":10,"s":[4],{ease}}},{{"t":20,"s":[2]}}]}},"lc":2,"lj":1,"ml":4,
+         "d":[{{"n":"d","v":{{"k":4}}}},{{"n":"g","v":{{"k":2}}}},{{"n":"o","v":{{"a":1,"k":[{{"t":0,"s":[0],{ease}}},{{"t":20,"s":[12]}}]}}}}]}},
+        {{"ty":"fl","c":{{"k":[1,0,0,1]}},"o":{{"a":1,"k":[{{"t":0,"s":[100],{ease}}},{{"t":20,"s":[30]}}]}},"r":1}},
+        {{"ty":"tr","o":{{"k":60}},"r":{{"a":1,"k":[{{"t":0,"s":[0],{ease}}},{{"t":20,"s":[90]}}]}}}}]}},
+      {{"ty":"sr","sy":1,"p":{{"k":[20,50]}},"or":{{"k":12}},"os":{{"k":0}},"ir":{{"k":5}},"is":{{"k":0}},"r":{{"k":0}},
+       "pt":{{"a":1,"k":[{{"t":0,"s":[3],{ease}}},{{"t":20,"s":[9]}}]}}}},
+      {{"ty":"gf","o":{{"k":100}},"r":1,"t":2,"s":{{"k":[32,24]}},"e":{{"k":[50,24]}},"h":{{"k":0}},"a":{{"k":0}},
+       "g":{{"p":2,"k":{{"a":1,"k":[{{"t":0,"s":[0,1,0,0,1,0,0,1],{ease}}},{{"t":20,"s":[0.3,0,1,0,0.7,1,1,0]}}]}}}}}}
+    "#
+    );
+    let position = r#"{"a":1,"k":[
+        {"t":0,"s":[10,40],"o":{"x":0.333,"y":0},"i":{"x":0.667,"y":1},"to":[0,-30],"ti":[-20,0]},
+        {"t":12,"s":[50,10],"o":{"x":[0.2,0.5],"y":[0,0]},"i":{"x":[0.8,0.5],"y":[1,1]}},
+        {"t":20,"s":[30,30]}]}"#;
+    let json = format!(
+        r##"{{"v":"5.7.4","fr":30,"ip":0,"op":21,"w":64,"h":48,"layers":[
+          {{"ty":4,"ip":0,"op":21,"st":0,"ao":1,"ks":{{"p":{position}}},"shapes":[{shapes}]}},
+          {{"ty":1,"ip":0,"op":21,"st":0,"ks":{{"o":{{"a":1,"k":[{{"t":0,"s":[20],{ease}}},{{"t":20,"s":[80]}}]}}}},
+           "sc":"#20a040","sw":64,"sh":48}}
+        ]}}"##
+    );
+    let comp = Composition::from_slice(json.as_bytes()).unwrap();
+    let mut player = Player::new(comp);
+    let mut px = vec![0_u8; 96 * 96 * 4];
+    let mut surface = Surface::new(&mut px, 96, 96, 96 * 4, PixelFormat::Rgba8Premul).unwrap();
+    // Quarter frames, so every segment is sampled inside as well as on its keyframes.
+    let frames: Vec<f32> = (0..=84).map(|i| i as f32 * 0.25).collect();
+    let mut first = Vec::new();
+    for &f in &frames {
+        player.render(f, &mut surface).unwrap();
+        first.push(surface.data().to_vec());
+    }
+    for (i, &f) in frames.iter().enumerate() {
+        let n = count(|| player.render(f, &mut surface).unwrap());
+        assert_eq!(n, 0, "allocations rendering frame {f} again");
+        assert_eq!(
+            surface.data(),
+            &first[i][..],
+            "frame {f} renders the same pixels"
+        );
+    }
+    // It moves: the first and last frames differ.
+    assert_ne!(first[0], first[frames.len() - 1]);
+}
