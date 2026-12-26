@@ -79,8 +79,10 @@ crates/lottier          public facade: Composition, Player, Error (first API, M4
                         scope and group opacity as lottie-web's SVG renderer, D24; masked_scope),
                         masks.rs (layer masks -> the list's masks, D31), display.rs
                         (backend-neutral DisplayList: Fill/Stroke/PushLayer (with an optional
-                        LayerMask)/PopLayer/PushClip/PopClip, reused path buffers); tests.rs,
-                        precomp_tests.rs, mask_tests.rs. tests/render.rs (vs the
+                        LayerMask)/PopLayer/PushClip/PopClip/PushMatte/PopMatte, reused path
+                        buffers); mod.rs draw_node puts a matted layer in its group and draws
+                        its source as the matte (D32); tests.rs, precomp_tests.rs,
+                        mask_tests.rs, matte_tests.rs. tests/render.rs (vs the
                         exact reference, sharing lottier-raster/tests/common), tests/alloc.rs
                         (counting allocator: a second render, and a second pass of an animation,
                         allocate nothing), benches/render.rs (per fixture; keyframe lookup cost);

@@ -168,6 +168,8 @@ fn shape_of(l: &DisplayList) -> String {
             Command::PopLayer => ']',
             Command::PushClip { .. } => '<',
             Command::PopClip => '>',
+            Command::PushMatte => '{',
+            Command::PopMatte { .. } => '}',
         })
         .collect()
 }

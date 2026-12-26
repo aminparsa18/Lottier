@@ -580,7 +580,7 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   in linear light. In a lottie-web luma matte of grey and primary bands over opaque white, the
   output alpha is 51, 102, 127, 153 and 204 for greys 0.2-0.8 (linear light would give 8 for
   0.2), and 54, 182 and 18 for pure red, green and blue: the CSS weights times 255.
-  (`tests/fixtures/scene-luma-matte.json`, compared once M5 draws mattes.)
+  (`tests/fixtures/scene-luma-matte.json`; compared since M5.5, at 0.0000.)
 - **D21. Golden images: lottie-web through Playwright, our own FLIP, the `png` crate** (decided
   2026-12-26, for M4). References come from lottie-web 5.13.0's SVG renderer in headless
   Chromium, driven by a Node script in `tools/golden/` (Playwright and lottie-web pinned with a
@@ -791,6 +791,35 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   - A layer that draws nothing adds no masks; a layer past `MAX_LAYER_DEPTH` draws unmasked
     (D25). When no mask can cover more than its adding masks (it starts empty and none is
     inverted), the layer is cut to their bounds.
+
+- **D32. Track mattes follow lottie-web, except where the matte source comes from, which
+  follows the spec** (decided 2026-12-26, in M5.5; sources without `td` and hidden sources
+  chosen by the project owner). Read from lottie-web 5.13.0 (`SVGRendererBase.buildItem`,
+  `SVGBaseElement.createContainerElements`/`getMatte`/`setMatte`, `RenderableDOMElement`) and
+  the spec (layers, Mattes and Hidden Layers; constants, Matte Mode):
+  - The source is the layer whose `ind` is `tp`, or else the layer just above (the model pairs
+    them, D9); a `tp` naming no layer leaves the layer unmatted.
+  - The source is drawn as it draws itself, in the same composition at the same time: its
+    transform and parents, its opacity, its masks and its range. Out of its range or at opacity
+    0 it draws nothing (lottie-web hides its element), so an alpha or luma matte hides the
+    layer and an inverted one keeps it whole.
+  - The matted layer's own group (its transform, opacity and masks) goes inside a group masked
+    by the source, which carries the layer's blend mode (`matteElement`, `setBlendMode`): the
+    display list's `PushLayer` (blend), the layer, `PushMatte`, the source, `PopMatte`,
+    `PopLayer`; the backend draws the source into a layer of its own and applies it with
+    `Canvas::pop_matte` (D20's alpha, inverted alpha, luma and inverted luma). The source's
+    blend mode is not used (in lottie-web it blends with nothing inside the mask).
+  - The spec does not define `td`, and calls `tp` "the layer used as matte": the named layer is
+    the matte whether or not it has `td`; one without `td` also draws by itself. lottie-web only
+    gives the source's element the `id` the matte refers to when it has `td`, so its matte is
+    then empty (2 counted corpus files, both Skia tests, differ for this).
+  - A hidden source (`hd`) is not drawn by itself but still mattes, as the spec says; lottie-web
+    never renders a hidden layer, so its matte is empty (no corpus file has one).
+  - A source with a matte of its own draws it, up to 4 mattes deep (`MAX_MATTE_DEPTH`); past
+    that, sources draw without theirs, so chains and cycles end. lottie-web ignores a `td`
+    layer's own `tt` (its element is not inside the masked group).
+  - A matte section never adds to the bounds of the layer it mattes. A matted layer that draws
+    nothing draws no matte.
 
 ## 8. Open decisions
 
@@ -1540,10 +1569,53 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
     0.14 px smaller in radius than lottie-web's, filled or as a mask: flattening at 0.25 px
     (D25) puts every chord inside the curve. Small files feel it most.
   Others with masks still fail on trim, repeaters or mattes.
-- **M5.5. Track mattes.** Matte commands on `Canvas::pop_matte` (D20): alpha, inverted alpha,
+- **M5.5. Track mattes.** ✅ Done. Matte commands on `Canvas::pop_matte` (D20): alpha, inverted alpha,
   luma, inverted luma, the matte source found by `tp` or as the layer above, any layer kind as
   a source (precompositions included), the source's own transform, parents and visibility.
   `scene-luma-matte` joins the manifest. Tests; golden fixtures per mode.
+  Landed (rules in D32):
+  - `scene/program.rs`: a node carries its matte (`NodeMatte`: mode and source node) and
+    whether it draws by itself; matte sources are compiled with their real kind and get
+    matrices, hidden and `td` ones included. `CompProgram::instance` gives a source's matrix
+    and opacity at a frame, or `None` out of range or transparent.
+  - `scene/mod.rs`: `draw_node` wraps a matted layer in its group and draws the source as the
+    matte (recursively, bounded by `MAX_MATTE_DEPTH`); `draw_layer` is a layer by itself.
+  - Display commands `PushMatte` / `PopMatte { mode }`; the backend pushes a layer for the
+    source and applies it with `Canvas::pop_matte`, and leaves matte sections out of the
+    matted layer's bounds.
+  - **Golden tooling fix** (`tools/golden/render.mjs`): lottie-web's `goToAndStop` counts from
+    the animation's first frame (`firstFrame = round(ip)`), so every reference of a file whose
+    `ip` is not 0 showed the wrong frame. Jobs now pass `frame − round(ip)`; the 45 references
+    of the 15 such corpus files were rendered again (our fixtures all start at 0). Alone it
+    makes `issue_1223`, `anubis` and `pr_1728` pass; `pr_1699`'s diagnosis in M5.4 holds at
+    the right frame.
+
+  Tests:
+  - 10 scene tests (`scene/matte_tests.rs`): the layer above as the source and `td` not drawn,
+    every mode, `tp`, a source without `td`, a hidden source, sources out of range or
+    transparent with each mode, a matted layer drawing nothing, where opacity, masks and the
+    blend mode go, a chain and a cycle, precompositions as the source and inside an asset.
+  - 3 pixel tests (`tests/render.rs`) against the exact coverage: alpha and inverted alpha with
+    the source's own transform, luma and inverted luma of a grey (D20), a source without `td`.
+  - `tests/alloc.rs`: every mode, a moving source leaving its range, a masked and matted
+    source, a hidden source and a precomposition source inside a precomposition, played twice,
+    allocate nothing.
+  - Deliberate breaks fail them: ignoring the source's range, not compiling hidden sources,
+    luma read as alpha, the blend mode on the inner group, an allocation in `PushMatte`.
+
+  Golden fixtures: `scene-luma-matte` (written in M4 S6) now compares at 0.0000, confirming
+  D20; `scene-matte-modes` (alpha, inverted alpha, luma) and `scene-matte-source` (`tp`, a
+  parented and masked source, a source leaving its range, a precomposition source, a matte
+  inside a precomposition) at 5 frames: all 7 frames pass, FLIP 0.0000-0.0064. Inverted luma,
+  sources without `td` and hidden sources are not in fixtures: lottie-web differs there by
+  D20 and D32.
+
+  **Corpus: 195 of 286 counted files pass (68.2%, from 62.6%).** 16 files are fixed (13 by
+  mattes, 3 by the tooling fix), none regressed. Failing files with mattes that use no feature
+  a later step adds: the two Skia tests D32 departs from (`skottie-chained-mattes`,
+  `skottie-matte-visible`), and two just over the threshold, for M5.8: `issue_1762` (0.027, a
+  glow of stacked translucent rings, error across it) and `emoji_shock` (0.027, along curved
+  outlines, like M5.4's flattening finding).
 - **M5.6. Trim paths.** In `ShapeBuilder`, with the scope lottie-web gives modifiers within
   groups (read from `SVGShapeElement.searchShapes` and `TrimModifier.js`): start, end, offset,
   simultaneous and individual modes, trims stacked on trims, on `lottier-geom`'s `TrimRange`.

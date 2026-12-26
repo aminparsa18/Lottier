@@ -89,6 +89,11 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - `lottier-format`: `WarningKind::InvalidUtf8`.
 
 ### Changed
+- `lottier`: `Player::render` draws track mattes (M5.5): alpha, inverted alpha, luma and
+  inverted luma, the source named by `tp` or the layer above, drawn with its own transform,
+  parents, opacity, masks and range (precompositions included); a source without `td` or a
+  hidden one still mattes, as the spec says (planning.md D32). Before, mattes were ignored and
+  matte sources never drew.
 - `lottier`: `Player::render` draws layer masks (M5.4): add, subtract and intersect (lighten,
   darken and difference as add, as lottie-web), mask opacity, inversion (the outside of the path,
   as the spec says), lottie-web's expansion, and animated mask paths, in the layer's space and

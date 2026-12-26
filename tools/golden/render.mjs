@@ -75,7 +75,11 @@ function show(page, job, data) {
         });
         window.anim = anim;
         const stop = () => {
-          anim.goToAndStop(frame, true);
+          // `goToAndStop` counts from the animation's first frame: lottie-web renders
+          // `frame + firstFrame`, with `firstFrame = Math.round(ip)` (`AnimationItem`). Jobs give
+          // composition frames, so take it off.
+          const first = Math.round(Number(data.ip)) || 0;
+          anim.goToAndStop(frame - first, true);
           // Two animation frames: the SVG has been laid out and painted.
           requestAnimationFrame(() => requestAnimationFrame(resolve));
         };

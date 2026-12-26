@@ -8,7 +8,7 @@ use alloc::vec::Vec;
 
 use lottier_format::Composition;
 use lottier_format::model::{
-    AssetKind, BlendMode, Color, LayerId, LayerKind, LayerRange, ShapeRange,
+    AssetKind, BlendMode, Color, LayerId, LayerKind, LayerRange, MatteMode, ShapeRange,
 };
 use lottier_geom::Affine;
 
@@ -38,10 +38,20 @@ pub(crate) enum NodeKind {
         /// `h`.
         height: f32,
     },
-    /// Draws nothing, but its transform can be a parent's: null layers, hidden layers, matte
-    /// sources, precomposition layers without a usable asset, and the kinds not drawn yet
-    /// (images in M7, text in M9; audio, cameras and data layers never draw).
+    /// Draws nothing, but its transform can be a parent's: null layers, hidden layers and
+    /// matte sources no layer uses, precomposition layers without a usable asset, and the
+    /// kinds not drawn yet (images in M7, text in M9; audio, cameras and data layers never
+    /// draw).
     None,
+}
+
+/// A layer's track matte (planning.md D20, D32).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct NodeMatte {
+    /// `tt`.
+    pub(crate) mode: MatteMode,
+    /// The matte source's index in [`CompProgram::nodes`].
+    pub(crate) source: u32,
 }
 
 /// One layer of the program's composition.
@@ -51,8 +61,13 @@ pub(crate) struct Node {
     pub(crate) layer: LayerId,
     /// The parent's index in [`CompProgram::nodes`].
     pub(crate) parent: Option<u32>,
-    /// What it draws.
+    /// What it draws, by itself or as a matte source.
     pub(crate) kind: NodeKind,
+    /// Whether it draws by itself: not hidden and not a matte source (`td`). Either kind
+    /// still draws as a matte source (D32).
+    pub(crate) drawn: bool,
+    /// Its track matte.
+    pub(crate) matte: Option<NodeMatte>,
     /// `ip`: first composition frame the layer draws.
     pub(crate) in_point: f32,
     /// `op`: composition frame where it stops drawing.
@@ -138,7 +153,8 @@ impl Program {
 pub(crate) struct CompProgram {
     /// One per layer, in file order (top first).
     pub(crate) nodes: Vec<Node>,
-    /// Nodes whose matrix a frame needs (drawn ones and their parents), parents first.
+    /// Nodes whose matrix a frame needs (drawn ones, matte sources and their parents),
+    /// parents first.
     eval_order: Vec<u32>,
     /// Nodes that draw, bottom first.
     draw_order: Vec<u32>,
@@ -155,10 +171,28 @@ impl CompProgram {
     ) -> Self {
         let layers = comp.layer_slice(root);
         let len = layers.len();
+        // The model pairs a matte with a layer of the same list, never the layer itself.
+        let matte_of = |layer: &lottier_format::model::Layer, me: usize| {
+            let m = layer.matte?;
+            let source = m.source.0.checked_sub(root.start)?;
+            ((source as usize) < len && source as usize != me).then_some(NodeMatte {
+                mode: m.mode,
+                source,
+            })
+        };
+        let mut is_source = vec![false; len];
+        for (i, layer) in layers.iter().enumerate() {
+            if let Some(slot) =
+                matte_of(layer, i).and_then(|m| is_source.get_mut(m.source as usize))
+            {
+                *slot = true;
+            }
+        }
         let nodes: Vec<Node> = layers
             .iter()
             .zip(root.ids())
-            .map(|(layer, id)| {
+            .enumerate()
+            .map(|(i, (layer, id))| {
                 // The model resolves parents within the same layer list; anything else is
                 // dropped (it cannot happen, but the program never indexes out of range).
                 let parent = layer
@@ -166,13 +200,15 @@ impl CompProgram {
                     .and_then(|p| p.0.checked_sub(root.start))
                     .filter(|&p| (p as usize) < len);
                 let drawn = !layer.hidden && !layer.is_matte_source;
+                // A hidden layer or a `td` layer still draws as a matte source (D32).
+                let used = drawn || is_source.get(i).copied().unwrap_or(false);
                 let kind = match &layer.kind {
-                    LayerKind::Shape { shapes } if drawn => NodeKind::Shape(*shapes),
+                    LayerKind::Shape { shapes } if used => NodeKind::Shape(*shapes),
                     LayerKind::Solid {
                         color,
                         width,
                         height,
-                    } if drawn => NodeKind::Solid {
+                    } if used => NodeKind::Solid {
                         color: *color,
                         width: *width,
                         height: *height,
@@ -181,7 +217,7 @@ impl CompProgram {
                         asset: Some(a),
                         width,
                         height,
-                    } if drawn => match precomp_index(comp, *a, asset_comp, queue) {
+                    } if used => match precomp_index(comp, *a, asset_comp, queue) {
                         Some(i) => NodeKind::Precomp {
                             comp: i,
                             width: *width,
@@ -195,6 +231,8 @@ impl CompProgram {
                     layer: id,
                     parent,
                     kind,
+                    drawn,
+                    matte: matte_of(layer, i),
                     in_point: layer.in_point,
                     out_point: layer.out_point,
                     blend_mode: layer.blend_mode,
@@ -207,10 +245,16 @@ impl CompProgram {
             .filter(|&i| {
                 nodes
                     .get(i as usize)
-                    .is_some_and(|n| n.kind != NodeKind::None)
+                    .is_some_and(|n| n.drawn && n.kind != NodeKind::None)
             })
             .collect();
-        let eval_order = eval_order(&nodes, &draw_order);
+        // Matte sources need their matrices too.
+        let needed: Vec<u32> = draw_order
+            .iter()
+            .copied()
+            .chain((0..len as u32).filter(|&i| is_source.get(i as usize).copied().unwrap_or(false)))
+            .collect();
+        let eval_order = eval_order(&nodes, &needed);
         Self {
             nodes,
             eval_order,
@@ -254,30 +298,39 @@ impl CompProgram {
             }
         }
         for &i in &self.draw_order {
-            let Some(node) = self.nodes.get(i as usize) else {
-                continue;
-            };
-            if !node.visible_at(frame) {
-                continue;
+            if let Some(inst) = self.instance(comp, i, frame, outer, world) {
+                out.push(inst);
             }
-            let Some(layer) = comp.layer(node.layer) else {
-                continue;
-            };
-            // A fully transparent layer draws nothing (lottie-web hides it too, with its
-            // default `hideOnTransparent`).
-            let opacity = transform::opacity(&layer.transform, frame);
-            if opacity <= 0.0 {
-                continue;
-            }
-            let Some(&m) = world.get(i as usize) else {
-                continue;
-            };
-            out.push(LayerInstance {
-                node: i,
-                matrix: m.then(outer),
-                opacity,
-            });
         }
+    }
+
+    /// Node `i` as drawn at `frame`, its matrix read from `world` (this composition's
+    /// matrices, as [`CompProgram::evaluate`] leaves them) then `outer`; `None` when it draws
+    /// nothing then: out of its range, or fully transparent (lottie-web hides it too, with its
+    /// default `hideOnTransparent`). A matte source's instance, too.
+    pub(crate) fn instance(
+        &self,
+        comp: &Composition,
+        i: u32,
+        frame: f32,
+        outer: Affine,
+        world: &[Affine],
+    ) -> Option<LayerInstance> {
+        let node = self.nodes.get(i as usize)?;
+        if !node.visible_at(frame) {
+            return None;
+        }
+        let layer = comp.layer(node.layer)?;
+        let opacity = transform::opacity(&layer.transform, frame);
+        if opacity <= 0.0 {
+            return None;
+        }
+        let &m = world.get(i as usize)?;
+        Some(LayerInstance {
+            node: i,
+            matrix: m.then(outer),
+            opacity,
+        })
     }
 }
 
