@@ -608,6 +608,27 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   margins stay empty. On 3D layers only `rz` is used. Values are divided by 100, not multiplied
   by 0.01 as lottie-web does in `f64`, so that `f32` gives the nearest value (20% is 0.2, not
   0.19999999).
+- **D24. Shape trees follow lottie-web's SVG renderer, except hidden groups** (decided
+  2026-12-26, in S2). Read from `SVGShapeElement.searchShapes` and `SVGElementsRenderer`: a
+  group's items are walked from last to first, and each paint (`fl`, `st`, `gf`, `gs`) becomes a
+  `<path>` in the `<g>` of the group that holds it, so a paint lower in the file draws on top of
+  the ones after it. A paint covers the shapes before it in its group and in the groups nested
+  there (a shape takes every paint still open when it is reached; a group's paints close when its
+  walk ends), never a sibling group after it. All the shapes one paint covers become one path
+  (`d` is their concatenation), filled or stroked once: shapes overlapping under one fill do not
+  add up and even-odd applies across them. That path is in the space of the paint's group:
+  shapes in nested groups go through those groups' transforms first (`renderPath`), and the
+  stroke is outlined there, so the paint's group and layer transforms shape the stroke. A
+  group's opacity is set on its `<g>`, a group opacity over the paints and groups inside it, not
+  over shapes inside it that a paint outside covers. Colours are written as `rgb()` of
+  `floor(c·255)` (`bmFloor`), so solid colours are rounded down to 8 bits; gradient stops are
+  not rounded (D18). Dashes: every non-offset entry in file order, the last `o` as the offset
+  (`DashProperty`). Exception: lottie-web skips hidden paints (`SVGStyleData.closed`) and hidden
+  shapes (`renderPath`) but never tests `hd` on a group, so it draws a hidden group's content;
+  the spec says a hidden item is not drawn, and the spec comes first (CLAUDE.md), so Lottier
+  skips hidden groups. A group's `tr` is used even when marked hidden, as lottie-web does. In
+  the display list an opacity scope becomes a layer only over two or more drawings or with a
+  blend mode; over one drawing the opacity is multiplied into it, which composites the same.
 
 ## 8. Open decisions
 
@@ -1003,6 +1024,25 @@ by the golden images in S5-S6.
   reused from frame to frame. Tests: display lists of small trees (paint scope, order, nested
   groups, transforms, opacity), each shape's path against `lottier-geom`'s builders, the dash
   limit.
+  Landed (rules in D24): `scene::build(comp, program, options, frame, viewport, scratch,
+  list)` fills a `DisplayList`. Its commands are `Fill` and `Stroke`, each carrying a path
+  index, a transform to surface pixels, a paint and an opacity; a stroke also carries its
+  `StrokeStyle`, and dashes are already cut. `PushLayer` (opacity, blend mode) and `PopLayer`
+  complete the set. Paints are `Solid`, `Linear` and `Radial`, with the radial highlight as
+  stored and gradient stops copied into the list. Paths go back to a free list at the next frame
+  and their buffers are reused. `scene::shapes::ShapeBuilder` walks the tree and keeps its
+  scratch path, `PathMeasure` and dash pattern between frames. Solid layers are a rectangle
+  fill. `LoadOptions::max_dashes` (D22, default 100 000). Conic gradients, which lottie-web does
+  not draw, and blend modes on shape items are ignored; modifiers wait for M5. Tests (19):
+  - paint scope and order, nested groups, sibling groups, strokes outlined in the paint's space;
+  - group and layer opacity folded or layered, nested layers, blend modes;
+  - hidden paints, shapes and groups;
+  - colours rounded down, even-odd and opacity, gradients;
+  - D15 directions for rectangles, stars and paths;
+  - the polystar and dash limits, solid layers, buffer reuse.
+
+  Two deliberate breaks fail them: a paint covering every item of its group, and opacity folded
+  over two drawings.
 - **S3. Raster backend and a first facade.** The display list drawn with `lottier-raster`:
   `Rasterizer::fill` in device space at 0.25 px, stroke outlines from `Stroker` filled non-zero,
   `Surface::fill` with the opacity, a `ColorTable` per gradient rebuilt only when its stops change,

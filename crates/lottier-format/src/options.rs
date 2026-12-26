@@ -53,6 +53,11 @@ pub struct LoadOptions {
     pub max_gradient_stops: usize,
     /// Most points of one star or polygon (`sr` `pt`). Default 10 000.
     pub max_polystar_points: u32,
+    /// Most dashes one stroke draws at render time. A dash pattern that would cut a path into
+    /// more is drawn as a solid line instead, as Skia gives up on huge dash counts (planning.md
+    /// D22). Not checked while loading: the count depends on the path's length at each frame.
+    /// Default 100 000.
+    pub max_dashes: usize,
 }
 
 impl Default for LoadOptions {
@@ -73,6 +78,7 @@ impl Default for LoadOptions {
             max_dash_segments: 64,
             max_gradient_stops: 1_024,
             max_polystar_points: 10_000,
+            max_dashes: 100_000,
         }
     }
 }

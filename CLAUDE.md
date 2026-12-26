@@ -67,7 +67,10 @@ crates/lottier          public facade (no public API yet; M4 S3 adds a first one
                         root layers in draw order, parents resolved; per frame, LayerInstances with
                         matrix and opacity), transform.rs (lottie-web's ks/tr matrix, D23),
                         viewport.rs (xMidYMid meet fit + clip), value.rs (property at a frame:
-                        the first keyframe until M5)
+                        the first keyframe until M5), shapes.rs (shape tree -> commands, paint
+                        scope and group opacity as lottie-web's SVG renderer, D24), display.rs
+                        (backend-neutral DisplayList: Fill/Stroke/PushLayer/PopLayer, reused
+                        path buffers), mod.rs build() per frame; tests.rs
 xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed
                         and memory for now; src/bench.rs) with a live dashboard (src/live.rs), statistics
                         (src/stats.rs) and an SVG summary card (src/svg.rs); golden is a stub

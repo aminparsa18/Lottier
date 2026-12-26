@@ -1,0 +1,185 @@
+//! The display list: what one frame draws, in drawing order, independent of the backend.
+//!
+//! The scene resolves everything Lottie-specific (which paths a paint covers, transforms,
+//! opacities, dashes, colour rounding); a backend only fills and strokes paths with paints and
+//! composites layers. Paths are kept in the list and their buffers reused from frame to frame.
+
+use alloc::vec::Vec;
+
+use lottier_format::model::{BlendMode, Color, FillRule};
+use lottier_geom::{Affine, Path, Point, Rect, StrokeStyle};
+
+/// A range of [`DisplayList::stops`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StopRange {
+    /// First number.
+    pub(crate) start: u32,
+    /// Count of numbers.
+    pub(crate) len: u32,
+}
+
+/// The stops of a gradient: colour stops `[offset, r, g, b]` and opacity stops
+/// `[offset, alpha]`, as stored in the file (D18: interpolated unrounded, in straight values).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct GradientStops {
+    /// Colour stops.
+    pub(crate) colors: StopRange,
+    /// Opacity stops; empty when the gradient has none.
+    pub(crate) opacities: StopRange,
+}
+
+/// How a path is painted. Points are in the same space as the path.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Paint {
+    /// One colour; alpha is always 1 (Lottie colours carry their opacity separately).
+    Solid(Color),
+    /// A linear gradient from `start` to `end`.
+    Linear {
+        /// `s`.
+        start: Point,
+        /// `e`.
+        end: Point,
+        /// The stops.
+        stops: GradientStops,
+    },
+    /// A radial gradient centred on `start`, through `end`, with lottie-web's highlight
+    /// (D18; `RadialGradient::lottie_focal` in `lottier-raster`).
+    Radial {
+        /// `s`: the centre.
+        start: Point,
+        /// `e`: a point on the circle.
+        end: Point,
+        /// `h`: highlight length, in percent.
+        highlight_length: f32,
+        /// `a`: highlight angle, in degrees.
+        highlight_angle: f32,
+        /// The stops.
+        stops: GradientStops,
+    },
+}
+
+/// One drawing command.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Command {
+    /// Fill [`DisplayList::paths`]`[path]`, mapped to surface pixels by `transform`.
+    Fill {
+        /// Index in [`DisplayList::paths`].
+        path: u32,
+        /// Path space to surface pixels.
+        transform: Affine,
+        /// Fill rule.
+        rule: FillRule,
+        /// The paint, in path space.
+        paint: Paint,
+        /// In (0, 1].
+        opacity: f32,
+    },
+    /// Stroke a path: its outline is made in path space (so the transform shapes the stroke, as
+    /// SVG strokes in the element's user space), then mapped by `transform`. Dashes are already
+    /// cut.
+    Stroke {
+        /// Index in [`DisplayList::paths`].
+        path: u32,
+        /// Path space to surface pixels.
+        transform: Affine,
+        /// Width, caps, joins and miter limit, in path units.
+        style: StrokeStyle,
+        /// The paint, in path space.
+        paint: Paint,
+        /// In (0, 1].
+        opacity: f32,
+    },
+    /// Start a layer: what follows up to the matching [`Command::PopLayer`] is drawn
+    /// offscreen, then composited with `opacity` and `blend`. Only pushed when needed: opacity
+    /// over more than one drawing, or a blend mode other than normal.
+    PushLayer {
+        /// In (0, 1].
+        opacity: f32,
+        /// How the layer blends with what is under it.
+        blend: BlendMode,
+    },
+    /// End the innermost layer.
+    PopLayer,
+}
+
+impl Command {
+    /// Whether the command draws (fills or strokes).
+    pub(crate) fn is_draw(&self) -> bool {
+        matches!(self, Self::Fill { .. } | Self::Stroke { .. })
+    }
+
+    /// Multiplies a draw's opacity by `o`; other commands are unchanged.
+    pub(crate) fn fade(&mut self, o: f32) {
+        if let Self::Fill { opacity, .. } | Self::Stroke { opacity, .. } = self {
+            *opacity *= o;
+        }
+    }
+}
+
+/// One frame's drawing.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct DisplayList {
+    /// Commands in drawing order (bottom first).
+    pub(crate) commands: Vec<Command>,
+    /// Paths that commands refer to.
+    pub(crate) paths: Vec<Path>,
+    /// Gradient stop numbers that paints refer to.
+    pub(crate) stops: Vec<f32>,
+    /// Nothing is drawn outside this rectangle, in surface pixels (the viewport's clip).
+    pub(crate) clip: Rect,
+    /// Paths of earlier frames, emptied and kept for their buffers.
+    free: Vec<Path>,
+}
+
+impl DisplayList {
+    /// Empties the list, keeping every buffer.
+    pub(crate) fn clear(&mut self, clip: Rect) {
+        self.commands.clear();
+        self.stops.clear();
+        self.clip = clip;
+        for mut p in self.paths.drain(..) {
+            p.clear();
+            self.free.push(p);
+        }
+    }
+
+    /// An empty path, reusing an old buffer when there is one.
+    pub(crate) fn take_path(&mut self) -> Path {
+        self.free.pop().unwrap_or_default()
+    }
+
+    /// Gives back a path that was not used.
+    pub(crate) fn give_back(&mut self, mut path: Path) {
+        path.clear();
+        self.free.push(path);
+    }
+
+    /// Stores `path` and returns its index.
+    pub(crate) fn push_path(&mut self, path: Path) -> u32 {
+        self.paths.push(path);
+        (self.paths.len() - 1) as u32
+    }
+
+    /// Copies `numbers` into [`DisplayList::stops`].
+    pub(crate) fn push_stops(&mut self, numbers: &[f32]) -> StopRange {
+        let start = self.stops.len() as u32;
+        self.stops.extend_from_slice(numbers);
+        StopRange {
+            start,
+            len: numbers.len() as u32,
+        }
+    }
+
+    /// The numbers of a stop range.
+    pub(crate) fn stop_numbers(&self, r: StopRange) -> &[f32] {
+        let start = r.start as usize;
+        self.stops
+            .get(start..start.saturating_add(r.len as usize))
+            .unwrap_or(&[])
+    }
+
+    /// The path a command refers to.
+    pub(crate) fn path(&self, index: u32) -> Option<&Path> {
+        self.paths.get(index as usize)
+    }
+}
