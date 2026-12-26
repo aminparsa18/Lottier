@@ -11,21 +11,27 @@
 //!   clip around it (a precomposition the size of its parent, the common case);
 //! - a gradient's 256-entry table is kept per gradient slot (the n-th gradient of the frame)
 //!   and rebuilt only when its stops change;
-//! - a layer covers the bounds of what is drawn inside it (cut to the clip), not the surface;
+//! - a layer covers the bounds of what is drawn inside it (cut to the clip, and to its mask's
+//!   reach when the mask cannot cover more), not the surface;
+//! - a layer's masks (M5.4, D31) are combined into one coverage when the layer is popped
+//!   (`Spans::combine`, D19), and the layer is composited through it;
 //! - blend modes other than normal, multiply and screen draw as normal (§4: the others are
 //!   after v1; the `FeatureReport` lists them).
 
 use alloc::vec::Vec;
 
 use lottier_format::model::{BlendMode as LottieBlend, FillRule as LottieRule};
-use lottier_geom::{Affine, Path, Point, Rect, Stroker};
+use lottier_geom::{Affine, LineCap, LineJoin, Path, Point, Rect, StrokeStyle, Stroker};
 use lottier_raster::{
     BlendMode, Canvas, Color, ColorStop, ColorTable, DEFAULT_TOLERANCE, FillRule, Layers,
     LinearGradient, MaskMode, MaskOp, OpacityStop, Paint, RadialGradient, Rasterizer, Spans,
     Surface,
 };
 
-use crate::scene::display::{Command, DisplayList, GradientStops, Paint as ScenePaint};
+use crate::scene::display::{
+    Command, DisplayList, GradientStops, LayerMask, Mask, MaskMode as SceneMaskMode,
+    Paint as ScenePaint,
+};
 
 /// A gradient table and the stops it was built from.
 #[derive(Debug, Default)]
@@ -44,6 +50,24 @@ struct ClipLevel {
     spans: Option<usize>,
     /// Bounds of what it lets through, in surface pixels.
     rect: Rect,
+}
+
+/// Buffers for building a layer's mask coverage.
+#[derive(Debug, Default)]
+struct MaskBuffers {
+    /// The coverage accumulated so far: mask `k` reads entry `k % 2` and writes the other,
+    /// so each entry sees the same sizes every frame.
+    acc: [Spans; 2],
+    /// One mask path's fill.
+    fill: Spans,
+    /// Its expansion's stroke.
+    stroke: Spans,
+    /// The fill and the stroke together.
+    shape: Spans,
+    /// The surface rectangle, for a coverage that starts full.
+    full: Path,
+    /// A mask path closed, for an erosion.
+    closed: Path,
 }
 
 /// The CPU backend: rasterizer, spans, stroker, layers and gradient tables, kept between
@@ -73,6 +97,7 @@ pub(crate) struct RasterBackend {
     tables: Vec<Table>,
     color_stops: Vec<ColorStop>,
     opacity_stops: Vec<OpacityStop>,
+    masks: MaskBuffers,
 }
 
 impl RasterBackend {
@@ -95,6 +120,7 @@ impl RasterBackend {
             tables,
             color_stops,
             opacity_stops,
+            masks,
         } = self;
         raster.set_tolerance(DEFAULT_TOLERANCE);
         let surface_rect = Rect::new(0.0, 0.0, w as f32, h as f32);
@@ -221,9 +247,12 @@ impl RasterBackend {
                         clip_stack.pop();
                     }
                 }
-                Command::PushLayer { .. } => {
+                Command::PushLayer { mask, .. } => {
                     let clip_rect = clip_stack.last().map_or(clip_rect, |l| l.rect);
-                    let bounds = layer_bounds(list, i).and_then(|b| intersect(b, clip_rect));
+                    let mut bounds = layer_bounds(list, i).and_then(|b| intersect(b, clip_rect));
+                    if let Some(reach) = mask.and_then(|m| mask_reach(list, m)) {
+                        bounds = bounds.and_then(|b| reach.and_then(|r| intersect(b, r)));
+                    }
                     // An empty layer still has to be pushed and popped; it costs nothing.
                     let bounds = bounds.unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
                     pushed.push(canvas.push_layer(Some(bounds)).is_ok());
@@ -235,12 +264,18 @@ impl RasterBackend {
                     if !was_pushed {
                         continue;
                     }
-                    let (opacity, blend) = match matching_push(list, i) {
-                        Some(Command::PushLayer { opacity, blend }) => (opacity, blend),
-                        _ => (1.0, LottieBlend::Normal),
+                    let (opacity, blend, mask) = match matching_push(list, i) {
+                        Some(Command::PushLayer {
+                            opacity,
+                            blend,
+                            mask,
+                        }) => (opacity, blend, mask),
+                        _ => (1.0, LottieBlend::Normal, None),
                     };
+                    let mask =
+                        mask.map(|m| build_mask(list, m, raster, stroker, outline, masks, w, h));
                     // Cannot fail: a layer is open.
-                    let _ = canvas.pop_layer(opacity, blend_mode(blend), None);
+                    let _ = canvas.pop_layer(opacity, blend_mode(blend), mask);
                 }
             }
         }
@@ -439,6 +474,157 @@ fn update_table(
     );
     t.table.set(color_stops, opacity_stops);
     t.built = true;
+}
+
+/// Where a layer's mask can be non-zero, in surface pixels: `Some(None)` for nowhere,
+/// `None` when it is not bounded (it starts full or has an inverted mask).
+///
+/// Subtract and intersect never add coverage, so the reach is that of the adding masks.
+fn mask_reach(list: &DisplayList, m: LayerMask) -> Option<Option<Rect>> {
+    let items = list.layer_masks(m);
+    if m.full || items.iter().any(|k| k.inverted) {
+        return None;
+    }
+    let mut reach: Option<Rect> = None;
+    for k in items.iter().filter(|k| k.mode == SceneMaskMode::Add) {
+        // A miter of the expansion's stroke reaches 4 times its half width (`k` is not
+        // inverted, so a positive distance grows the path).
+        let grow = 4.0 * expansion(k).0.max(0.0);
+        if let Some(b) = list
+            .path(k.path)
+            .and_then(|p| device_bounds(p, &k.transform, grow))
+        {
+            reach = Some(reach.map_or(b, |a| a.union(&b)));
+        }
+    }
+    Some(reach)
+}
+
+/// A mask's expansion (D31): how far its path's edge moves (in path units: positive out,
+/// negative in, applied with a stroke of twice the distance), and whether that stroke is
+/// lottie-web's, at full opacity over the fill at the mask's opacity.
+///
+/// lottie-web strokes the path at `2x` for `x > 0` with no `stroke-opacity`. For `x < 0` it
+/// erodes the path, stroked at the default 1 px, by `|x|`: the edge moves by `x + 0.5`. An
+/// inverted mask is the outside of the path in lottie-web too (the composition rectangle plus
+/// the path), so the stroke eats into the hole and the erosion widens it: the edge moves the
+/// other way.
+fn expansion(m: &Mask) -> (f32, bool) {
+    let x = m.expansion;
+    if x > 0.0 {
+        (x, true)
+    } else if x < 0.0 {
+        let e = x + 0.5;
+        (if m.inverted { -e } else { e }, false)
+    } else {
+        (0.0, false)
+    }
+}
+
+/// Combines the masks of `m` into one coverage on a `w` x `h` surface, kept in `bufs`.
+#[allow(clippy::too_many_arguments)]
+fn build_mask<'b>(
+    list: &DisplayList,
+    m: LayerMask,
+    raster: &mut Rasterizer,
+    stroker: &mut Stroker,
+    outline: &mut Path,
+    bufs: &'b mut MaskBuffers,
+    w: u32,
+    h: u32,
+) -> &'b Spans {
+    let MaskBuffers {
+        acc,
+        fill,
+        stroke,
+        shape,
+        full,
+        closed,
+    } = bufs;
+    let [a0, a1] = acc;
+    if m.full {
+        full.clear();
+        rect_path(full, Rect::new(0.0, 0.0, w as f32, h as f32));
+        raster.fill(full, &Affine::IDENTITY, FillRule::NonZero, w, h, a0);
+    } else {
+        a0.clear();
+    }
+    let items = list.layer_masks(m);
+    for (k, item) in items.iter().enumerate() {
+        let (src, dst) = if k.is_multiple_of(2) {
+            (&*a0, &mut *a1)
+        } else {
+            (&*a1, &mut *a0)
+        };
+        let path = list.path(item.path);
+        match path {
+            Some(p) => raster.fill(p, &item.transform, FillRule::NonZero, w, h, fill),
+            None => fill.clear(),
+        }
+        let (e, quirk) = expansion(item);
+        let t = item.transform;
+        let stretch = t.a.abs() + t.b.abs() + t.c.abs() + t.d.abs();
+        let (cov, opacity, inverted): (&Spans, f32, bool) =
+            if e == 0.0 || !stretch.is_finite() || stretch <= 0.0 || path.is_none() {
+                (fill, item.opacity, item.inverted)
+            } else {
+                let style = StrokeStyle {
+                    width: 2.0 * e.abs(),
+                    cap: LineCap::Butt,
+                    join: LineJoin::Miter,
+                    miter_limit: 4.0,
+                };
+                outline.clear();
+                if let Some(p) = path {
+                    // lottie-web's own stroke (`x > 0`) follows the path as written, open at
+                    // its first vertex; an erosion moves the closed outline.
+                    let p = if quirk {
+                        p
+                    } else {
+                        closed.clear();
+                        closed.extend_transformed(p, &Affine::IDENTITY);
+                        closed.close();
+                        &*closed
+                    };
+                    stroker.stroke(p, &style, DEFAULT_TOLERANCE / stretch, outline);
+                }
+                raster.fill(outline, &t, FillRule::NonZero, w, h, stroke);
+                if quirk {
+                    // The fill (or its outside) at the mask's opacity under the stroke at full
+                    // opacity: `S + F' − S·F'`.
+                    let fill_op = MaskOp {
+                        mode: MaskMode::Add,
+                        opacity: item.opacity,
+                        inverted: item.inverted,
+                    };
+                    stroke.combine(fill, fill_op, w, h, shape);
+                    (shape, 1.0, false)
+                } else {
+                    let mode = if e > 0.0 {
+                        MaskMode::Add
+                    } else {
+                        MaskMode::Subtract
+                    };
+                    fill.combine(stroke, MaskOp::new(mode), w, h, shape);
+                    (shape, item.opacity, item.inverted)
+                }
+            };
+        let op = MaskOp {
+            mode: match item.mode {
+                SceneMaskMode::Add => MaskMode::Add,
+                SceneMaskMode::Subtract => MaskMode::Subtract,
+                SceneMaskMode::Intersect => MaskMode::Intersect,
+            },
+            opacity,
+            inverted,
+        };
+        src.combine(cov, op, w, h, dst);
+    }
+    if items.len().is_multiple_of(2) {
+        a0
+    } else {
+        a1
+    }
 }
 
 /// The `PushLayer` that the `PopLayer` at `pop` closes.

@@ -177,3 +177,28 @@ level off, Chrome rounding the layer's colour down (yellow 192 x 0.8 = 153.6 sto
 Lottier rounds to nearest (154). The same fixture at opacity 100 scores 0.009, and 80% renders \
 of each renderer equal 0.8 times its own 100% render within 2.4/255 (planning.md M5.3). Scores \
 0.027."""
+
+[[case]]
+file = "tests/fixtures/scene-mask-modes.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-mask-opacity.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-mask-expansion.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-mask-anim.json"
+frames = [0, 5, 10, 15, 20]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-mask-precomp.json"
+frames = [0]
+size = [200, 200]

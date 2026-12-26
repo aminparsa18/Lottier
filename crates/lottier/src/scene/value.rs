@@ -188,10 +188,38 @@ pub(crate) fn sample_bezier(
     frame: f32,
     out: &mut Path,
 ) {
+    with_bezier(comp, property, frame, |closed, vertices| {
+        out.push_bezier(closed, vertices);
+    });
+}
+
+/// [`sample_bezier`] as lottie-web writes a mask's path (`MaskElement.drawPath`): a closed path
+/// ends with its closing segment back to the first vertex but is left open (no `Z`), which
+/// only shows where the path is stroked (a mask's expansion: butt caps at the first vertex).
+pub(crate) fn sample_mask_path(
+    comp: &Composition,
+    property: &Property<Bezier>,
+    frame: f32,
+    out: &mut Path,
+) {
+    with_bezier(comp, property, frame, |closed, vertices| {
+        let first = vertices.next();
+        let back = if closed { first } else { None };
+        out.push_bezier(false, first.into_iter().chain(vertices).chain(back));
+    });
+}
+
+/// Calls `push` with the closed flag and the vertices `property` has at `frame`.
+fn with_bezier(
+    comp: &Composition,
+    property: &Property<Bezier>,
+    frame: f32,
+    push: impl FnOnce(bool, &mut dyn Iterator<Item = BezierVertex>),
+) {
     let track = match property {
         Property::Static(b) => {
             let p = comp.bezier(b);
-            out.push_bezier(p.closed, vertices(p, p, 0.0));
+            push(p.closed, &mut vertices(p, p, 0.0));
             return;
         }
         Property::Animated(track) => track,
@@ -206,7 +234,7 @@ pub(crate) fn sample_bezier(
     };
     let key = |i: usize| comp.bezier(&track.values.get(i).copied().unwrap_or_default());
     let (pa, pb) = (key(a), key(b));
-    out.push_bezier(closed, vertices(pa, pb, t).take(len));
+    push(closed, &mut vertices(pa, pb, t).take(len));
 }
 
 /// The vertices of `a` mixed towards `b` by `t`, as long as either has one.

@@ -58,6 +58,48 @@ pub(crate) enum Paint {
     },
 }
 
+/// How a mask combines with the coverage of the masks before it (planning.md D19, D31).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MaskMode {
+    /// `A + M − A·M`: Lottie's add, and lighten, darken and difference (drawn as add, as
+    /// lottie-web does).
+    Add,
+    /// `A·(1 − M)`.
+    Subtract,
+    /// `A·M`.
+    Intersect,
+}
+
+/// One mask of a layer: a path whose coverage combines with the masks before it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Mask {
+    /// Index in [`DisplayList::paths`]; an empty path has no coverage.
+    pub(crate) path: u32,
+    /// Path space to surface pixels.
+    pub(crate) transform: Affine,
+    /// How it combines.
+    pub(crate) mode: MaskMode,
+    /// In [0, 1].
+    pub(crate) opacity: f32,
+    /// Whether it covers the outside of its path: `opacity·(1 − M)` everywhere.
+    pub(crate) inverted: bool,
+    /// lottie-web's expansion, in path units (0 for none): positive adds a stroke of twice
+    /// the amount at full opacity; negative erodes the path (D31; `backend::expansion`).
+    pub(crate) expansion: f32,
+}
+
+/// The masks of a layer: a range of [`DisplayList::masks`], combined in order.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct LayerMask {
+    /// First mask.
+    pub(crate) start: u32,
+    /// Count of masks, at least 1.
+    pub(crate) len: u32,
+    /// Whether the coverage starts full (the first mask subtracts or intersects) instead of
+    /// empty.
+    pub(crate) full: bool,
+}
+
 /// One drawing command.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Command {
@@ -90,13 +132,16 @@ pub(crate) enum Command {
         opacity: f32,
     },
     /// Start a layer: what follows up to the matching [`Command::PopLayer`] is drawn
-    /// offscreen, then composited with `opacity` and `blend`. Only pushed when needed: opacity
-    /// over more than one drawing, or a blend mode other than normal.
+    /// offscreen, then composited with `opacity` and `blend`, through `mask` when it has one.
+    /// Only pushed when needed: opacity over more than one drawing, a blend mode other than
+    /// normal, or a mask.
     PushLayer {
         /// In (0, 1].
         opacity: f32,
         /// How the layer blends with what is under it.
         blend: BlendMode,
+        /// The layer's masks, in the surface's pixels.
+        mask: Option<LayerMask>,
     },
     /// End the innermost layer.
     PopLayer,
@@ -136,6 +181,8 @@ pub(crate) struct DisplayList {
     pub(crate) paths: Vec<Path>,
     /// Gradient stop numbers that paints refer to.
     pub(crate) stops: Vec<f32>,
+    /// Masks that layers refer to.
+    pub(crate) masks: Vec<Mask>,
     /// Nothing is drawn outside this rectangle, in surface pixels (the viewport's clip).
     pub(crate) clip: Rect,
     /// Paths of earlier frames, emptied and kept for their buffers.
@@ -147,6 +194,7 @@ impl DisplayList {
     pub(crate) fn clear(&mut self, clip: Rect) {
         self.commands.clear();
         self.stops.clear();
+        self.masks.clear();
         self.clip = clip;
         // In reverse, so that `take_path` (which pops) hands each path the buffer it had last
         // frame and a steady state never grows one.
@@ -204,6 +252,14 @@ impl DisplayList {
         let start = r.start as usize;
         self.stops
             .get(start..start.saturating_add(r.len as usize))
+            .unwrap_or(&[])
+    }
+
+    /// The masks of a layer.
+    pub(crate) fn layer_masks(&self, m: LayerMask) -> &[Mask] {
+        let start = m.start as usize;
+        self.masks
+            .get(start..start.saturating_add(m.len as usize))
             .unwrap_or(&[])
     }
 

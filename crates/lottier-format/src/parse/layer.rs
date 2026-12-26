@@ -97,10 +97,12 @@ impl Read for Mask {
             expansion: Property::Static(0.0),
             feather: None,
         };
+        let mut cl: Option<bool> = None;
         fields(cx, r, |cx, r, key| {
             match key {
                 "nm" => m.name = read(cx, r)?,
                 "inv" => m.inverted = read(cx, r)?,
+                "cl" => cl = read(cx, r)?,
                 "mode" => {
                     let mode: Option<Word> = read(cx, r)?;
                     m.mode = match mode.as_ref().map(Word::as_str) {
@@ -136,6 +138,13 @@ impl Read for Mask {
             }
             Ok(())
         })?;
+        // Exporters before 4.4.18 put `cl` on the mask instead of in each path value, as they
+        // put `closed` on shape paths (lottie-web's `DataManager` copies it in).
+        if cl == Some(true) {
+            for b in m.path.values_mut() {
+                b.closed = true;
+            }
+        }
         Ok(m)
     }
 }

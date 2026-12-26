@@ -289,7 +289,8 @@ fn group_opacity_folds_into_one_drawing_and_makes_a_layer_over_two() {
         l.commands[0],
         Command::PushLayer {
             opacity: 0.5,
-            blend: BlendMode::Normal
+            blend: BlendMode::Normal,
+            mask: None,
         }
     );
     assert_eq!(opacity_of(&l.commands[1]), 1.0);
@@ -341,7 +342,8 @@ fn layer_opacity_and_blend_modes() {
         l.commands[0],
         Command::PushLayer {
             opacity: 1.0,
-            blend: BlendMode::Multiply
+            blend: BlendMode::Multiply,
+            mask: None,
         }
     );
     // A layer that draws nothing pushes nothing.

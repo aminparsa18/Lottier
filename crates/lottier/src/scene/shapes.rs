@@ -34,7 +34,7 @@ use lottier_format::model::{
 use lottier_format::{Composition, LoadOptions};
 use lottier_geom::{self as geom, Affine, Path, PathMeasure, Point, StrokeStyle};
 
-use super::display::{Command, DisplayList, Paint};
+use super::display::{Command, DisplayList, LayerMask, Paint};
 use super::transform;
 use super::value::{sample, sample_bezier, sample_stops};
 
@@ -311,15 +311,39 @@ pub(crate) fn scope(
     blend: BlendMode,
     draw: impl FnOnce(&mut DisplayList),
 ) {
+    masked_scope(
+        list,
+        opacity,
+        blend,
+        None::<fn(&mut DisplayList) -> LayerMask>,
+        draw,
+    );
+}
+
+/// [`scope`] with masks: when `mask` is given and `draw` drew something, `mask` adds the
+/// masks to the list and the group always becomes a layer composited through them (an SVG
+/// `<g mask>`: the masks multiply the group's alpha, which a single drawing's coverage only
+/// matches where the mask is 0 or 1).
+pub(crate) fn masked_scope(
+    list: &mut DisplayList,
+    opacity: f32,
+    blend: BlendMode,
+    mask: Option<impl FnOnce(&mut DisplayList) -> LayerMask>,
+    draw: impl FnOnce(&mut DisplayList),
+) {
     if opacity <= 0.0 {
         return;
     }
-    if opacity >= 1.0 && blend == BlendMode::Normal {
+    if opacity >= 1.0 && blend == BlendMode::Normal && mask.is_none() {
         draw(list);
         return;
     }
     let mark = list.commands.len();
-    list.commands.push(Command::PushLayer { opacity, blend });
+    list.commands.push(Command::PushLayer {
+        opacity,
+        blend,
+        mask: None,
+    });
     draw(list);
     let inner = list.commands.get(mark + 1..).unwrap_or(&[]);
     let draws = inner.iter().filter(|c| c.is_draw()).count();
@@ -327,6 +351,16 @@ pub(crate) fn scope(
     let layers = inner.iter().any(|c| matches!(c, Command::PushLayer { .. }));
     if draws == 0 {
         list.commands.truncate(mark);
+        return;
+    }
+    if let Some(mask) = mask {
+        let m = mask(list);
+        if let Some(Command::PushLayer { mask, .. }) = list.commands.get_mut(mark) {
+            *mask = Some(m);
+        }
+        list.commands.push(Command::PopLayer);
+    } else if opacity >= 1.0 && blend == BlendMode::Normal {
+        list.commands.remove(mark);
     } else if draws == 1 && blend == BlendMode::Normal && !layers {
         list.commands.remove(mark);
         if let Some(c) = list
@@ -418,7 +452,7 @@ pub(crate) fn color8(c: Color) -> Color {
 }
 
 /// An opacity clamped to [0, 1], NaN as 0.
-fn unit(o: f32) -> f32 {
+pub(crate) fn unit(o: f32) -> f32 {
     if o.is_nan() { 0.0 } else { o.clamp(0.0, 1.0) }
 }
 
