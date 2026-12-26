@@ -17,6 +17,10 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - `lottier-geom`: `PathMeasure` (`set_path`, `length`, `extract(from, to, out)`, `trim`) and
   `TrimRange::lottie(start, end, offset)`, which computes the part of a path a Lottie trim keeps
   as lottie-web does (clamping, offset, swap, rounding to 1e-4, wraparound).
+- `lottier-geom`: shape builders `Path::push_rect`, `Path::push_ellipse` and
+  `Path::push_polystar` (`Polystar`, `PolystarKind`), with lottie-web's start points, point
+  order, tangents and kappa (`LOTTIE_KAPPA` = 0.5519), and a `Direction` (clockwise or
+  counter-clockwise).
 - `lottier-format`: `parse_json(bytes, &LoadOptions) -> Result<Composition, Error>` and the full
   data model in `lottier_format::model`: every layer type, every shape item, text, effects, masks,
   track mattes, assets, markers, fonts, glyphs and slots; `Property<T>` (static or keyframe

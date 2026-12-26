@@ -29,6 +29,7 @@ mod measure;
 mod path;
 mod point;
 mod rect;
+mod shapes;
 mod trim;
 
 pub use affine::Affine;
@@ -37,4 +38,5 @@ pub use measure::PathMeasure;
 pub use path::{BezierVertex, Elements, Path, PathEl};
 pub use point::Point;
 pub use rect::Rect;
+pub use shapes::{Direction, LOTTIE_KAPPA, Polystar, PolystarKind};
 pub use trim::TrimRange;

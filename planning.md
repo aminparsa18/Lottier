@@ -510,6 +510,7 @@ Each has a recommendation; confirm or change before the milestone that needs it.
 | O5 | Zip and gzip | `miniz_oxide` for gzip; `zip` (deflate only) for dotLottie | M7 |
 | O6 | Text shaping | `skrifa` for glyph outlines, simple left-to-right layout first; `rustybuzz` only if complex scripts are needed | M9 |
 | O7 | Expressions engine | Skip for v1. Later candidates: `rquickjs` (fast, C dependency) or `boa` (pure Rust, slower) | M9 |
+| O10 | Shape direction `d` | lottie-web treats `d` = 2 as clockwise everywhere, and a *missing* `d` as reversed for rectangles only (`d === 1 \|\| d === 2` picks the clockwise branch); ellipses and stars treat missing as clockwise. The parser maps 2 to `Reversed` and missing to `Normal`, and cannot tell missing from 1. Recommendation: keep `d` as written in the model (`Option<u8>` or a `Missing` variant) and map it per shape in the scene as lottie-web does | M4 |
 | O8 | Default pixel format | Premultiplied RGBA8, plus BGRA8 for platforms that expect it (Windows, Android bitmaps, rlottie users) | M3 |
 
 ---
@@ -592,8 +593,14 @@ Steps, one PR each (decided 2026-12-26). Mark a step "✅ Done" with a line on w
   samples to find where to cut, so lengths and cuts agree. Whole segments keep their points; a
   sub-path stays closed only when kept whole. Property tests: trim of [0, 1] equals the input,
   and a piece is as long as asked (within 1e-3 of the length, cusps included).
-- **G4. Shape builders.** Rectangle with roundness, ellipse and polystar, with lottie-web's point
-  placement, start point and direction.
+- **G4. Shape builders. ✅ Done** Rectangle with roundness, ellipse and polystar, with
+  lottie-web's point placement, start point and direction. Landed: `Path::push_rect`,
+  `push_ellipse`, `push_polystar`, transcribed from lottie-web's `ShapeProperty.js` (its kappa is
+  0.5519, not 0.5523). Rectangles start on the right edge below the top-right corner (four
+  vertices, or eight when rounded, roundness limited to half the shorter side); ellipses start at
+  the top; stars and polygons at the outer point straight up, turned by `r`. The builders take an
+  explicit `Direction`; how the file's `d` maps to it is O10. The point count is a `u32` the
+  scene bounds with `LoadOptions::max_polystar_points`.
 - **G5. Stroker.** Butt/round/square caps, miter/round/bevel joins, miter limit; output is a path
   filled with the non-zero rule. Degenerate input (zero length, coincident points, cusps) gives
   no NaN.
