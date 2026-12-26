@@ -49,6 +49,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
 
+  golden:
+    name: golden images
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Compares with the committed lottie-web references; needs no Node (planning.md D21).
+      - run: cargo xtask golden
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: golden-report
+          path: out/golden/
+
   wasm:
     name: no_std build (wasm32)
     runs-on: ubuntu-latest

@@ -1,0 +1,21 @@
+# Golden images (planning.md §5, D21): Lottier's renders against lottie-web 5.13.0's SVG renderer.
+#
+# `cargo xtask golden` compares; `cargo xtask golden --update [names…]` renders the references
+# again into tests/golden/refs/ (needs Node: tools/golden/README.md). A case's score is the mean
+# FLIP of the two images composited over black and over white, whichever is worse (0 identical,
+# 1 opposite). A threshold above the default needs a `reason`: review the report in out/golden/
+# before raising one (planning.md §10).
+#
+# [[case]]
+# file = "tests/fixtures/<name>.json"   # from the workspace root
+# frames = [0]
+# size = [200, 200]                      # optional: the composition's size by default
+# threshold = 0.05                       # optional
+# reason = "…"                           # required with a threshold above the default
+
+default_threshold = 0.02
+
+[[case]]
+file = "tests/fixtures/scene-basic.json"
+frames = [0]
+size = [200, 200]
