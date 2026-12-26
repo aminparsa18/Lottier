@@ -1,7 +1,10 @@
 //! `lottier`: command line tool for Lottie files.
 //!
 //! `lottier info <file> [--json]` prints the canvas, timing, layer counts, assets, features
-//! used, features Lottier v1 cannot render, and warnings. `render` comes in milestone M4.
+//! used, features Lottier v1 cannot render, and warnings. `lottier render` draws one frame to a
+//! PNG (see [`render`]).
+
+mod render;
 
 use std::collections::BTreeMap;
 use std::process::ExitCode;
@@ -14,12 +17,17 @@ const USAGE: &str = "\
 usage: lottier <command> [args]
 
 commands:
-  info <file> [--json]   describe a Lottie JSON file";
+  info <file> [--json]   describe a Lottie JSON file
+  render <file> -o <out.png> [--frame N] [--size WxH] [--background COLOR]
+                         render one frame to a PNG (default: the first frame, at the
+                         composition's size, transparent background; COLOR is #rrggbb
+                         or #rrggbbaa)";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("info") => info(args.get(1..).unwrap_or(&[])),
+        Some("render") => render::run(args.get(1..).unwrap_or(&[]), USAGE),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             ExitCode::SUCCESS

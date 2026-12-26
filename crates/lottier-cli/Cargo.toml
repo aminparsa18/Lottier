@@ -1,6 +1,6 @@
 [package]
 name = "lottier-cli"
-description = "Command line tool for Lottier: inspect Lottie files"
+description = "Command line tool for Lottier: inspect Lottie files and render frames"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -12,7 +12,10 @@ name = "lottier"
 path = "src/main.rs"
 
 [dependencies]
+lottier = { path = "../lottier", version = "0.0.0" }
 lottier-format = { workspace = true, features = ["std"] }
+# PNG output for `lottier render` (planning.md D21).
+png = "0.18.1"
 serde_json = "1.0.157"
 
 [lints]

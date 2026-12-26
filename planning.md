@@ -170,7 +170,7 @@ flowchart BT
     scene -.-> format
     raster --> geom
     cli --> format
-    cli -.-> facade
+    cli --> facade
     capi -.-> facade
     wasm -.-> facade
     xtask --> format
@@ -178,8 +178,8 @@ flowchart BT
     classDef planned stroke-dasharray: 5 5
 ```
 
-Arrows point from a crate to what it depends on. `lottier-cli` and `xtask` use `lottier-format`
-directly until the facade has an API (M4).
+Arrows point from a crate to what it depends on. `lottier info` and `xtask` read files with
+`lottier-format` directly; `lottier render` uses the facade (M4 S4).
 
 ### 3.3 Data model (`lottier-format`)
 Recorded in [ADR 0002](docs/adr/0002-immutable-index-based-model.md).
@@ -1096,6 +1096,23 @@ by the golden images in S5-S6.
   COLOR] -o out.png` on the facade, with the `png` crate (D21); the premultiplied surface turned
   into straight alpha for PNG. `lottier info` stays on `lottier-format`. Tests: a render of a
   fixture read back and compared with the facade's pixels; size and argument errors.
+  Landed: `lottier render <file> -o <out.png> [--frame N] [--size WxH] [--background COLOR]`
+  in `crates/lottier-cli/src/render.rs`. The defaults are the composition's in-point, its size
+  and a transparent background; COLOR is `#rrggbb` or `#rrggbbaa`. A background is composited
+  under the premultiplied frame, rounded once. Each channel is then unpremultiplied to nearest
+  (`(c·255 + a/2) / a`; fully transparent pixels become 0), which premultiplying to nearest
+  undoes exactly. A test checks this for every alpha and every valid channel, and fails when
+  unpremultiplying truncates. The PNG is written as 8-bit RGBA with `png` 0.18 (D21); png
+  brings two versions of `miniz_oxide` (0.8 directly, 0.9 through `flate2`), which `cargo deny`
+  reports as a warning only.
+
+  Tests:
+  - the PNG of three fixtures, one letterboxed, read back and premultiplied again, equals the
+    facade's pixels byte for byte;
+  - a background makes every pixel opaque;
+  - a missing file, a bad size and a file that does not parse fail with a message naming the
+    problem;
+  - argument parsing.
 - **S5. Golden image tooling.** `tools/golden/`: a Node script (Playwright and lottie-web
   5.13.0, pinned with a lockfile) that renders a file with lottie-web's SVG renderer in headless
   Chromium at chosen frames and size, transparent background. `cargo xtask golden --update` runs
