@@ -13,8 +13,8 @@ use lottier_geom::{
     Affine, Direction, LineCap, LineJoin, Path, Point, Polystar, PolystarKind, StrokeStyle, Stroker,
 };
 use lottier_raster::{
-    Color, ColorStop, ColorTable, FillRule, LinearGradient, MaskMode, MaskOp, Paint, PixelFormat,
-    RadialGradient, Rasterizer, Spans, Surface,
+    BlendMode, Canvas, Color, ColorStop, ColorTable, FillRule, Layers, LinearGradient, MaskMode,
+    MaskOp, MatteKind, Paint, PixelFormat, RadialGradient, Rasterizer, Spans, Surface,
 };
 
 const SIZES: &[u32] = &[64, 256, 512, 1024];
@@ -218,4 +218,64 @@ fn mask_subtract_inverted(bencher: Bencher, size: u32) {
         inverted: true,
     };
     bench_mask(bencher, size, op);
+}
+
+/// A whole-surface layer (R5): cleared, an ellipse painted into it, composited at half
+/// opacity. With `matte`, a star in a second layer is used as a luma matte first.
+fn bench_layer(bencher: Bencher, size: u32, blend: BlendMode, matte: bool) {
+    let mut raster = Rasterizer::new();
+    let (mut ellipse, mut star) = (Spans::new(), Spans::new());
+    let id = Affine::IDENTITY;
+    raster.fill(
+        &scaled(&shape("ellipse"), size),
+        &id,
+        FillRule::NonZero,
+        size,
+        size,
+        &mut ellipse,
+    );
+    raster.fill(
+        &scaled(&shape("star"), size),
+        &id,
+        FillRule::NonZero,
+        size,
+        size,
+        &mut star,
+    );
+    let stride = size as usize * 4;
+    let mut buf = vec![128_u8; stride * size as usize];
+    let mut layers = Layers::new();
+    let paint = Paint::Solid(Color::new(0.9, 0.3, 0.2, 1.0));
+    let white = Paint::Solid(Color::WHITE);
+    bencher
+        .counter(ItemsCount::new(size as usize * size as usize))
+        .bench_local(|| {
+            let surface =
+                Surface::new(&mut buf, size, size, stride, PixelFormat::Rgba8Premul).unwrap();
+            let mut canvas = Canvas::new(surface, &mut layers);
+            canvas.push_layer(None).unwrap();
+            canvas.fill(&ellipse, &paint, 1.0);
+            if matte {
+                canvas.push_layer(None).unwrap();
+                canvas.fill(&star, &white, 1.0);
+                canvas.pop_matte(MatteKind::Luma).unwrap();
+            }
+            canvas.pop_layer(0.5, blend, None).unwrap();
+            canvas.finish();
+        });
+}
+
+#[divan::bench(args = SIZES)]
+fn layer_normal(bencher: Bencher, size: u32) {
+    bench_layer(bencher, size, BlendMode::Normal, false);
+}
+
+#[divan::bench(args = SIZES)]
+fn layer_multiply(bencher: Bencher, size: u32) {
+    bench_layer(bencher, size, BlendMode::Multiply, false);
+}
+
+#[divan::bench(args = SIZES)]
+fn layer_luma_matte(bencher: Bencher, size: u32) {
+    bench_layer(bencher, size, BlendMode::Normal, true);
 }

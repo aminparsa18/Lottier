@@ -47,11 +47,7 @@ impl core::error::Error for SurfaceError {}
 /// bytes apart. Checked once when made, so drawing never fails or panics.
 #[derive(Debug)]
 pub struct Surface<'a> {
-    data: &'a mut [u8],
-    width: u32,
-    height: u32,
-    stride: usize,
-    format: PixelFormat,
+    pub(crate) pixels: Pixels<'a>,
 }
 
 impl<'a> Surface<'a> {
@@ -82,59 +78,52 @@ impl<'a> Surface<'a> {
             return Err(SurfaceError::BufferTooSmall);
         }
         Ok(Self {
-            data,
-            width,
-            height,
-            stride,
-            format,
+            pixels: Pixels {
+                data,
+                x0: 0,
+                y0: 0,
+                width,
+                height,
+                stride,
+                format,
+            },
         })
     }
 
     /// Width in pixels.
     pub fn width(&self) -> u32 {
-        self.width
+        self.pixels.width
     }
 
     /// Height in pixels.
     pub fn height(&self) -> u32 {
-        self.height
+        self.pixels.height
     }
 
     /// Bytes from the start of one row to the next.
     pub fn stride(&self) -> usize {
-        self.stride
+        self.pixels.stride
     }
 
     /// The pixel format.
     pub fn format(&self) -> PixelFormat {
-        self.format
+        self.pixels.format
     }
 
     /// The buffer.
     pub fn data(&self) -> &[u8] {
-        self.data
+        self.pixels.data
     }
 
     /// The pixel at (`x`, `y`) as stored, in the surface's byte order; `None` outside.
     pub fn pixel(&self, x: u32, y: u32) -> Option<[u8; 4]> {
-        if x >= self.width {
-            return None;
-        }
-        let i = self.row_start(y)?.checked_add(x as usize * 4)?;
-        let p = self.data.get(i..i + 4)?;
-        let mut out = [0; 4];
-        out.copy_from_slice(p);
-        Some(out)
+        self.pixels.pixel(x, y)
     }
 
     /// Sets every pixel to `color` (not blended).
     pub fn clear(&mut self, color: Color) {
-        let c = self.to_surface_order(color.premul(1.0));
-        for y in 0..self.height {
-            if let Some(row) = self.row_mut(y) {
-                row.as_chunks_mut::<4>().0.fill(c.0);
-            }
-        }
+        let c = self.pixels.to_order(color.premul(1.0));
+        self.pixels.fill_all(c.0);
     }
 
     /// Paints `paint`, with `opacity` (clamped to [0, 1]; NaN paints nothing), through
@@ -143,15 +132,85 @@ impl<'a> Surface<'a> {
     /// A gradient with a singular or non-finite transform, or non-finite points, paints nothing;
     /// one of zero length or radius paints its last colour everywhere, as SVG does.
     pub fn fill(&mut self, spans: &Spans, paint: &Paint<'_>, opacity: f32) {
+        self.pixels.fill(spans, paint, opacity);
+    }
+}
+
+/// A rectangle of 4-byte pixels in a buffer: the caller's surface, or an offscreen layer that
+/// covers surface columns `x0..x0 + width` and rows `y0..y0 + height`. Spans and gradients are
+/// always in surface coordinates.
+#[derive(Debug)]
+pub(crate) struct Pixels<'a> {
+    pub(crate) data: &'a mut [u8],
+    pub(crate) x0: u32,
+    pub(crate) y0: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) stride: usize,
+    pub(crate) format: PixelFormat,
+}
+
+impl Pixels<'_> {
+    pub(crate) fn to_order(&self, c: Premul) -> Premul {
+        match self.format {
+            PixelFormat::Rgba8Premul => c,
+            PixelFormat::Bgra8Premul => c.swap_rb(),
+        }
+    }
+
+    /// Where surface row `y` starts in `data`; `None` outside.
+    fn row_start(&self, y: u32) -> Option<usize> {
+        let local = y.checked_sub(self.y0)?;
+        if local >= self.height {
+            return None;
+        }
+        self.stride.checked_mul(local as usize)
+    }
+
+    /// The pixel at surface position (`x`, `y`); `None` outside.
+    pub(crate) fn pixel(&self, x: u32, y: u32) -> Option<[u8; 4]> {
+        let local = x.checked_sub(self.x0)?;
+        if local >= self.width {
+            return None;
+        }
+        let i = self.row_start(y)?.checked_add(local as usize * 4)?;
+        let p = self.data.get(i..i + 4)?;
+        let mut out = [0; 4];
+        out.copy_from_slice(p);
+        Some(out)
+    }
+
+    /// The `width * 4` bytes of surface row `y`.
+    pub(crate) fn row_mut(&mut self, y: u32) -> Option<&mut [u8]> {
+        let start = self.row_start(y)?;
+        let end = start.checked_add(self.width as usize * 4)?;
+        self.data.get_mut(start..end)
+    }
+
+    /// Surface rows `y0..y0 + height`.
+    pub(crate) fn rows(&self) -> core::ops::Range<u32> {
+        self.y0..self.y0.saturating_add(self.height)
+    }
+
+    pub(crate) fn fill_all(&mut self, c: [u8; 4]) {
+        for y in self.rows() {
+            if let Some(row) = self.row_mut(y) {
+                row.as_chunks_mut::<4>().0.fill(c);
+            }
+        }
+    }
+
+    pub(crate) fn fill(&mut self, spans: &Spans, paint: &Paint<'_>, opacity: f32) {
+        let x0 = self.x0;
         let (shader, table) = match *paint {
             Paint::Solid(color) => {
-                let c = self.to_surface_order(color.premul(opacity));
+                let c = self.to_order(color.premul(opacity));
                 if c.0[3] == 0 {
                     return;
                 }
                 for (y, row_spans) in spans.rows() {
                     if let Some(row) = self.row_mut(y) {
-                        composite::fill_solid_row(row, row_spans, c);
+                        composite::fill_solid_row(row, x0, row_spans, c);
                     }
                 }
                 return;
@@ -169,30 +228,9 @@ impl<'a> Surface<'a> {
         }
         for (y, row_spans) in spans.rows() {
             if let Some(row) = self.row_mut(y) {
-                composite::fill_table_row(row, row_spans, y, &shader, &table);
+                composite::fill_table_row(row, x0, row_spans, y, &shader, &table);
             }
         }
-    }
-
-    fn to_surface_order(&self, c: Premul) -> Premul {
-        match self.format {
-            PixelFormat::Rgba8Premul => c,
-            PixelFormat::Bgra8Premul => c.swap_rb(),
-        }
-    }
-
-    fn row_start(&self, y: u32) -> Option<usize> {
-        if y >= self.height {
-            return None;
-        }
-        self.stride.checked_mul(y as usize)
-    }
-
-    /// The `width * 4` bytes of row `y`.
-    fn row_mut(&mut self, y: u32) -> Option<&mut [u8]> {
-        let start = self.row_start(y)?;
-        let end = start.checked_add(self.width as usize * 4)?;
-        self.data.get_mut(start..end)
     }
 }
 

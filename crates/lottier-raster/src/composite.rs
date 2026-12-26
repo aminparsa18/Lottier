@@ -44,19 +44,35 @@ fn blend_pixel(dst: &mut [u8; 4], color: Premul, c: u8) {
     }
 }
 
-/// Paints `color` through `spans` (one row) into `row`, the row's pixels, 4 bytes each.
-/// Spans past the end of the row are cut.
-pub(crate) fn fill_solid_row(row: &mut [u8], spans: &[Span], color: Premul) {
+/// The pixels of `row` (whose first pixel is surface column `x0`) that `span` covers, and the
+/// surface column of the first; `None` when the span misses the row.
+#[inline]
+pub(crate) fn span_pixels<'r>(
+    row: &'r mut [u8],
+    x0: u32,
+    span: &Span,
+) -> Option<(u32, &'r mut [[u8; 4]])> {
+    let (px, _) = row.as_chunks_mut::<4>();
+    let start = span.x.max(x0);
+    let end = span.x.saturating_add(span.len);
+    let a = (start - x0) as usize;
+    let b = (end.saturating_sub(x0) as usize).min(px.len());
+    if a >= b {
+        return None;
+    }
+    px.get_mut(a..b).map(|p| (start, p))
+}
+
+/// Paints `color` through `spans` (one row) into `row`, the row's pixels, 4 bytes each, the
+/// first at surface column `x0`. Spans outside the row are cut.
+pub(crate) fn fill_solid_row(row: &mut [u8], x0: u32, spans: &[Span], color: Premul) {
     if color.0[3] == 0 {
         return; // transparent: nothing changes (no channel is above alpha)
     }
     for span in spans {
-        let start = (span.x as usize).saturating_mul(4);
-        let end = start.saturating_add((span.len as usize).saturating_mul(4));
-        let Some(px) = row.get_mut(start..end.min(row.len())) else {
+        let Some((_, px)) = span_pixels(row, x0, span) else {
             continue;
         };
-        let (px, _) = px.as_chunks_mut::<4>();
         if span.coverage == 255 && color.0[3] == 255 {
             px.fill(color.0);
         } else {
@@ -71,6 +87,7 @@ pub(crate) fn fill_solid_row(row: &mut [u8], spans: &[Span], color: Premul) {
 /// (premultiplied, in the surface's order) at the position `shader` gives.
 pub(crate) fn fill_table_row(
     row: &mut [u8],
+    x0: u32,
     spans: &[Span],
     y: u32,
     shader: &Shader,
@@ -78,10 +95,10 @@ pub(crate) fn fill_table_row(
 ) {
     // One loop per kind of shader, so the choice is made once per row, not per pixel.
     match *shader {
-        Shader::Constant(t) => fill_table_row_with(row, spans, table, |_| t),
+        Shader::Constant(t) => fill_table_row_with(row, x0, spans, table, |_| t),
         Shader::Linear { ax, ay, c } => {
             let row_c = ay * (y as f32 + 0.5) + c;
-            fill_table_row_with(row, spans, table, |x| ax * (x as f32 + 0.5) + row_c);
+            fill_table_row_with(row, x0, spans, table, |x| ax * (x as f32 + 0.5) + row_c);
         }
         Shader::Radial {
             inv,
@@ -91,7 +108,7 @@ pub(crate) fn fill_table_row(
             k,
         } => {
             let py = y as f32 + 0.5;
-            fill_table_row_with(row, spans, table, |x| {
+            fill_table_row_with(row, x0, spans, table, |x| {
                 gradient::radial_t(inv, focal, f, c, k, x as f32 + 0.5, py)
             });
         }
@@ -101,18 +118,16 @@ pub(crate) fn fill_table_row(
 #[inline(always)]
 fn fill_table_row_with(
     row: &mut [u8],
+    x0: u32,
     spans: &[Span],
     table: &[[u8; 4]; TABLE_SIZE],
     t_at: impl Fn(u32) -> f32,
 ) {
     for span in spans {
-        let start = (span.x as usize).saturating_mul(4);
-        let end = start.saturating_add((span.len as usize).saturating_mul(4));
-        let Some(px) = row.get_mut(start..end.min(row.len())) else {
+        let Some((first, px)) = span_pixels(row, x0, span) else {
             continue;
         };
-        let (px, _) = px.as_chunks_mut::<4>();
-        for (x, p) in (span.x..).zip(px) {
+        for (x, p) in (first..).zip(px) {
             let color = table.get(table_index(t_at(x))).copied().unwrap_or_default();
             if span.coverage == 255 && color[3] == 255 {
                 *p = color;
@@ -123,9 +138,117 @@ fn fill_table_row_with(
     }
 }
 
+/// How a layer combines with what is under it (planning.md §4: normal, multiply and screen in
+/// v1). The formulas are the W3C compositing ones on premultiplied colour, then source-over.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum BlendMode {
+    /// Source-over.
+    #[default]
+    Normal,
+    /// `s·d + s·(1 − Da) + d·(1 − Sa)`: darkens.
+    Multiply,
+    /// `s + d − s·d`: lightens.
+    Screen,
+}
+
+/// One layer pixel `s` with factor `f` (opacity times mask coverage, 0..=255) onto `d`, rounded
+/// once from the exact value. With `s' = s·f/255`:
+/// - normal: `s' + d·(1 − Sa')`;
+/// - screen: `s' + d − s'·d`;
+/// - multiply: `s'·d + s'·(1 − Da) + d·(1 − Sa')`.
+///
+/// On the alpha channel all three give `Sa' + Da·(1 − Sa')`.
+#[inline]
+pub(crate) fn blend_layer_pixel(d: &mut [u8; 4], s: [u8; 4], f: u8, mode: BlendMode) {
+    let f = f as u32;
+    let sa = s[3] as u32;
+    if sa == 0 || f == 0 {
+        return; // no channel is above alpha: nothing to add, in every mode
+    }
+    if mode == BlendMode::Normal {
+        blend_pixel(d, Premul(s), f as u8);
+        return;
+    }
+    let da = d[3] as u32;
+    let inv = 65025 - sa * f;
+    for (dc, sc) in d.iter_mut().zip(s) {
+        let (sc, dv) = (sc as u32 * f, *dc as u32);
+        let n = match mode {
+            BlendMode::Screen => sc * (255 - dv.min(255)) + 65025 * dv,
+            // On the alpha channel dv = Da, which gives the source-over alpha.
+            _ => sc * (255 - da + dv) + dv * inv,
+        };
+        *dc = div65025(n).min(255) as u8;
+    }
+}
+
+/// Luma of a premultiplied pixel (so luminance times alpha), with the CSS Masking weights
+/// 0.2125, 0.7154, 0.0721 (planning.md D20), in 16-bit fixed point, rounded.
+#[inline]
+pub(crate) fn luma(r: u8, g: u8, b: u8) -> u8 {
+    ((13926 * r as u32 + 46885 * g as u32 + 4725 * b as u32 + 32768) >> 16).min(255) as u8
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layer_blends_equal_rounded_f64_formulas() {
+        let modes = [BlendMode::Normal, BlendMode::Multiply, BlendMode::Screen];
+        let pix = |c: u8, a: u8| [c.min(a), (c / 2).min(a), a.saturating_sub(c / 3), a];
+        for mode in modes {
+            for sa in (0..=255_u8).step_by(15).chain([1, 254]) {
+                for da in (0..=255_u8).step_by(17).chain([1, 254]) {
+                    for (sc, dc) in [(0, 0), (255, 255), (90, 200), (200, 37), (128, 128)] {
+                        for f in [0_u8, 1, 77, 128, 254, 255] {
+                            let (s, d0) = (pix(sc, sa), pix(dc, da));
+                            let mut d = d0;
+                            blend_layer_pixel(&mut d, s, f, mode);
+                            let k = f as f64 / 255.0;
+                            let (sa_, da_) = (s[3] as f64 * k / 255.0, d0[3] as f64 / 255.0);
+                            for ch in 0..4 {
+                                let (sv, dv) = (s[ch] as f64 * k, d0[ch] as f64);
+                                let want = match mode {
+                                    BlendMode::Normal => sv + dv * (1.0 - sa_),
+                                    BlendMode::Screen => sv + dv - sv * dv / 255.0,
+                                    BlendMode::Multiply => {
+                                        sv * dv / 255.0 + sv * (1.0 - da_) + dv * (1.0 - sa_)
+                                    }
+                                };
+                                assert_eq!(
+                                    d[ch],
+                                    want.round() as u8,
+                                    "{mode:?} s {s:?} d {d0:?} f {f} channel {ch}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn luma_matches_css_weights() {
+        let (mut off, mut n) = (0, 0);
+        for r in (0..=255_u8).step_by(3) {
+            for g in (0..=255_u8).step_by(5) {
+                for b in (0..=255_u8).step_by(7) {
+                    let want = 0.2125 * r as f64 + 0.7154 * g as f64 + 0.0721 * b as f64;
+                    let d = (luma(r, g, b) as i32 - want.round() as i32).abs();
+                    assert!(d <= 1, "{r} {g} {b}");
+                    off += d;
+                    n += 1;
+                }
+            }
+        }
+        // 16-bit weights differ from the exact ones by under 0.003 per value, so only results
+        // that close to a rounding boundary land on the other side.
+        assert!(off * 100 < n, "{off} of {n} values off by one");
+        assert_eq!(luma(255, 255, 255), 255);
+        assert_eq!(luma(0, 0, 0), 0);
+    }
 
     #[test]
     fn div255_is_exact_rounding() {
@@ -174,7 +297,7 @@ mod tests {
                 coverage: 128,
             }, // runs past the row: cut
         ];
-        fill_solid_row(&mut row, &spans, Premul([255, 0, 0, 255]));
+        fill_solid_row(&mut row, 0, &spans, Premul([255, 0, 0, 255]));
         assert_eq!(&row[0..4], &[0, 0, 0, 0]);
         assert_eq!(&row[4..12], &[255, 0, 0, 255, 255, 0, 0, 255]);
         assert_eq!(&row[12..16], &[0, 0, 0, 0]);
@@ -182,12 +305,66 @@ mod tests {
         // A span entirely past the row does nothing.
         fill_solid_row(
             &mut row,
+            0,
             &[Span {
                 x: 40,
                 len: 2,
                 coverage: 255,
             }],
             Premul([9; 4]),
+        );
+    }
+
+    #[test]
+    fn row_starting_mid_surface_cuts_spans_on_both_sides() {
+        // The row holds surface columns 10..14.
+        let mut row = [0_u8; 4 * 4];
+        let spans = [
+            Span {
+                x: 2,
+                len: 3,
+                coverage: 255,
+            }, // before the row
+            Span {
+                x: 8,
+                len: 3,
+                coverage: 255,
+            }, // ends at column 10: one pixel
+            Span {
+                x: 13,
+                len: 5,
+                coverage: 128,
+            }, // starts at the last pixel
+        ];
+        fill_solid_row(&mut row, 10, &spans, Premul([255, 0, 0, 255]));
+        assert_eq!(
+            row,
+            [255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 128]
+        );
+        let mut px = [0_u8; 8];
+        assert!(
+            span_pixels(
+                &mut px,
+                10,
+                &Span {
+                    x: 0,
+                    len: 5,
+                    coverage: 1
+                }
+            )
+            .is_none()
+        );
+        assert!(
+            span_pixels(
+                &mut px,
+                10,
+                &Span {
+                    x: 12,
+                    len: 5,
+                    coverage: 1
+                }
+            )
+            .is_none()
         );
     }
 }
