@@ -323,11 +323,17 @@ pub(crate) fn scope(
     draw(list);
     let inner = list.commands.get(mark + 1..).unwrap_or(&[]);
     let draws = inner.iter().filter(|c| c.is_draw()).count();
+    // A clip around the one drawing commutes with the opacity; a nested layer does not.
+    let layers = inner.iter().any(|c| matches!(c, Command::PushLayer { .. }));
     if draws == 0 {
         list.commands.truncate(mark);
-    } else if draws == 1 && blend == BlendMode::Normal && inner.len() == 1 {
+    } else if draws == 1 && blend == BlendMode::Normal && !layers {
         list.commands.remove(mark);
-        if let Some(c) = list.commands.get_mut(mark) {
+        if let Some(c) = list
+            .commands
+            .get_mut(mark..)
+            .and_then(|rest| rest.iter_mut().find(|c| c.is_draw()))
+        {
             c.fade(opacity);
         }
     } else {

@@ -133,9 +133,9 @@ def null_layer(ind, name, k, **extra):
     return layer
 
 
-def write(name, layers, w=100, h=100):
-    doc = {"v": "5.7.4", "fr": 30, "ip": 0, "op": 30, "w": w, "h": h, "nm": name, "ddd": 0,
-           "assets": [], "layers": layers}
+def write(name, layers, w=100, h=100, assets=(), op=30):
+    doc = {"v": "5.7.4", "fr": 30, "ip": 0, "op": op, "w": w, "h": h, "nm": name, "ddd": 0,
+           "assets": list(assets), "layers": layers}
     with open(os.path.join(OUT, f"{name}.json"), "w") as f:
         json.dump(doc, f, indent=1)
         f.write("\n")
@@ -486,5 +486,73 @@ write("scene-anim-shapes", [shape_layer(1, "shapes", [
     group("poly", [star((28, 72), 18, 0, 3, sy=2) | {"pt": frames3(3, 6, 4), "r": frames3(0, 60, 0)},
                    fill(GREEN)]),
 ])])
+
+
+# --- Precompositions and time (planning.md M5.3) --------------------------------------------------
+
+
+def precomp_layer(ind, name, ref, w, h, k=None, ip=0, op=30, st=0, sr=1, **extra):
+    layer = {"ddd": 0, "ind": ind, "ty": 0, "nm": name, "refId": ref, "w": w, "h": h, "ip": ip,
+             "op": op, "st": st, "sr": sr, "bm": 0, "ks": k or ks()}
+    layer.update(extra)
+    return layer
+
+
+def asset(id_, layers):
+    return {"id": id_, "nm": id_, "layers": layers}
+
+
+# One asset drawn twice: scaled to half at the top left, and turned with 60% opacity at the
+# bottom right with a 60 x 60 clip that cuts its content. Inside, a ring parented to a null
+# and a square larger than the clip on two sides.
+card = asset("card", [
+    shape_layer(1, "ring", [ellipse((0, 0), (40, 40)), stroke(RED, 8)], parent=3),
+    shape_layer(2, "block", [rect((60, 40), (90, 50)), fill(BLUE)]),
+    null_layer(3, "centre", ks(p=(40, 45))),
+])
+write("scene-precomp", [
+    precomp_layer(1, "small", "card", 100, 100, k=ks(p=(2, 2), s=(50, 50))),
+    precomp_layer(2, "turned", "card", 60, 60, k=ks(p=(62, 40), a=(30, 30), r=20, o=60)),
+], assets=[card])
+
+# Time: five rows drawing one asset, a bar crossing its 100 x 20 frame over inner frames 0-20
+# with a dot shown from inner frame 5 to 15. Rows: as is; started 10 frames late (st); at half
+# speed (sr 2); time-remapped from 0.6 s back to 0 over outer frames 0-20 (reversed); played
+# backwards from outer frame 20 (st 20, sr -1, as Skia's time-reverse test).
+bar = asset("bar", [
+    shape_layer(1, "bar", [rect((5, 10), (10, 16)), fill(BLUE)], op=100, k={
+        "a": prop([0, 0]), "s": prop([100, 100]), "r": prop(0), "o": prop(100),
+        "p": anim(kf(0, [0, 0]), kf(20, [90, 0], last=True)),
+    }),
+    shape_layer(2, "dot", [ellipse((96, 10), (6, 6)), fill(RED)], ip=5, op=15),
+    solid_layer(3, "track", "#e6e6e6", 100, 20, op=100),
+])
+remap = anim(kf(0, 0.6), kf(20, 0.0, last=True))
+write("scene-precomp-time", [
+    precomp_layer(1, "plain", "bar", 100, 20, k=ks(p=(0, 0))),
+    precomp_layer(2, "offset", "bar", 100, 20, k=ks(p=(0, 20)), st=10),
+    precomp_layer(3, "stretched", "bar", 100, 20, k=ks(p=(0, 40)), sr=2),
+    precomp_layer(4, "remapped", "bar", 100, 20, k=ks(p=(0, 60)), tm=remap),
+    precomp_layer(5, "reversed", "bar", 100, 20, k=ks(p=(0, 80)), st=20, sr=-1),
+], assets=[bar])
+
+# Nesting: the root draws "outer" (offset by 4 frames, turned 10°, at 80% opacity over its two
+# overlapping layers), which draws "inner" twice (one stretched 2x in time) clipped to 50 x 40,
+# whose square moves and spins with the innermost time.
+inner = asset("inner", [
+    shape_layer(1, "spin", [rect((0, 0), (24, 24)), fill(GREEN), stroke(DARK, 3)], op=100, k={
+        "a": prop([0, 0]), "s": prop([100, 100]), "o": prop(100),
+        "p": anim(kf(0, [10, 20]), kf(20, [45, 20], last=True)),
+        "r": anim(kf(0, 0), kf(20, 180, last=True)),
+    }),
+])
+outer = asset("outer", [
+    precomp_layer(1, "fast", "inner", 50, 40, k=ks(p=(0, 0)), op=100),
+    precomp_layer(2, "slow", "inner", 50, 40, k=ks(p=(20, 30)), op=100, sr=2),
+    solid_layer(3, "back", "#f0c020", 70, 70, op=100),
+])
+write("scene-precomp-nested", [
+    precomp_layer(1, "outer", "outer", 70, 70, k=ks(p=(50, 50), a=(35, 35), r=10, o=80), st=-4),
+], assets=[outer, inner])
 
 print("wrote fixtures to", os.path.normpath(OUT))

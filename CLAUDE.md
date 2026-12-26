@@ -67,15 +67,17 @@ crates/lottier-raster   rasterizer (M3 done; R1-R7 in planning.md): coverage ras
 crates/lottier          public facade: Composition, Player, Error (first API, M4 S3; final in M6);
                         backend.rs draws a DisplayList with lottier-raster (D25). Scene evaluation in
                         src/scene/ (M4 steps S1-S6, M5 steps in planning.md): program.rs (load-time
-                        compile: root layers in draw order, parents resolved; per frame,
-                        LayerInstances with matrix and opacity), transform.rs (lottie-web's ks/tr
+                        compile: one CompProgram per composition, root then each precomp asset
+                        once; layers in draw order, parents resolved; per frame, LayerInstances
+                        with matrix and opacity appended to stacks), mod.rs build() draws
+                        compositions recursively (inner_time, clips: D30), transform.rs (lottie-web's ks/tr
                         matrix, D23; auto-orient), viewport.rs (xMidYMid meet fit + clip),
                         value.rs (keyframe interpolation, D29: easing, spatial curves, paths and
                         gradient stops mixed straight into their buffers; tests in value/tests.rs),
                         shapes.rs (shape tree -> commands, paint
                         scope and group opacity as lottie-web's SVG renderer, D24), display.rs
-                        (backend-neutral DisplayList: Fill/Stroke/PushLayer/PopLayer, reused
-                        path buffers), mod.rs build() per frame; tests.rs. tests/render.rs (vs the
+                        (backend-neutral DisplayList: Fill/Stroke/PushLayer/PopLayer/PushClip/PopClip,
+                        reused path buffers); tests.rs, precomp_tests.rs. tests/render.rs (vs the
                         exact reference, sharing lottier-raster/tests/common), tests/alloc.rs
                         (counting allocator: a second render, and a second pass of an animation,
                         allocate nothing), benches/render.rs (per fixture; keyframe lookup cost);

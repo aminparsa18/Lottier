@@ -723,6 +723,35 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
     max 239), 1 or 2 steps, where a cursor would save a few nanoseconds a track: under 1% of a
     frame. M6 can revisit with corpus frames.
 
+- **D30. Precompositions and their time follow lottie-web, not the spec's time stretch**
+  (decided 2026-12-26, in M5.3; the time rule chosen by the project owner over the spec).
+  Read from lottie-web 5.13.0 (`CompElement.prepareFrame`, `SVGCompElement`,
+  `SVGBaseElement.createContainerElements`, `RenderableElement.checkLayerLimits`):
+  - The time inside a precomposition layer at outer frame `f` is `(f − st) / sr`. The spec
+    (layers.md, Time Stretch) writes `f / sr − st`, applies the stretch to the layer's own
+    properties too, and with time remapping applies the stretch first. lottie-web, After
+    Effects' meaning (`st` is an offset in the parent's frames, the stretch comes after it) and
+    Skia's `skottie-time-reverse` test (`st` 600, `sr` −2, which only plays under this rule)
+    agree on `(f − st) / sr`, so the spec is not followed. The layer's own transform and range
+    stay in the outer time, unstretched. In the corpus 6 precompositions have `sr` ≠ 1, 2 of
+    them with `st` ≠ 0; none combines `sr` with `tm`.
+  - Time remapping replaces the offset and stretch: `tm` at the outer frame (its keyframes in
+    the outer time, like the layer's other properties), in seconds, times the root's frame rate
+    (an asset's `fr` is never read); a result equal to the layer's `op` is read as `op − 1`. A
+    zero `sr` reads as 1 (lottie-web's `!sr`; the parser warns).
+  - The inner layers are evaluated in the inner time: their `ip`/`op`, keyframes and parents
+    within the asset's layer list.
+  - The content is clipped to the rectangle (0, 0, `w`, `h`) in the layer's own space (the
+    `clipPath` on the layer's `<g>`), under its matrix; a clip of no area draws nothing (in
+    lottie-web the path is then empty). The backend multiplies each drawing's coverage by the
+    clip (and the clips around it), as it does the viewport's (D25), and skips a clip that is an
+    axis-aligned rectangle holding the clip around it.
+  - Opacity and blend mode cover the content as one group (a layer when needed; folded into a
+    single drawing, clip or not, otherwise).
+  - Each asset is compiled once however many layers draw it; drawing recurses into it, bounded by
+    `LoadOptions::max_precomp_depth` at render as at load, with the instance count checked at
+    load (D10).
+
 ## 8. Open decisions
 
 Each has a recommendation; confirm or change before the milestone that needs it.
@@ -1370,14 +1399,57 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
       does not change it; not yet explained.
   - Only 3 files raise lottie-web errors. None is counted: an unused image asset with an invalid
     data URL, a footage file that times out, and a lottie-ios issue file that throws.
-- **M5.3. Precompositions and time.** Nested programs: a precomposition layer compiles its
-  asset's layers once, and each use becomes an instance with its own time, bounded by
+- **M5.3. Precompositions and time.** ✅ Done. Nested programs: a precomposition layer compiles
+  its asset's layers once, and each use becomes an instance with its own time, bounded by
   `LoadOptions::max_precomp_instances` and depth (already checked at load, D10). Time: start
   offset, time stretch, time remapping (`tm`, seconds × frame rate), the precomposition clipped
   to its `w`/`h`, a precomposition's opacity as one layer over its content, in/out points of
   inner layers in the inner time. Markers: `Composition::markers()` (name, start, duration).
   Tests: frame mapping by hand for each time feature and nested ones, the instance limit,
   clipping; golden fixtures.
+  Landed (rules in D30):
+  - `scene::Program` holds one `CompProgram` per composition: the root, then each
+    precomposition asset that a drawn layer uses, compiled once (a worklist, no recursion).
+    `NodeKind::Precomp` points at its program and carries the clip's size.
+  - `CompProgram::evaluate` appends to stacks kept in `Scratch` instead of clearing them.
+  - `scene::build` draws recursively (`draw_comp`). For each precomposition layer it computes
+    the inner time (`inner_time`), opens the layer's opacity and blend scope and a clip, and draws
+    the asset under the layer's matrix.
+  - New display commands `PushClip { path, transform }` / `PopClip`. The backend keeps a stack
+    of clip coverages, one per depth, reused from frame to frame. A clip that changes nothing
+    shares its parent's coverage.
+  - `Composition::markers()` and `Composition::marker(name)`, with `lottier::Marker`
+    re-exported.
+
+  Tests:
+  - 9 scene tests (`scene/precomp_tests.rs`):
+    - an asset compiled once for two uses;
+    - matrices through the layer and inner parents, and the clip path and its transform;
+    - what draws nothing (hidden, missing asset, no area, empty asset);
+    - opacity folded or layered, blend modes;
+    - the inner time by hand for offset, stretch, negative stretch, remapping and the `op`
+      quirk;
+    - inner ranges and keyframes in the inner time;
+    - nested times and matrices;
+    - the depth guard;
+    - the stacks unwinding and keeping their capacity.
+  - 2 pixel tests: a rotated precomposition against the exact coverage of its turned
+    rectangle, and a frame-sized one giving the same bytes as its content drawn directly.
+  - `tests/alloc.rs`: nested, rotated, remapped and stretched precompositions played twice
+    allocate nothing.
+  - Deliberate breaks fail them: the spec's time formula fails 3 scene tests, ignoring clips
+    the pixel test, emptying the clip pool the allocation test.
+
+  Golden fixtures `scene-precomp` (one asset twice, scaled and turned at 60%),
+  `scene-precomp-time` (offset, stretch, remapping and reversal side by side at 6 frames) and
+  `scene-precomp-nested` (two levels, stretched, clipped, at 80% over overlapping layers): all
+  11 frames pass. `scene-precomp-nested` has threshold 0.03 with a reason (0.027). Every flat
+  area under its 80% group is one premultiplied level off: Chrome rounds the layer's colour
+  down where Lottier rounds to nearest. At opacity 100 it scores 0.009.
+
+  **Corpus: 159 of 286 counted files pass (55.6%, from 45.5%).** Of the failing files, only one
+  uses precompositions without masks, mattes or modifiers: `lottie-ios/…/issue_1732.json` at
+  0.035, with error along a translucent rim and in gradient dithering (left for M5.8).
 - **M5.4. Masks.** New display commands for a layer's mask (coverage built with
   `Spans::combine`, D19) and the scene's mapping: modes add, subtract, intersect, lighten,
   darken, difference and none; opacity; inversion (D19 leaves lottie-web's geometric inversion

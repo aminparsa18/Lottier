@@ -100,6 +100,17 @@ pub(crate) enum Command {
     },
     /// End the innermost layer.
     PopLayer,
+    /// Clip what follows, up to the matching [`Command::PopClip`], to the inside of a path
+    /// (non-zero), mapped to surface pixels by `transform`; clips nest by intersection. A
+    /// precomposition layer's `w` x `h` rectangle (planning.md M5.3).
+    PushClip {
+        /// Index in [`DisplayList::paths`].
+        path: u32,
+        /// Path space to surface pixels.
+        transform: Affine,
+    },
+    /// End the innermost clip.
+    PopClip,
 }
 
 impl Command {

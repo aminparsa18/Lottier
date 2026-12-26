@@ -163,3 +163,50 @@ fn a_second_pass_of_an_animation_allocates_nothing() {
     // It moves: the first and last frames differ.
     assert_ne!(first[0], first[frames.len() - 1]);
 }
+
+#[test]
+fn a_second_pass_of_nested_precompositions_allocates_nothing() {
+    // Precompositions (planning.md M5.3): one asset drawn twice, one of them turned (a clip of
+    // its own) and time-remapped, the other stretched and offset, each holding another
+    // precomposition, and opacity over two drawings (a layer).
+    let ease = r#""o":{"x":[0.333],"y":[0]},"i":{"x":[0.667],"y":[1]}"#;
+    let moving = format!(
+        r##"{{"ty":1,"ip":0,"op":40,"st":0,"sc":"#3366cc","sw":20,"sh":14,
+           "ks":{{"p":{{"a":1,"k":[{{"t":0,"s":[0,0],{ease}}},{{"t":40,"s":[30,20]}}]}}}}}}"##
+    );
+    let inner = format!(
+        r##"{moving},{{"ty":1,"ip":10,"op":30,"st":0,"sc":"#cc3366","sw":10,"sh":10,"ks":{{"p":{{"k":[5,5]}}}}}}"##
+    );
+    let outer = r##"{"ty":0,"refId":"inner","w":40,"h":30,"ip":0,"op":40,"st":2,"ks":{"r":{"k":15},"o":{"k":70}}},
+        {"ty":1,"ip":0,"op":40,"st":0,"sc":"#22aa44","sw":8,"sh":8,"ks":{"p":{"k":[30,2]}}}"##;
+    let json = format!(
+        r##"{{"v":"5.7.4","fr":30,"ip":0,"op":21,"w":64,"h":48,
+          "assets":[{{"id":"outer","layers":[{outer}]}},{{"id":"inner","layers":[{inner}]}}],
+          "layers":[
+            {{"ty":0,"refId":"outer","w":50,"h":40,"ip":0,"op":21,"st":0,
+              "tm":{{"a":1,"k":[{{"t":0,"s":[1],{ease}}},{{"t":20,"s":[0]}}]}},
+              "ks":{{"p":{{"k":[8,4]}},"r":{{"k":-20}}}}}},
+            {{"ty":0,"refId":"outer","w":64,"h":48,"ip":0,"op":21,"st":-5,"sr":0.5,"ks":{{}}}}
+          ]}}"##
+    );
+    let comp = Composition::from_slice(json.as_bytes()).unwrap();
+    let mut player = Player::new(comp);
+    let mut px = vec![0_u8; 96 * 96 * 4];
+    let mut surface = Surface::new(&mut px, 96, 96, 96 * 4, PixelFormat::Rgba8Premul).unwrap();
+    let frames: Vec<f32> = (0..=80).map(|i| i as f32 * 0.25).collect();
+    let mut first = Vec::new();
+    for &f in &frames {
+        player.render(f, &mut surface).unwrap();
+        first.push(surface.data().to_vec());
+    }
+    for (i, &f) in frames.iter().enumerate() {
+        let n = count(|| player.render(f, &mut surface).unwrap());
+        assert_eq!(n, 0, "allocations rendering frame {f} again");
+        assert_eq!(
+            surface.data(),
+            &first[i][..],
+            "frame {f} renders the same pixels"
+        );
+    }
+    assert_ne!(first[0], first[frames.len() - 1]);
+}

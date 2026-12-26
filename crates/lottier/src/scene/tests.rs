@@ -156,7 +156,8 @@ fn solid_of(c: &Command) -> [f32; 3] {
     }
 }
 
-/// A short form of the command sequence: `F` fill, `S` stroke, `[` push, `]` pop.
+/// A short form of the command sequence: `F` fill, `S` stroke, `[` push, `]` pop, `<` clip,
+/// `>` end of clip.
 fn shape_of(l: &DisplayList) -> String {
     l.commands
         .iter()
@@ -165,6 +166,8 @@ fn shape_of(l: &DisplayList) -> String {
             Command::Stroke { .. } => 'S',
             Command::PushLayer { .. } => '[',
             Command::PopLayer => ']',
+            Command::PushClip { .. } => '<',
+            Command::PopClip => '>',
         })
         .collect()
 }
