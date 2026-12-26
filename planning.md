@@ -718,7 +718,7 @@ Steps, one PR each (decided 2026-12-26). Mark a step "✅ Done" with a line on w
   through the start of a closed path into one dash; the dasher now does too, and dashed
   rectangles match exactly.
 
-### M3. Rasterizer and compositing
+### M3. Rasterizer and compositing ✅ Done
 - Coverage rasterizer with sparse spans, both fill rules, band-based processing.
 - Solid fills, linear and radial gradients, premultiplied RGBA8 and BGRA8 surfaces.
 - Span mask operations; offscreen layers.
@@ -876,7 +876,7 @@ surface or layer).
   rasterizer's row summing, which pushes one span per pixel and is the next hot spot (the
   ellipse fill at 512 px is 0.43 ms, ten times its translucent paint); M6 works on those with
   the same rule: a benchmark first.
-- **R7. Exit.** Pixel tests on primitive shapes (rectangles, rounded rectangles, ellipses,
+- **R7. Exit. ✅ Done** Pixel tests on primitive shapes (rectangles, rounded rectangles, ellipses,
   stars, thin and wide strokes with every cap and join, dashes, both fill rules, shapes partly
   outside the surface, gradients, masks, layers) against the exact reference (D17): within
   1/255 where the winding stays within 0 and ±1; on overlapping outlines, error only in pixels
@@ -884,6 +884,29 @@ surface or layer).
   checked as stored, 8-bit (D18); fill-rate benchmarks (Mpixel/s for solid and gradient fills, strokes, masks and layers, at
   64, 256, 512 and 1024 px) recorded in `docs/benchmarks.md`; Miri on the non-SIMD code; `no_std`
   wasm build; mark M3 done.
+  Landed so far (`crates/lottier-raster/tests/exit.rs`): 368 fill cases (rectangles, rounded
+  rectangles and ellipses at three sizes down to under a pixel, in both directions; stars and
+  polygons, sharp and rounded; each centred, rotated, scaled and skewed, and across every edge
+  and a corner; both fill rules): every pixel within 1/255 of exact. 495 stroke cases (zigzag,
+  sharp, right and shallow turns, a curve, a circle, a rounded rectangle, a star, a triangle
+  narrower than its stroke, dashes on a circle and a line, dots, a path past every edge; widths
+  0.5 to 14 px; every cap and join): every pixel without an overlap within 1/255. Pixels holding
+  an overlap edge (D17), worst per path: 39-107/255, total coverage +0.08% to +1.84% above exact,
+  bounded in the test at 120/255 and 2.5%. Dashes that overlap each other (gaps of 1-2.5 px
+  under strokes of 6-14 px, square caps) are worse: 162/255 and +4.93%, bounded at 176/255 and
+  6%, because each dash's ends cross the next dash inside the line's boundary pixels.
+  The rest (paint, gradients, masks, layers) is checked by R2-R5's tests against the formulas
+  on stored values. Fill rates (rasterize, paint solid and gradients, masks, layers at 64-1024
+  px) are in [docs/benchmarks.md](docs/benchmarks.md#rasterizer-fill-rates-m3-2026-12-26):
+  at 512 px a filled ellipse rasterizes in 0.42 ms, paints in 0.04 ms translucent, a linear
+  gradient in 0.57 ms, a radial one in 1.3 ms; the rasterizer's per-pixel span output is the
+  first thing for M6. Miri (`cargo +nightly miri test -p lottier-raster --lib`, skipping the five
+  exhaustive arithmetic sweeps, which would take hours interpreted) passes all 32 other unit
+  tests in 15 minutes with no undefined behaviour, the SIMD equality tests included (SSE2; Miri
+  reports no AVX2, so the AVX2 versions are not interpreted). The integration tests are not run
+  under Miri: they exercise the same safe code at larger sizes, and Miri's value is mostly in
+  `simd.rs`. Miri is not in CI (15 minutes); run it after changing `simd.rs`. The `no_std` wasm
+  build passes. M3 is done (2026-12-26).
 
 The exact reference (D17), in the tests (`crates/lottier-raster/tests/common`) and in `f64`:
 each pixel row is cut into strips at every segment end and every crossing of two segments;

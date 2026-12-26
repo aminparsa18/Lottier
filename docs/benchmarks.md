@@ -1,6 +1,7 @@
 # Benchmarks
 
 **Latest parse comparison:** [the final measurement](#final-measurement-2026-12-26-d2).
+**Rasterizer fill rates (M3):** [below](#rasterizer-fill-rates-m3-2026-12-26).
 Per-file median 0.752x rlottie and 0.807x tlottie. The sections below are in the order they were
 measured.
 
@@ -684,3 +685,54 @@ Results on the machine above (commit with the benchmark, 2026-12-24):
 | `sample/largest_no_images` | 23.0 ms | 26.3 ms | 179 MB/s |
 | `sample/text_heavy` | 1.39 ms | 1.61 ms | 122 MB/s |
 | `sample/shape_heavy` | 3.59 ms | 4.03 ms | 131 MB/s |
+
+## Rasterizer fill rates (M3, 2026-12-26)
+
+M3's exit criterion "benchmarks for fill rate" (planning.md R7). Lottier alone: the comparison
+with rlottie and tlottie on whole frames comes with rendering in `cargo xtask bench-compare`
+(M6), when there is a scene to render.
+
+**Method.** `cargo bench -p lottier-raster --bench raster` (divan, 100 samples, median shown).
+Each shape fills most of a square surface of the given size; buffers (`Rasterizer`, `Spans`,
+`Layers`, the surface) are made once and reused, so every number is a steady state with no
+allocation. Rates are surface pixels per second (size² / time), not covered pixels, so rows
+compare as "how long for a frame of this size". Machine: Intel Core i5-1038NG7 (x86_64, 4 cores,
+AVX2), macOS, Rust 1.100.1, release profile (fat LTO); single-threaded. The SIMD loops used AVX2
+(R6); NEON is not measured yet.
+
+**What each row times.** "Rasterize" is `Rasterizer::fill` from a path to spans (flattening at
+0.25 px, accumulation, span output); "Paint" is `Surface::fill` of spans made once; "Mask" is
+`Spans::combine`; "Layer" is a whole-surface `push_layer`, painting an ellipse into it and
+`pop_layer` (with a star as luma matte in the last row), which includes clearing the layer.
+
+Median time per frame, and in brackets Mpixel/s of surface:
+
+| | 64 px | 256 px | 512 px | 1024 px |
+|---|---|---|---|---|
+| Rasterize: filled ellipse | 10.9 µs (375) | 117.5 µs (558) | 424.7 µs (617) | 1.65 ms (635) |
+| Rasterize: 7-point star | 8.7 µs (470) | 87.6 µs (748) | 295.6 µs (887) | 1.09 ms (962) |
+| Rasterize: stroke outline of an ellipse (width size/64) | 16.8 µs (244) | 91.1 µs (719) | 270.6 µs (969) | 1.17 ms (898) |
+| Paint: opaque solid (ellipse spans) | 1.1 µs (3,710) | 5.6 µs (11,626) | 19.7 µs (13,287) | 73.3 µs (14,303) |
+| Paint: translucent solid | 1.6 µs (2,576) | 11.7 µs (5,597) | 38.4 µs (6,830) | 130.8 µs (8,017) |
+| Paint: linear gradient | 13.2 µs (310) | 161.5 µs (406) | 569.0 µs (461) | 2.45 ms (428) |
+| Paint: radial gradient with highlight | 21.6 µs (189) | 296.2 µs (221) | 1.32 ms (198) | 5.28 ms (199) |
+| Mask: intersect (ellipse with star) | 4.2 µs (973) | 17.6 µs (3,722) | 35.4 µs (7,403) | 70.5 µs (14,884) |
+| Mask: subtract, inverted, opacity 0.8 | 4.3 µs (957) | 17.7 µs (3,698) | 37.3 µs (7,036) | 75.0 µs (13,972) |
+| Layer at opacity 1 (clear + paint + composite) | 2.7 µs (1,518) | 26.1 µs (2,511) | 107.3 µs (2,443) | 687.0 µs (1,526) |
+| Layer at opacity 0.5 | 10.9 µs (377) | 153.6 µs (427) | 665.8 µs (394) | 2.78 ms (377) |
+| Layer, multiply, opacity 0.5 | 14.1 µs (291) | 204.8 µs (320) | 817.8 µs (321) | 3.39 ms (309) |
+| Layer with a luma matte, opacity 0.5 | 19.6 µs (209) | 262.1 µs (250) | 1.02 ms (256) | 4.28 ms (245) |
+
+**Reading it.**
+- **Rasterizing is the slowest step for solid shapes:** a 512 px ellipse takes 0.42 ms to turn
+  into spans and 0.04 ms to paint translucent (0.02 ms opaque). The rasterizer adds every cell
+  of a row one by one and pushes one span per pixel, merging runs afterwards; that loop is the
+  first target for M6 (planning.md R6).
+- **Painting a solid is fast** where the SIMD loops apply (full coverage): 7-14 Gpixel/s opaque,
+  6-8 Gpixel/s translucent with AVX2. Edge pixels (partial coverage) are scalar.
+- **Gradients are 10-30x slower than solid paint** (a table lookup per pixel, a square root per
+  pixel for radial ones, all scalar).
+- **Masks cost by edges, not by area:** intersecting two shapes at 1024 px takes 70 µs, as at
+  512 px times two, since the work follows the span count.
+- **Layers below opacity 1** take the scalar blend (exact single rounding there needs 32-bit
+  intermediates): about 6x the cost of a layer at opacity 1, which takes the SIMD path.
