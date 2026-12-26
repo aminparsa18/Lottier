@@ -22,9 +22,11 @@ impl PathMeasure {
     /// and gap lengths (Lottie's `d` and `g` entries, in file order) and is repeated twice when
     /// its length is odd; `offset` (Lottie's `o`) is where in the pattern the path starts, so a
     /// positive offset moves the dashes backwards along the path. The pattern starts again at
-    /// every sub-path, and each dash is an open sub-path of its own, so a dash that runs through
-    /// the start of a closed sub-path is two dashes. A dash of zero length is a move and a line
-    /// to the same point, which the stroker draws as a dot for round and square caps.
+    /// every sub-path, and each dash is an open sub-path of its own. On a closed sub-path, a dash
+    /// that runs through the start is one dash, continued past the start point (with a join
+    /// there), as Skia draws it, and so Canvas and SVG in Chrome, which lottie-web runs on. A dash
+    /// of zero length is a move and a line to the same point, which the stroker draws as a dot
+    /// for round and square caps.
     ///
     /// An unusable pattern (empty, summing to zero, any entry negative or not finite) appends
     /// the whole path, as Canvas does. So does a pattern that would make more than `max_dashes`
@@ -97,20 +99,36 @@ impl PathMeasure {
             let mut index = first;
             let mut at = start;
             let mut remaining = first_remaining;
+            // On a closed sub-path the first dash is held back: if the last dash reaches the
+            // end, the first one continues it through the start point (Skia's rule).
+            let mut skip_first = sub.closed;
+            let mut ended_in_dash = false;
             // Each turn moves at least one pattern entry on, and a period is positive, so this
             // ends; the estimate above bounds how many dashes it emits.
             while at < end {
                 let next = at + remaining;
-                if index % 2 == 0 {
+                ended_in_dash = false;
+                if index % 2 == 0 && !skip_first {
+                    ended_in_dash = true;
                     if remaining > 0.0 {
-                        emit(segments, &mut cursor, at, next.min(end), out);
+                        emit(segments, &mut cursor, at, next.min(end), true, out);
                     } else {
                         dot(segments, &mut cursor, at, out);
                     }
                 }
+                skip_first = false;
                 at = next;
                 index = (index + 1) % len;
                 remaining = value(index);
+            }
+            if sub.closed && first % 2 == 0 {
+                let to = (start + first_remaining).min(end);
+                let mut cursor = 0;
+                if to > start {
+                    emit(segments, &mut cursor, start, to, !ended_in_dash, out);
+                } else if !ended_in_dash {
+                    dot(segments, &mut cursor, start, out);
+                }
             }
         }
         Dashing::Dashed
@@ -125,10 +143,18 @@ impl PathMeasure {
     }
 }
 
-/// Appends the part of the sub-path `segments` between absolute distances `from` and `to` as a
-/// new open sub-path. `cursor` is the index of the first segment that can still be reached;
-/// dashes come in order along the path, so the search never goes back.
-fn emit(segments: &[Segment], cursor: &mut usize, from: f64, to: f64, out: &mut Path) {
+/// Appends the part of the sub-path `segments` between absolute distances `from` and `to`: as a
+/// new open sub-path with `move_first`, else continuing `out`'s current sub-path. `cursor` is
+/// the index of the first segment that can still be reached; dashes come in order along the
+/// path, so the search never goes back.
+fn emit(
+    segments: &[Segment],
+    cursor: &mut usize,
+    from: f64,
+    to: f64,
+    move_first: bool,
+    out: &mut Path,
+) {
     // Skip segments that end before the dash starts.
     while let Some(seg) = segments.get(*cursor) {
         if seg.end() > from || *cursor + 1 == segments.len() {
@@ -149,7 +175,9 @@ fn emit(segments: &[Segment], cursor: &mut usize, from: f64, to: f64, out: &mut 
             cut(seg, from - seg.start, to - seg.start)
         };
         if !started {
-            out.move_to(start_of(&piece));
+            if move_first {
+                out.move_to(start_of(&piece));
+            }
             started = true;
         }
         match piece {
@@ -342,23 +370,39 @@ mod tests {
     }
 
     #[test]
-    fn closed_paths_are_dashed_through_the_closing_side() {
+    fn a_dash_through_the_start_of_a_closed_path_is_one_dash() {
         let mut path = Path::new();
         path.push_rect(p(5.0, 5.0), p(10.0, 10.0), 0.0, crate::Direction::Clockwise);
+        // Perimeter 40: dash 0-35, gap 35-37, dash 37-40 which runs on through the start
+        // (10, 0) into the first dash, so the corner there gets a join.
         let (_, out) = dash(&path, &[35.0, 2.0], 0.0);
-        // 35 of the 40 perimeter: three sides and half the closing one, open.
         assert_eq!(
             els(&out),
             [
-                PathEl::MoveTo(p(10.0, 0.0)),
+                PathEl::MoveTo(p(7.0, 0.0)),
+                PathEl::LineTo(p(10.0, 0.0)),
                 PathEl::LineTo(p(10.0, 10.0)),
                 PathEl::LineTo(p(0.0, 10.0)),
                 PathEl::LineTo(p(0.0, 0.0)),
                 PathEl::LineTo(p(5.0, 0.0)),
-                PathEl::MoveTo(p(7.0, 0.0)),
-                PathEl::LineTo(p(10.0, 0.0)),
             ]
         );
+        // Ending in a gap: the held-back first dash is drawn on its own.
+        let (_, out) = dash(&path, &[15.0, 5.0], 0.0);
+        assert_eq!(
+            els(&out),
+            [
+                PathEl::MoveTo(p(0.0, 10.0)),
+                PathEl::LineTo(p(0.0, 0.0)),
+                PathEl::LineTo(p(5.0, 0.0)),
+                PathEl::MoveTo(p(10.0, 0.0)),
+                PathEl::LineTo(p(10.0, 10.0)),
+                PathEl::LineTo(p(5.0, 10.0)),
+            ]
+        );
+        // Starting in a gap (offset into it): nothing is held back.
+        let (_, out) = dash(&path, &[15.0, 5.0], 17.0);
+        assert_eq!(out.elements().next(), Some(PathEl::MoveTo(p(10.0, 3.0))));
     }
 
     #[test]

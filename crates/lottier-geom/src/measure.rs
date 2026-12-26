@@ -47,7 +47,7 @@ impl Segment {
 #[derive(Clone, Debug)]
 pub(crate) struct Subpath {
     pub(crate) segments: Range<usize>,
-    closed: bool,
+    pub(crate) closed: bool,
 }
 
 /// How finely a curve is sampled for measuring: a tolerance this fraction of the length of its
