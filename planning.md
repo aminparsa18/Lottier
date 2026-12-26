@@ -168,7 +168,7 @@ flowchart BT
     facade -.-> scene
     scene -.-> geom
     scene -.-> format
-    raster -.-> geom
+    raster --> geom
     cli --> format
     cli -.-> facade
     capi -.-> facade
@@ -508,6 +508,31 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   parser read 2 as reversed and a missing `d` as normal, and could not tell missing from 1, so a
   trimmed or dashed rectangle without `d` would have run the wrong way. The scene (M4) calls these
   methods and passes `lottier_geom::Direction` to the shape builders.
+- **D16. Surfaces are premultiplied RGBA8 or BGRA8** (decided 2026-12-26, was O8;
+  [ADR 0010](docs/adr/0010-premultiplied-rgba8-bgra8-surfaces.md)). `PixelFormat::Rgba8Premul`
+  and `Bgra8Premul`. Inside, everything is premultiplied RGBA; the channel order is applied only
+  when pixels are loaded and stored, so the loops are shared. Colour maths runs on the stored
+  (sRGB-encoded) values, as browsers blend. BGRA covers Windows DIBs, Android bitmaps and
+  rlottie's ARGB32 buffers. Straight-alpha output can come later as a conversion helper.
+- **D17. The rasterizer is checked against an exact reference, and accepts the signed-area
+  method's error on overlapping outlines** (decided 2026-12-26). tiny-skia anti-aliases in steps
+  of 1/16 of a pixel, so M3's exit compares with an exact coverage reference in the tests instead
+  (`f64`; each pixel row cut into strips at segment ends and crossings, the area inside the fill
+  integrated in closed form in each pixel: first planned as 256 sampled sub-scanlines, made
+  exact in R1 because sampling near-horizontal edges came within 1/512 of the 1/255 budget), and
+  paint, masks and blending with the `f64`
+  formulas applied to it. tiny-skia is not a dependency of `lottier-raster`. Accumulating signed
+  area and cover per cell (§3.5; FreeType, font-rs, rlottie) is exact only where the winding
+  inside a pixel stays within 0 and one sign of 1 (a pixel half at +1 and half at -1 sums to 0):
+  a pixel holding a real boundary and an interior overlap edge (stroke inner corners, strokes wider than their shape, overlapping sub-paths, even-odd
+  overlaps) is over-counted even after clamping. That is kept, because it is the fastest method
+  and what rlottie does: the exit requires 1/255 where the winding stays within 0 and ±1, and on
+  overlapping outlines allows error only in pixels holding an overlap edge, with the measured
+  maximum and a total-area bound recorded in R7. Rejected: an exact fallback for cells with
+  crossing windings (more code and cost, for a difference FreeType users do not see), and a
+  sub-scanline rasterizer like Skia's (slower, and inexact on plain edges). `lottier-raster`
+  depends on `lottier-geom` and on `libm` through its own `math.rs` (as D14); its dev-only
+  dependencies are `proptest` and `divan`, both already in the workspace.
 
 ## 8. Open decisions
 
@@ -519,7 +544,6 @@ Each has a recommendation; confirm or change before the milestone that needs it.
 | O5 | Zip and gzip | `miniz_oxide` for gzip; `zip` (deflate only) for dotLottie | M7 |
 | O6 | Text shaping | `skrifa` for glyph outlines, simple left-to-right layout first; `rustybuzz` only if complex scripts are needed | M9 |
 | O7 | Expressions engine | Skip for v1. Later candidates: `rquickjs` (fast, C dependency) or `boa` (pure Rust, slower) | M9 |
-| O8 | Default pixel format | Premultiplied RGBA8, plus BGRA8 for platforms that expect it (Windows, Android bitmaps, rlottie users) | M3 |
 
 ---
 
@@ -658,7 +682,97 @@ Steps, one PR each (decided 2026-12-26). Mark a step "✅ Done" with a line on w
 - Solid fills, linear and radial gradients, premultiplied RGBA8 and BGRA8 surfaces.
 - Span mask operations; offscreen layers.
 - Scalar version first, then NEON and SSE2/AVX2 with equality tests against scalar.
-- Exit: pixel tests on primitive shapes within 1/255 of tiny-skia; benchmarks for fill rate.
+- Exit: pixel tests on primitive shapes within 1/255 of an exact coverage reference (D17; was
+  "of tiny-skia", which cannot hold at edges); benchmarks for fill rate.
+
+Steps, one PR each (decided 2026-12-26, with D16 and D17). Mark a step "✅ Done" with a line on
+what landed. The rasterizer's input is what M2 produces: a `lottier_geom::Path` (fills, or stroke outlines from
+`Stroker`, which are meant for the non-zero rule and overlap themselves), an `Affine` and a
+flattening tolerance in device pixels. The display list that drives it is M4's; until then the
+crate offers an imperative API (fill this path with this paint, through this mask, into this
+surface or layer).
+- **R1. Coverage rasterizer. ✅ Done** `lottier-raster` depends on `lottier-geom`. `Path::flatten`
+  (MoveTo/LineTo/Close only) feeds line segments, transformed to device space, into cells that
+  accumulate signed area and cover (FreeType, font-rs, stb_truetype; §3.5). Work goes band by
+  band (16 rows to start; the height is settled by a benchmark later), so the cell buffer is
+  width x band rows and edges are binned per band once. Output: sorted spans per row (start, length,
+  coverage, with runs of equal coverage merged), so empty space costs nothing. Non-zero and
+  even-odd; accumulated winding is clamped to 1 (non-zero) or folded (even-odd), so overlapping
+  outlines do not overflow. Clipping: segments left of the surface still add their cover to
+  column 0, the rest is clipped to the surface rectangle; a path with a NaN or infinite point
+  covers nothing (checked explicitly: `f32::min`/`max` ignore NaN). Buffers are kept in a
+  `Rasterizer` and reused, so a steady state allocates nothing. Own `math.rs` shim (`std` or `libm`), as in
+  `lottier-geom`. Tests: an exact reference in `f64` (below), property tests (random polygons;
+  coverage stays in [0, 1], fills never write outside their bounds, non-zero equals even-odd on
+  simple polygons), real `Stroker` outlines (inner corners through the vertex, closed strokes as
+  two opposite rings, strokes wider than the shape), with and without `std`. A first divan
+  benchmark of coverage rate (shapes at 64-1024 px) as the baseline for later changes.
+  Landed: `Rasterizer::fill(path, transform, rule, width, height, &mut Spans)`, the tolerance a
+  field (`set_tolerance`, 0.25 px by default). Clipping is done in `f64`, so huge finite
+  coordinates cannot overflow; a path with a point that is not finite after the transform
+  covers nothing (dropping one segment would leave its contour open and smear coverage along the
+  row). The accumulation buffer spans the path's clipped width only, and each row is summed only
+  over the cells its segments touched; to the right of them the winding is constant, and a
+  non-zero rest (a part right of the surface was dropped) becomes one span to the edge. Interior
+  cells are still summed one by one: a sparse cell list (FreeType) waits for a benchmark. The
+  exact reference became exact rather than sampled (D17). Against it: every plain pixel of
+  polygons, curves under rotation, scale and skew, shapes across every surface edge and
+  self-intersecting stars is within 1/255 in both fill rules, and a property test on random
+  polygons (512 cases, self-intersecting ones included) checks the same, failing on two
+  deliberately broken versions (area on the wrong side of the cell, parts left of the surface
+  dropped). On real stroke outlines (zigzags with each join, a curve, a circle, rectangles, a
+  stroke wider than its triangle, dashes) the pixels holding an overlap differ by up to 83/255
+  and the total coverage is up to 1.45% too high (a 1.7 px rounded rectangle; 0.1-1.1%
+  otherwise), bounded in the test at 96/255 and 2%. Baseline (x86_64, `cargo bench -p
+  lottier-raster --bench raster`): a filled ellipse 10.6 µs at 64 px, 0.43 ms at 512 px,
+  1.67 ms at 1024 px; a 7-point star 0.30 ms at 512 px; a stroked ellipse 0.31 ms at 512 px.
+- **R2. Surface and solid fills.** `Surface` borrows the caller's `&mut [u8]` with width, height,
+  stride and `PixelFormat` (D16), checked once (stride, overflow, `max_surface` size); every
+  error is a value, never a panic. `Color` (straight `f32` RGBA) turns into premultiplied 8-bit
+  once per paint. Source-over of spans with coverage x opacity in premultiplied 8-bit, with
+  exact rounding (`(x + 128 + ((x + 128) >> 8)) >> 8` for /255); the channel order is applied at
+  the edges, so the loops do not care about it. Colour maths in the stored (sRGB-encoded) values,
+  as browsers and so lottie-web blend. Tests against the same formula in `f64` (within 1/255),
+  for every coverage and alpha in a sweep; clear, fill and overlap cases.
+- **R3. Gradients.** Linear and radial with highlight (Lottie `h`, `a`: a focal point inside
+  the circle, as lottie-web draws it), pad extend, mapped through the inverse of the paint
+  transform. A 256-entry premultiplied colour table per gradient, built from colour stops with
+  opacity stops merged in (the interpolation space follows lottie-web on Chrome: checked here
+  and recorded as a decision), rebuilt only when stops change. Degenerate gradients (zero length,
+  zero radius, NaN) paint the last stop's colour, as Canvas does, or nothing. Tests against a
+  per-pixel `f64` evaluation.
+- **R4. Span masks.** Operations on two span lists: add, subtract, intersect, difference (Lottie
+  mask modes), each with an opacity, and inversion; alpha and inverted-alpha track mattes become
+  the same operations on the matte's coverage. Results stay sparse. Mask expansion is geometry
+  (scene, M5) and feather is M9. Tests: each mode against the per-pixel formula on the exact
+  coverage of two shapes, and algebra (A add nothing = A, A intersect A = A, ...).
+- **R5. Offscreen layers and blend modes.** Push/pop a layer: a premultiplied RGBA8 buffer for
+  the layer's bounds (clipped to the surface, size bounded, buffers pooled and reused), then
+  composite it with an opacity, a mask and a blend mode: normal, multiply and screen for v1
+  (§4). Luma and inverted-luma mattes, which need the matte's pixels, use a layer. Tests against
+  the `f64` blend formulas; nested layers; a layer outside the surface costs nothing.
+- **R6. SIMD.** The loops the R1-R5 benchmarks show to be hot (expected: coverage accumulation
+  into spans, solid and gradient source-over, layer compositing) get NEON (aarch64), SSE2 and
+  AVX2 (x86_64; AVX2 detected at run time with `std`, chosen at compile time without it)
+  versions in `simd.rs`, the only place with `unsafe`, each block with a `// SAFETY:` comment.
+  Every SIMD function is tested for equality with its scalar version on fixed and random input
+  (lengths 0-67, unaligned starts), and that test is shown to fail once on a deliberate bug. A
+  version is kept only if a divan benchmark shows it faster. wasm SIMD128 waits for M8.
+- **R7. Exit.** Pixel tests on primitive shapes (rectangles, rounded rectangles, ellipses,
+  stars, thin and wide strokes with every cap and join, dashes, both fill rules, shapes partly
+  outside the surface, gradients, masks, layers) against the exact reference (D17): within
+  1/255 where the winding stays within 0 and ±1; on overlapping outlines, error only in pixels
+  holding an overlap edge, with the measured maximum and total-area bound recorded here; fill-rate benchmarks (Mpixel/s for solid and gradient fills, strokes, masks and layers, at
+  64, 256, 512 and 1024 px) recorded in `docs/benchmarks.md`; Miri on the non-SIMD code; `no_std`
+  wasm build; mark M3 done.
+
+The exact reference (D17), in the tests (`crates/lottier-raster/tests/common`) and in `f64`:
+each pixel row is cut into strips at every segment end and every crossing of two segments;
+inside a strip the order of the segments does not change and each one's x is linear in y, so
+the region inside the fill (by its winding and the fill rule) is a set of trapezoids whose area
+in each pixel is integrated in closed form. Nothing is sampled. It also marks the pixels where
+the winding takes a value other than 0 and one sign of 1 (overlap pixels). Paint, masks and
+blending are checked against the `f64` formulas applied to that coverage.
 
 ### M4. Scene evaluation, static shapes
 - Load-time compile, render program, display list.

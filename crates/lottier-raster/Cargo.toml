@@ -8,8 +8,24 @@ repository.workspace = true
 
 [features]
 default = ["std"]
-# Run-time CPU feature detection (AVX2) will need std.
-std = []
+# The standard library's float functions (src/math.rs); run-time CPU feature detection (AVX2)
+# will need it too.
+std = ["lottier-geom/std"]
 
 [lints]
 workspace = true
+
+[dependencies]
+lottier-geom.workspace = true
+# floor... for no_std builds, where `core` has none (src/math.rs; planning.md D14, D17).
+libm = { version = "0.2.16", default-features = false }
+
+[dev-dependencies]
+# Property tests (planning.md §5, D17).
+proptest = "1.12.0"
+# Benchmark harness (planning.md §5).
+divan = "0.1.21"
+
+[[bench]]
+name = "raster"
+harness = false
