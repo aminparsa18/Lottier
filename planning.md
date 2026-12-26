@@ -629,6 +629,23 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   skips hidden groups. A group's `tr` is used even when marked hidden, as lottie-web does. In
   the display list an opacity scope becomes a layer only over two or more drawings or with a
   blend mode; over one drawing the opacity is multiplied into it, which composites the same.
+- **D25. How the CPU backend draws a display list** (decided 2026-12-26, in S3). Paths are
+  rasterized in surface pixels at 0.25 px. A stroke is outlined in path space at
+  `0.25 / (|a| + |b| + |c| + |d|)` (that sum bounds how far the transform stretches a length, so
+  the outline stays within 0.25 px on the surface without a square root), then filled non-zero.
+  The viewport's clip (D23) multiplies each drawing's coverage (`Spans::combine`, intersect)
+  when it cuts into the surface, and costs nothing otherwise; SVG clips the composited group
+  instead, which differs only in pixels on a fractional clip edge where two drawings overlap.
+  A layer covers the surface bounds of what is drawn inside it (path bounds, grown by
+  `width/2 · max(miter limit, 1.5)` for strokes, plus a pixel), cut to the clip, not the whole
+  surface. Each gradient of a frame has a table slot in order of appearance, rebuilt only when
+  its stops differ from that slot's last ones. `Player::render` clears the surface to
+  transparent first. Layer blend modes other than normal, multiply and screen draw as normal
+  (§4). A layer past `MAX_LAYER_DEPTH` is not pushed and its content draws straight through.
+  Steady state: every buffer is kept in the `Player`; display-list paths keep their buffers in
+  order (a path gets the one it had last frame), dashes are copied back rather than swapped,
+  and the free list makes room while a frame is built. A counting-allocator test checks that a
+  second render of a frame allocates nothing.
 
 ## 8. Open decisions
 
@@ -1055,6 +1072,26 @@ by the golden images in S5-S6.
   `f64` paint formulas; layers opened only where needed; a counting-allocator test that
   rendering the same frame a second time allocates nothing (§3.7). Benchmarks: render time per
   fixture as M6's starting point.
+  Landed (rules in D25):
+  - The public API: `lottier::Composition` (`from_slice`, `from_slice_with`, header accessors,
+    `feature_report`, `model`; an `Arc` around the model, its `LoadOptions` and the compiled
+    program), `Player` (`new`, `composition`, `render(frame, &mut Surface)`) and
+    `Error::{Format, Surface}`. `Surface`, `PixelFormat`, `SurfaceError`, `LoadOptions` and
+    `FeatureReport` are re-exported.
+  - `backend::RasterBackend`, which draws a `DisplayList`.
+
+  Tests (`crates/lottier/tests/render.rs`):
+  - a fill with layer opacity and a stroke in a scaled group, both against the exact coverage
+    with the `f64` formulas (within 1/255 off overlap pixels);
+  - group opacity over overlapping fills, exact values that only a layer gives;
+  - letterbox margins left empty, a multiply layer, a linear gradient's direction;
+  - BGRA output, empty compositions and surfaces, errors as values.
+
+  `tests/alloc.rs`: a second render of a frame using every kind of command makes 0
+  allocations; the test first failed on swapped dash buffers and on the free list's growth.
+  Deliberate breaks fail the tests: popping layers at opacity 1, ignoring the clip. Benchmark
+  (`benches/render.rs`, [docs/benchmarks.md](docs/benchmarks.md#render-time-per-fixture-m4-s3-2026-12-26)):
+  31-85 µs per fixture at 512 px.
 - **S4. `lottier render`.** `lottier render file.json --frame N [--size WxH] [--background
   COLOR] -o out.png` on the facade, with the `png` crate (D21); the premultiplied surface turned
   into straight alpha for PNG. `lottier info` stays on `lottier-format`. Tests: a render of a

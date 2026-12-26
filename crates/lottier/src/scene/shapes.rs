@@ -300,7 +300,10 @@ impl ShapeBuilder {
             &mut self.dashed,
         ) == geom::Dashing::Dashed
         {
-            core::mem::swap(path, &mut self.dashed);
+            // Copied, not swapped: a swap would trade buffers between the list and this
+            // scratch path every frame, and the smaller one would have to grow.
+            path.clear();
+            path.extend_transformed(&self.dashed, &Affine::IDENTITY);
         }
     }
 }

@@ -60,6 +60,13 @@ All notable changes to Lottier's public API are recorded here. The format follow
   axis as lottie-web builds it, in closed form.
 - `lottier-format`: `LoadOptions::max_dashes` (default 100 000), the most dashes one stroke
   draws before it is drawn solid.
+- `lottier`: a first public API (M4). `Composition` (`from_slice`, `from_slice_with`, `width`,
+  `height`, `frame_rate`, `in_point`, `out_point`, `frame_count`, `feature_report`, `model`;
+  cheap to clone, `Send + Sync`), `Player` (`new`, `composition`, `render(frame, &mut
+  Surface)`), `Error` (`Format`, `Surface`), and re-exports of `Surface`, `PixelFormat`,
+  `SurfaceError`, `LoadOptions` and `FeatureReport`. Renders shape, solid and null layers with
+  groups, transforms, fills, strokes, dashes, gradients, opacity and the normal, multiply and
+  screen blend modes; animation and the rest come in M5.
 - `lottier-format`: `parse_json(bytes, &LoadOptions) -> Result<Composition, Error>` and the full
   data model in `lottier_format::model`: every layer type, every shape item, text, effects, masks,
   track mattes, assets, markers, fonts, glyphs and slots; `Property<T>` (static or keyframe

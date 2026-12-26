@@ -5,14 +5,11 @@
 //! (planning.md §3.2). Milestone M4 builds it in steps (planning.md, M4):
 //! - S1: the render program ([`program::Program`]), layer transforms and the viewport fit;
 //! - S2: shapes and paints into a display list ([`display::DisplayList`], [`build`]);
-//! - S3: the raster backend and the `Player` that owns the per-frame buffers.
+//! - S3: the raster backend (`crate::backend`) and the `Player` that owns the buffers.
 //!
 //! M4 evaluates every property at one value ([`value::sample`]); keyframe interpolation is M5.
 
-// Nothing outside the tests calls the scene until S3's `Player` does.
-#![cfg_attr(not(test), allow(dead_code))]
-
-mod display;
+pub(crate) mod display;
 mod program;
 mod shapes;
 mod transform;
@@ -26,9 +23,10 @@ use lottier_format::{Composition, LoadOptions};
 use lottier_geom::{Affine, Point};
 
 use display::{Command, DisplayList, Paint};
-use program::{LayerInstance, NodeKind, Program};
+pub(crate) use program::Program;
+use program::{LayerInstance, NodeKind};
 use shapes::{Ctx, ShapeBuilder, color8, scope};
-use viewport::Viewport;
+pub(crate) use viewport::Viewport;
 
 /// Buffers a frame's evaluation needs, kept between frames so a steady state allocates
 /// nothing (planning.md §3.7). The `Player` will own one.

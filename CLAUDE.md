@@ -62,7 +62,8 @@ crates/lottier-raster   rasterizer (M3 done; R1-R7 in planning.md): coverage ras
                         src/simd.rs (SSE2/AVX2/NEON blends, each tested equal to its scalar version;
                         check NEON with `cargo clippy --target aarch64-unknown-linux-gnu`). tests/common: the exact f64 coverage reference (D17) every
                         pixel test compares with; tests/exit.rs: M3's exit over every primitive; benches/raster.rs (divan, coverage, paint, mask and layer rate)
-crates/lottier          public facade (no public API yet; M4 S3 adds a first one). Scene evaluation in
+crates/lottier          public facade: Composition, Player, Error (first API, M4 S3; final in M6);
+                        backend.rs draws a DisplayList with lottier-raster (D25). Scene evaluation in
                         src/scene/ (M4 steps S1-S6 in planning.md): program.rs (load-time compile:
                         root layers in draw order, parents resolved; per frame, LayerInstances with
                         matrix and opacity), transform.rs (lottie-web's ks/tr matrix, D23),
@@ -70,7 +71,9 @@ crates/lottier          public facade (no public API yet; M4 S3 adds a first one
                         the first keyframe until M5), shapes.rs (shape tree -> commands, paint
                         scope and group opacity as lottie-web's SVG renderer, D24), display.rs
                         (backend-neutral DisplayList: Fill/Stroke/PushLayer/PopLayer, reused
-                        path buffers), mod.rs build() per frame; tests.rs
+                        path buffers), mod.rs build() per frame; tests.rs. tests/render.rs (vs the
+                        exact reference, sharing lottier-raster/tests/common), tests/alloc.rs
+                        (counting allocator: a second render allocates nothing), benches/render.rs
 xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed
                         and memory for now; src/bench.rs) with a live dashboard (src/live.rs), statistics
                         (src/stats.rs) and an SVG summary card (src/svg.rs); golden is a stub
@@ -103,6 +106,7 @@ cargo test --workspace
 cargo test -p lottier-geom stroke          # one crate, tests matching a name
 cargo test -p lottier-raster --no-default-features   # every no_std crate: test without std too
 cargo bench -p lottier-raster --bench raster        # fill rates, 64-1024 px (docs/benchmarks.md)
+cargo bench -p lottier --bench render               # render time per fixture at 512 px
 cargo +nightly miri test -p lottier-raster --lib -- --skip blend_equals_rounded --skip layer_blends_equal \
   --skip luma_matches --skip modes_match_rounded --skip div255_is_exact   # ~15 min; after simd.rs changes
 cargo clippy --workspace --all-targets -- -D warnings

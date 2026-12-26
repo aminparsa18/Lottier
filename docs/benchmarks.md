@@ -736,3 +736,20 @@ Median time per frame, and in brackets Mpixel/s of surface:
   512 px times two, since the work follows the span count.
 - **Layers below opacity 1** take the scalar blend (exact single rounding there needs 32-bit
   intermediates): about 6x the cost of a layer at opacity 1, which takes the SIMD path.
+
+## Render time per fixture (M4 S3, 2026-12-26)
+
+`cargo bench -p lottier --bench render`: a warmed-up `Player` renders frame 0 of a
+`tests/fixtures` file (100x100 compositions) into a 512x512 RGBA8 surface: surface clear, scene
+evaluation, rasterizing and painting, no allocation. Same machine as above (x86_64, AVX2),
+divan median. The starting point for M6; clearing the 1 MiB surface is about 20 µs of each.
+
+| Fixture | What it draws | Median |
+|---|---|---|
+| `layer-solid` | one solid layer | 40.4 µs |
+| `shape-ellipse` | a filled ellipse | 32.3 µs |
+| `shape-polystar` | a filled star | 39.3 µs |
+| `shape-nested-groups` | nested groups, one fill | 30.7 µs |
+| `shape-stroke-dashes` | a dashed stroke | 48.7 µs |
+| `gradient-fill-linear` | a linear gradient fill | 85.3 µs |
+| `gradient-stroke-radial` | a radial gradient stroke | 78.1 µs |
