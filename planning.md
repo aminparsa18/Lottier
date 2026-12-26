@@ -547,8 +547,10 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   from `s` to `e` plus `a`, focal radius 0, circle centred on `s` through `e`. A zero-length
   or zero-radius gradient paints its last colour (SVG); a singular transform paints nothing. The
   256-entry table (§3.5) is checked against the paint as stored, as solid fills are; against
-  the continuous gradient it is within 2/255 (R3). To be confirmed against lottie-web renders by
-  the golden images (M4).
+  the continuous gradient it is within 2/255 (R3). Confirmed against lottie-web renders in M4
+  S6: inside linear and radial gradient fills and strokes, with a highlight and with opacity
+  stops at other positions than the colour stops, every pixel is within 2/255 of Chrome's
+  (which dithers gradients), and the highlight sits in the same place.
 - **D19. Mask operations in the rasterizer; the mapping from Lottie is the scene's** (decided
   2026-12-26, in R4). Read from lottie-web's `mask.js`: add paints the mask white over what is
   accumulated (`A + M − A·M`), subtract black (`A·(1 − M)`), intersect uses the mask as an alpha
@@ -573,8 +575,11 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   inverts with `source-out`. Lottier follows the SVG renderer: luma is the CSS Masking luminance
   (0.2125 R + 0.7154 G + 0.0721 B) of the premultiplied pixel, so luminance times alpha, and
   inverted luma is 255 − luma (After Effects; transparent counts as black, so it shows the
-  layer). The colour space of Chrome's luminance mask (sRGB values or linear light) is to be
-  checked against lottie-web renders by the golden images (M4/M5).
+  layer). Confirmed in M4 S6: Chrome computes the luminance mask on the stored sRGB values, not
+  in linear light. In a lottie-web luma matte of grey and primary bands over opaque white, the
+  output alpha is 51, 102, 127, 153 and 204 for greys 0.2-0.8 (linear light would give 8 for
+  0.2), and 54, 182 and 18 for pure red, green and blue: the CSS weights times 255.
+  (`tests/fixtures/scene-luma-matte.json`, compared once M5 draws mattes.)
 - **D21. Golden images: lottie-web through Playwright, our own FLIP, the `png` crate** (decided
   2026-12-26, for M4). References come from lottie-web 5.13.0's SVG renderer in headless
   Chromium, driven by a Node script in `tools/golden/` (Playwright and lottie-web pinned with a
@@ -988,7 +993,7 @@ in each pixel is integrated in closed form. Nothing is sampled. It also marks th
 the winding takes a value other than 0 and one sign of 1 (overlap pixels). Paint, masks and
 blending are checked against the `f64` formulas applied to that coverage.
 
-### M4. Scene evaluation, static shapes
+### M4. Scene evaluation, static shapes ✅ Done
 - Load-time compile, render program, display list.
 - Shape layers, groups, transforms, parenting, fills, strokes, gradients, opacity.
 - `lottier-cli render file.json --frame N -o out.png`.
@@ -1142,7 +1147,7 @@ by the golden images in S5-S6.
     `flip-evaluator` means. The pairs range from identical (0) to a colour swap (0.952): solid
     greys 0.169, a disc shifted by 0.6 px 0.062, a softer edge 0.042, noise 0.073, a checker
     against grey 0.493. Dropping the Hunt adjustment fails that test.
-  - The default threshold is 0.02 for now; S6 sets it from the fixtures' reports.
+  - The default threshold started at 0.02; S6 set it to 0.025 from the fixtures' reports.
   - The toy case `scene-basic` (a rounded rectangle with fill and stroke under a translucent
     ellipse, at 200 px) scores 0.0044, with error only along anti-aliased edges; changing its
     fill's green by 0.1 scores 0.041 and fails.
@@ -1156,6 +1161,36 @@ by the golden images in S5-S6.
   reason (§10: review the report rather than raise thresholds). Each difference found becomes a
   decision. A luma-matte reference is rendered too and its pixels read, to settle D20's colour
   space before M5 draws mattes. `no_std` wasm build; mark M4 done.
+  Landed:
+  - 21 fixtures, written by `tests/golden/make_fixtures.py` into `tests/fixtures/scene-*.json`
+    (each a 100x100 composition, rendered at 200x200), plus the hand-written `scene-basic`. They
+    cover:
+    - fill rules: a pentagram, and overlapping shapes under one fill;
+    - strokes: caps, joins, a miter limit, and dashes on lines and on shapes in each direction;
+    - gradients: linear, radial and stroked;
+    - transforms (rotation, scale, skew on two axes, anchor) and parenting (a null whose
+      opacity is not inherited);
+    - group, layer and fill-plus-stroke opacity; a transformed translucent solid layer;
+      multiply and screen;
+    - hidden shapes, paints and layers; in/out points at frames 0 and 15; stars and polygons;
+      rounded rectangles; a letterboxed render; paint scope; strokes under non-uniform scale.
+  - All 22 frames pass `cargo xtask golden`. Mean FLIP runs from 0.0000 (axis-aligned shapes
+    on whole pixels match exactly) to 0.0182 (gradient strokes).
+  - Away from edges every case is within 2/255 of lottie-web; the larger differences are on
+    anti-aliased edges, internal ones included.
+  - The default threshold is 0.025: about a third of headroom over the worst case, while a
+    colour change of 0.1 in one channel scores 0.041.
+  - One case has its own threshold: `scene-hidden-group` (0.12), the D24 difference, since
+    lottie-web draws hidden groups (0.114).
+  - D15's dash start points and directions, D18's gradients and D20's luma colour space are
+    confirmed (see those decisions). No other difference from lottie-web was found.
+  - Found on the way: lottie-web's SVG build has its expression interface built in, and it
+    throws "Cannot redefine property" when a stroke's dash entries share a name. The error is
+    swallowed and the whole layer is left out of the SVG. After Effects writes unique names
+    ("Dash", "Gap", "Dash 2", "Offset"), so the fixtures do too. Lottier does not copy the
+    failure. `render.mjs` now reports page errors per job, although this one never reaches the
+    page.
+  - `no_std` wasm build passes. M4 is done (2026-12-26).
 
 ### M5. Animation
 - Keyframe interpolation (linear, hold, bezier easing, spatial bezier for position), keyframe cursor.

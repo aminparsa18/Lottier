@@ -13,9 +13,111 @@
 # threshold = 0.05                       # optional
 # reason = "…"                           # required with a threshold above the default
 
-default_threshold = 0.02
+default_threshold = 0.025
 
 [[case]]
 file = "tests/fixtures/scene-basic.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-blend-modes.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-fill-rules.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-gradient-linear.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-gradient-radial.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-gradient-stroke.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-hidden.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-hidden-group.json"
+frames = [0]
+size = [200, 200]
+threshold = 0.12
+reason = "D24: Lottier skips a hidden group (the spec); lottie-web never tests hd on groups and draws it (scores 0.114)"
+
+[[case]]
+file = "tests/fixtures/scene-in-out.json"
+frames = [0, 15]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-letterbox.json"
+frames = [0]
+size = [400, 200]
+
+[[case]]
+file = "tests/fixtures/scene-opacity.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-paint-scope.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-parenting.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-polystar.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-rounded-rect.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-solid.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-stroke-caps.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-stroke-dashes.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-stroke-joins.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-stroke-scale.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-transforms.json"
 frames = [0]
 size = [200, 200]
