@@ -563,6 +563,17 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   lottie-web (add) or After Effects. One lottie-web quirk is left for M5 to decide: its
   inversion is geometric with the non-zero rule, so it only inverts when the mask path winds
   opposite to the rectangle.
+- **D20. Track mattes: the SVG renderer's luminance, After Effects' inverted luma** (decided
+  2026-12-26, in R5). Read from lottie-web: an alpha matte (`tt` 1) is an SVG alpha mask; inverted
+  alpha (2) maps the matte's alpha a to 1 − a (a component-transfer filter); luma (3) is the
+  browser's luminance mask, with no colour matrix of lottie-web's own. lottie-web's SVG renderer
+  has no code for inverted luma (4): the layer points at a mask that is never created. Its canvas
+  renderer does luma with its own matrix (0.3 R + 0.3 G + 0.3 B, weights summing to 0.9) and
+  inverts with `source-out`. Lottier follows the SVG renderer: luma is the CSS Masking luminance
+  (0.2125 R + 0.7154 G + 0.0721 B) of the premultiplied pixel, so luminance times alpha, and
+  inverted luma is 255 − luma (After Effects; transparent counts as black, so it shows the
+  layer). The colour space of Chrome's luminance mask (sRGB values or linear light) is to be
+  checked against lottie-web renders by the golden images (M4/M5).
 
 ## 8. Open decisions
 
@@ -821,11 +832,26 @@ surface or layer).
   differencing nothing and intersecting with everything change nothing, subtracting a mask equals
   intersecting with its inverse, a zero-opacity mask is no mask. Baseline (x86_64, an ellipse
   and a star): intersect 4 µs at 64 px, 72 µs at 1024 px.
-- **R5. Offscreen layers and blend modes.** Push/pop a layer: a premultiplied RGBA8 buffer for
+- **R5. Offscreen layers and blend modes. ✅ Done** Push/pop a layer: a premultiplied RGBA8 buffer for
   the layer's bounds (clipped to the surface, size bounded, buffers pooled and reused), then
   composite it with an opacity, a mask and a blend mode: normal, multiply and screen for v1
   (§4). Luma and inverted-luma mattes, which need the matte's pixels, use a layer. Tests against
   the `f64` blend formulas; nested layers; a layer outside the surface costs nothing.
+  Landed (mattes in D20): `Canvas::new(surface, &mut Layers)` with `fill`, `push_layer(bounds)`,
+  `pop_layer(opacity, BlendMode, mask)`, `pop_matte(MatteKind)`, `depth` and `finish`. A layer is
+  a premultiplied buffer for its bounds (rounded out, cut to the layer under it), one buffer per
+  depth kept in `Layers` between frames; at most `MAX_LAYER_DEPTH` (128) open, a push beyond is
+  refused with `LayerError::TooDeep` (precompositions nest 32 deep by default). Layers and the
+  surface share one pixel view with an origin, so spans and gradients stay in surface
+  coordinates. Compositing rounds the factor (opacity times mask coverage) to 8 bits once, then
+  each result once from the W3C formula, so it equals the `f64` formulas exactly (a sweep over
+  pixels and factors in every mode; nested layers; a property test on random content, bounds,
+  opacity, mode and mask, failing on two broken versions: mask coverage without the opacity, a
+  wrong screen formula). A matte scales the layer under it by alpha, one minus alpha, luma (CSS
+  Masking weights in 16-bit fixed point, within 1/255 of the exact weights) or one minus luma;
+  outside the matte's bounds its pixels count as transparent. Baseline (x86_64, whole-surface
+  layer at 512 px: clear, paint an ellipse, composite): normal 0.65 ms, multiply 0.97 ms, with a
+  luma matte 0.98 ms.
 - **R6. SIMD.** The loops the R1-R5 benchmarks show to be hot (expected: coverage accumulation
   into spans, solid and gradient source-over, layer compositing) get NEON (aarch64), SSE2 and
   AVX2 (x86_64; AVX2 detected at run time with `std`, chosen at compile time without it)

@@ -12,8 +12,11 @@
 //! lighten, darken, difference; opacity; inverted), keeping it sparse; alpha track mattes are
 //! the same operation (R4).
 //!
-//! Still to come in M3:
-//! offscreen layers and blend modes (R5), and the SIMD versions of the hot loops (R6).
+//! [`Canvas`] draws into a surface directly or through offscreen layers ([`Layers`] keeps their
+//! buffers), composited with an opacity, a mask and a [`BlendMode`] (normal, multiply, screen),
+//! or used as track mattes ([`MatteKind`]: alpha, luma, and their inversions) (R5).
+//!
+//! Still to come in M3: the SIMD versions of the hot loops (R6).
 //!
 //! `unsafe` is denied in this crate except in the private `simd` module, the only module that
 //! opts back in. Every `unsafe` block there needs a `// SAFETY:` comment, and every SIMD
@@ -27,6 +30,7 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+mod canvas;
 mod composite;
 mod gradient;
 mod mask;
@@ -38,6 +42,8 @@ mod simd;
 mod spans;
 mod surface;
 
+pub use canvas::{Canvas, LayerError, Layers, MAX_LAYER_DEPTH, MatteKind};
+pub use composite::BlendMode;
 pub use gradient::{
     ColorStop, ColorTable, LinearGradient, OpacityStop, RadialGradient, TABLE_SIZE,
 };
