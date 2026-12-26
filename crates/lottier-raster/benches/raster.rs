@@ -12,7 +12,10 @@ use divan::counter::ItemsCount;
 use lottier_geom::{
     Affine, Direction, LineCap, LineJoin, Path, Point, Polystar, PolystarKind, StrokeStyle, Stroker,
 };
-use lottier_raster::{Color, FillRule, Paint, PixelFormat, Rasterizer, Spans, Surface};
+use lottier_raster::{
+    Color, ColorStop, ColorTable, FillRule, LinearGradient, Paint, PixelFormat, RadialGradient,
+    Rasterizer, Spans, Surface,
+};
 
 const SIZES: &[u32] = &[64, 256, 512, 1024];
 
@@ -95,6 +98,10 @@ fn fill_stroked_ellipse(bencher: Bencher, size: u32) {
 /// Painting only (R2): an ellipse's spans, made once, painted into a surface, opaque (mostly a
 /// copy) and translucent (every pixel blended). The counter is the surface's pixels.
 fn bench_paint(bencher: Bencher, size: u32, color: Color) {
+    bench_paint_with(bencher, size, &Paint::Solid(color));
+}
+
+fn bench_paint_with(bencher: Bencher, size: u32, paint: &Paint<'_>) {
     let mut spans = Spans::new();
     Rasterizer::new().fill(
         &scaled(&shape("ellipse"), size),
@@ -111,7 +118,7 @@ fn bench_paint(bencher: Bencher, size: u32, color: Color) {
         .bench_local(|| {
             let mut surface =
                 Surface::new(&mut buf, size, size, stride, PixelFormat::Rgba8Premul).unwrap();
-            surface.fill(divan::black_box(&spans), &Paint::Solid(color), 1.0);
+            surface.fill(divan::black_box(&spans), paint, 1.0);
         });
 }
 
@@ -123,4 +130,47 @@ fn paint_opaque(bencher: Bencher, size: u32) {
 #[divan::bench(args = SIZES)]
 fn paint_translucent(bencher: Bencher, size: u32) {
     bench_paint(bencher, size, Color::new(0.9, 0.3, 0.2, 0.5));
+}
+
+fn table() -> ColorTable {
+    let stop = |offset, color| ColorStop { offset, color };
+    ColorTable::new(
+        &[
+            stop(0.0, [0.9, 0.1, 0.3]),
+            stop(0.5, [0.2, 0.6, 0.5]),
+            stop(1.0, [0.4, 0.95, 0.0]),
+        ],
+        &[],
+    )
+}
+
+/// A linear gradient across the ellipse (R3): a table lookup per pixel.
+#[divan::bench(args = SIZES)]
+fn paint_linear_gradient(bencher: Bencher, size: u32) {
+    let table = table();
+    let s = size as f32;
+    let paint = Paint::LinearGradient(LinearGradient {
+        table: &table,
+        start: Point::new(0.1 * s, 0.2 * s),
+        end: Point::new(0.9 * s, 0.7 * s),
+        transform: Affine::IDENTITY,
+    });
+    bench_paint_with(bencher, size, &paint);
+}
+
+/// A radial gradient with a highlight (R3): a square root per pixel.
+#[divan::bench(args = SIZES)]
+fn paint_radial_gradient(bencher: Bencher, size: u32) {
+    let table = table();
+    let s = size as f32;
+    let center = Point::new(0.5 * s, 0.5 * s);
+    let end = Point::new(0.95 * s, 0.5 * s);
+    let paint = Paint::RadialGradient(RadialGradient {
+        table: &table,
+        center,
+        radius: 0.45 * s,
+        focal: RadialGradient::lottie_focal(center, end, 40.0, 30.0),
+        transform: Affine::IDENTITY,
+    });
+    bench_paint_with(bencher, size, &paint);
 }

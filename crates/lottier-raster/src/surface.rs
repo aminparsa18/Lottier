@@ -3,6 +3,7 @@
 use core::fmt;
 
 use crate::composite;
+use crate::gradient::Shader;
 use crate::paint::{Color, Paint, Premul};
 use crate::rasterizer::MAX_DIMENSION;
 use crate::spans::Spans;
@@ -138,8 +139,11 @@ impl<'a> Surface<'a> {
 
     /// Paints `paint`, with `opacity` (clamped to [0, 1]; NaN paints nothing), through
     /// `spans` over the pixels already there (source-over). Spans outside the surface are cut.
-    pub fn fill(&mut self, spans: &Spans, paint: &Paint, opacity: f32) {
-        match *paint {
+    ///
+    /// A gradient with a singular or non-finite transform, or non-finite points, paints nothing;
+    /// one of zero length or radius paints its last colour everywhere, as SVG does.
+    pub fn fill(&mut self, spans: &Spans, paint: &Paint<'_>, opacity: f32) {
+        let (shader, table) = match *paint {
             Paint::Solid(color) => {
                 let c = self.to_surface_order(color.premul(opacity));
                 if c.0[3] == 0 {
@@ -150,6 +154,22 @@ impl<'a> Surface<'a> {
                         composite::fill_solid_row(row, row_spans, c);
                     }
                 }
+                return;
+            }
+            Paint::LinearGradient(ref g) => (Shader::linear(g), g.table),
+            Paint::RadialGradient(ref g) => (Shader::radial(g), g.table),
+        };
+        let Some(shader) = shader else {
+            return;
+        };
+        let swap = self.format == PixelFormat::Bgra8Premul;
+        let table = table.quantize(opacity, swap);
+        if table.iter().all(|c| c[3] == 0) {
+            return;
+        }
+        for (y, row_spans) in spans.rows() {
+            if let Some(row) = self.row_mut(y) {
+                composite::fill_table_row(row, row_spans, y, &shader, &table);
             }
         }
     }
