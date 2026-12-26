@@ -247,3 +247,62 @@ fn compositions_are_shared_and_players_sent() {
     send_sync::<Composition>();
     send::<Player>();
 }
+
+/// A composition with precomposition assets (`id`, layers).
+fn comp_with(w: u32, h: u32, layers: &[String], assets: &[(&str, String)]) -> Composition {
+    let assets: Vec<String> = assets
+        .iter()
+        .map(|(id, l)| format!(r#"{{"id":"{id}","layers":[{l}]}}"#))
+        .collect();
+    let json = format!(
+        r#"{{"v":"5.7.4","fr":30,"ip":0,"op":10,"w":{w},"h":{h},"layers":[{}],"assets":[{}]}}"#,
+        layers.join(","),
+        assets.join(",")
+    );
+    Composition::from_slice(json.as_bytes()).unwrap()
+}
+
+#[test]
+fn a_rotated_precomposition_is_clipped_to_its_rectangle() {
+    // A 30 x 20 precomposition turned 30° and moved to (32, 20); inside, a solid that overhangs
+    // the clip by 10 units on every side. What shows is exactly the turned rectangle.
+    let solid = r##"{"ty":1,"ip":0,"op":10,"st":0,"sc":"#3366cc","sw":50,"sh":40,"ks":{"p":{"k":[-10,-10]}}}"##;
+    let c = comp_with(
+        64,
+        64,
+        &[r#"{"ty":0,"refId":"a","w":30,"h":20,"ip":0,"op":10,"st":0,"ks":{"p":{"k":[32,20]},"r":{"k":30}}}"#.into()],
+        &[("a", solid.into())],
+    );
+    let m = Affine::rotate_degrees(30.0).then(Affine::translate(32.0, 20.0));
+    let rect = common::polygon(&[(0.0, 0.0), (30.0, 0.0), (30.0, 20.0), (0.0, 20.0)]);
+    let exact = Exact::new(&rect, &m, 0.25, FillRule::NonZero, N, N);
+    let src = premul(
+        [
+            0x33 as f64 / 255.0,
+            0x66 as f64 / 255.0,
+            0xcc as f64 / 255.0,
+        ],
+        1.0,
+    );
+    let want: Vec<_> = exact
+        .coverage
+        .iter()
+        .map(|&cov| over(src, cov, [0.0; 4]))
+        .collect();
+    assert!(worst(&render(&c), &want, &exact) <= 1);
+}
+
+#[test]
+fn a_precomposition_the_size_of_the_frame_draws_as_its_content() {
+    // The clip holds the whole viewport, so the backend skips it: the same bytes as the content
+    // drawn straight in the root.
+    let shapes = r#"{"ty":"el","p":{"k":[30,33]},"s":{"k":[41,27]}},{"ty":"fl","c":{"k":[1,0.5,0,1]},"o":{"k":100},"r":1}"#;
+    let direct = comp(64, 64, &[shape_layer(shapes, "")]);
+    let nested = comp_with(
+        64,
+        64,
+        &[r#"{"ty":0,"refId":"a","w":64,"h":64,"ip":0,"op":10,"st":0,"ks":{}}"#.into()],
+        &[("a", shape_layer(shapes, ""))],
+    );
+    assert_eq!(render(&nested), render(&direct));
+}

@@ -6,7 +6,9 @@
 //!   `Stroker` in path space, at a tolerance scaled so it stays within 0.25 px on the surface,
 //!   then filled with the non-zero rule;
 //! - the viewport's clip rectangle (D23) multiplies each drawing's coverage, unless it covers
-//!   the whole surface;
+//!   the whole surface; so do clips the list pushes (precompositions, M5.3), intersected with
+//!   the clips around them. A clip is skipped when it is an axis-aligned rectangle holding the
+//!   clip around it (a precomposition the size of its parent, the common case);
 //! - a gradient's 256-entry table is kept per gradient slot (the n-th gradient of the frame)
 //!   and rebuilt only when its stops change;
 //! - a layer covers the bounds of what is drawn inside it (cut to the clip), not the surface;
@@ -35,6 +37,15 @@ struct Table {
     built: bool,
 }
 
+/// One open clip.
+#[derive(Clone, Copy, Debug)]
+struct ClipLevel {
+    /// Index of its coverage in `RasterBackend::clips`; `None` when nothing is clipped.
+    spans: Option<usize>,
+    /// Bounds of what it lets through, in surface pixels.
+    rect: Rect,
+}
+
 /// The CPU backend: rasterizer, spans, stroker, layers and gradient tables, kept between
 /// frames.
 #[derive(Debug, Default)]
@@ -42,9 +53,13 @@ pub(crate) struct RasterBackend {
     raster: Rasterizer,
     /// A drawing's coverage.
     spans: Spans,
-    /// The clip rectangle's coverage.
-    clip: Spans,
-    /// The clip rectangle as a path.
+    /// Clip coverages: entry `k` belongs to clip level `k` when that level has its own.
+    clips: Vec<Spans>,
+    /// The open clips, the viewport's at the bottom.
+    clip_stack: Vec<ClipLevel>,
+    /// A clip path's coverage before it is intersected with the clip around it.
+    clip_tmp: Spans,
+    /// The viewport's clip rectangle as a path.
     clip_path: Path,
     /// A drawing's coverage times the clip.
     clipped: Spans,
@@ -68,7 +83,9 @@ impl RasterBackend {
         let Self {
             raster,
             spans,
-            clip,
+            clips,
+            clip_stack,
+            clip_tmp,
             clip_path,
             clipped,
             stroker,
@@ -85,12 +102,26 @@ impl RasterBackend {
         let Some(clip_rect) = clip_rect else {
             return surface;
         };
-        // The clip only matters when it cuts into the surface.
-        let use_clip = clip_rect != surface_rect;
-        if use_clip {
+        // The viewport's clip only matters when it cuts into the surface.
+        clip_stack.clear();
+        if clip_rect == surface_rect {
+            clip_stack.push(ClipLevel {
+                spans: None,
+                rect: clip_rect,
+            });
+        } else {
+            if clips.is_empty() {
+                clips.push(Spans::new());
+            }
             clip_path.clear();
             rect_path(clip_path, clip_rect);
-            raster.fill(clip_path, &Affine::IDENTITY, FillRule::NonZero, w, h, clip);
+            if let Some(c) = clips.first_mut() {
+                raster.fill(clip_path, &Affine::IDENTITY, FillRule::NonZero, w, h, c);
+            }
+            clip_stack.push(ClipLevel {
+                spans: Some(0),
+                rect: clip_rect,
+            });
         }
 
         let mut canvas = Canvas::new(surface, layers);
@@ -122,17 +153,11 @@ impl RasterBackend {
                     ) else {
                         continue;
                     };
-                    paint_spans(
-                        &mut canvas,
-                        spans,
-                        clip,
-                        clipped,
-                        use_clip,
-                        &paint,
-                        opacity,
-                        w,
-                        h,
-                    );
+                    let clip = clip_stack
+                        .last()
+                        .and_then(|l| l.spans)
+                        .and_then(|k| clips.get(k));
+                    paint_spans(&mut canvas, spans, clip, clipped, &paint, opacity, w, h);
                 }
                 Command::Stroke {
                     path,
@@ -166,19 +191,38 @@ impl RasterBackend {
                     ) else {
                         continue;
                     };
-                    paint_spans(
-                        &mut canvas,
-                        spans,
-                        clip,
-                        clipped,
-                        use_clip,
-                        &paint,
-                        opacity,
+                    let clip = clip_stack
+                        .last()
+                        .and_then(|l| l.spans)
+                        .and_then(|k| clips.get(k));
+                    paint_spans(&mut canvas, spans, clip, clipped, &paint, opacity, w, h);
+                }
+                Command::PushClip { path, transform } => {
+                    let Some(&top) = clip_stack.last() else {
+                        continue;
+                    };
+                    let Some(p) = list.path(path) else { continue };
+                    let level = push_clip(
+                        raster,
+                        clips,
+                        clip_tmp,
+                        top,
+                        clip_stack.len(),
+                        p,
+                        transform,
                         w,
                         h,
                     );
+                    clip_stack.push(level);
+                }
+                Command::PopClip => {
+                    // The viewport's level stays.
+                    if clip_stack.len() > 1 {
+                        clip_stack.pop();
+                    }
                 }
                 Command::PushLayer { .. } => {
+                    let clip_rect = clip_stack.last().map_or(clip_rect, |l| l.rect);
                     let bounds = layer_bounds(list, i).and_then(|b| intersect(b, clip_rect));
                     // An empty layer still has to be pushed and popped; it costs nothing.
                     let bounds = bounds.unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0));
@@ -209,20 +253,105 @@ impl RasterBackend {
 fn paint_spans(
     canvas: &mut Canvas<'_, '_>,
     spans: &Spans,
-    clip: &Spans,
+    clip: Option<&Spans>,
     clipped: &mut Spans,
-    use_clip: bool,
     paint: &Paint<'_>,
     opacity: f32,
     w: u32,
     h: u32,
 ) {
-    if use_clip {
-        spans.combine(clip, MaskOp::new(MaskMode::Intersect), w, h, clipped);
-        canvas.fill(clipped, paint, opacity);
-    } else {
-        canvas.fill(spans, paint, opacity);
+    match clip {
+        Some(clip) => {
+            spans.combine(clip, MaskOp::new(MaskMode::Intersect), w, h, clipped);
+            canvas.fill(clipped, paint, opacity);
+        }
+        None => canvas.fill(spans, paint, opacity),
     }
+}
+
+/// The clip level for `path` mapped by `m` inside `top`, which is at stack position `k - 1`.
+///
+/// An axis-aligned rectangle holding `top`'s bounds changes nothing and shares `top`'s
+/// coverage. Otherwise the path's coverage, intersected with `top`'s when it has one, goes in
+/// `clips[k]` (kept from frame to frame).
+#[allow(clippy::too_many_arguments)]
+fn push_clip(
+    raster: &mut Rasterizer,
+    clips: &mut Vec<Spans>,
+    tmp: &mut Spans,
+    top: ClipLevel,
+    k: usize,
+    path: &Path,
+    m: Affine,
+    w: u32,
+    h: u32,
+) -> ClipLevel {
+    let empty = Rect::new(0.0, 0.0, 0.0, 0.0);
+    let exact = exact_bounds(path, &m);
+    if m.b == 0.0
+        && m.c == 0.0
+        && is_rect(path)
+        && exact.is_some_and(|r| {
+            r.x0 <= top.rect.x0 && r.y0 <= top.rect.y0 && r.x1 >= top.rect.x1 && r.y1 >= top.rect.y1
+        })
+    {
+        return top;
+    }
+    if clips.len() <= k {
+        clips.resize_with(k + 1, Spans::new);
+    }
+    let rect = exact
+        .and_then(|r| {
+            intersect(
+                Rect::new(r.x0 - 1.0, r.y0 - 1.0, r.x1 + 1.0, r.y1 + 1.0),
+                top.rect,
+            )
+        })
+        .unwrap_or(empty);
+    let (lower, upper) = clips.split_at_mut(k);
+    let Some(out) = upper.first_mut() else {
+        return top;
+    };
+    match top.spans.and_then(|j| lower.get(j)) {
+        None => raster.fill(path, &m, FillRule::NonZero, w, h, out),
+        Some(parent) => {
+            raster.fill(path, &m, FillRule::NonZero, w, h, tmp);
+            tmp.combine(parent, MaskOp::new(MaskMode::Intersect), w, h, out);
+        }
+    }
+    ClipLevel {
+        spans: Some(k),
+        rect,
+    }
+}
+
+/// Whether `path` is one closed sub-path of four straight sides along the axes (the shape
+/// `scene` builds for a precomposition's clip).
+fn is_rect(path: &Path) -> bool {
+    use lottier_geom::PathEl;
+    let mut pts = [Point::ZERO; 4];
+    let mut n = 0;
+    for (i, el) in path.elements().enumerate() {
+        match (i, el) {
+            (0, PathEl::MoveTo(p)) | (1..=3, PathEl::LineTo(p)) => {
+                if let Some(slot) = pts.get_mut(n) {
+                    *slot = p;
+                }
+                n += 1;
+            }
+            (4, PathEl::Close) => {}
+            _ => return false,
+        }
+    }
+    let [a, b, c, d] = pts;
+    n == 4
+        && ((a.y == b.y && b.x == c.x && c.y == d.y && d.x == a.x)
+            || (a.x == b.x && b.y == c.y && c.x == d.x && d.y == a.y))
+}
+
+/// The bounds of `path` mapped by `m`, with no margin; `None` when empty or not finite.
+fn exact_bounds(path: &Path, m: &Affine) -> Option<Rect> {
+    mapped_bounds(path, m, 0.0)
 }
 
 /// The raster paint for a display-list paint; gradients use the next table slot, rebuilt only
@@ -342,6 +471,7 @@ fn layer_bounds(list: &DisplayList, push: usize) -> Option<Rect> {
                 depth -= 1;
                 continue;
             }
+            Command::PushClip { .. } | Command::PopClip => continue,
             Command::Fill {
                 path, transform, ..
             } => list
@@ -370,6 +500,11 @@ fn layer_bounds(list: &DisplayList, push: usize) -> Option<Rect> {
 /// The bounds of `path` grown by `grow` in its own space, mapped by `m`, plus one pixel for
 /// anti-aliasing; `None` when empty or not finite.
 fn device_bounds(path: &Path, m: &Affine, grow: f32) -> Option<Rect> {
+    mapped_bounds(path, m, grow).map(|r| Rect::new(r.x0 - 1.0, r.y0 - 1.0, r.x1 + 1.0, r.y1 + 1.0))
+}
+
+/// The bounds of `path` grown by `grow` in its own space, mapped by `m`.
+fn mapped_bounds(path: &Path, m: &Affine, grow: f32) -> Option<Rect> {
     let b = path.bounds()?;
     let (x0, y0, x1, y1) = (b.x0 - grow, b.y0 - grow, b.x1 + grow, b.y1 + grow);
     let mut r: Option<Rect> = None;
@@ -385,7 +520,7 @@ fn device_bounds(path: &Path, m: &Affine, grow: f32) -> Option<Rect> {
         }
         r = Some(r.map_or(Rect::new(q.x, q.y, q.x, q.y), |r| r.union_point(q)));
     }
-    r.map(|r| Rect::new(r.x0 - 1.0, r.y0 - 1.0, r.x1 + 1.0, r.y1 + 1.0))
+    r
 }
 
 /// The overlap of two rectangles, `None` when it is empty.

@@ -7,6 +7,9 @@ All notable changes to Lottier's public API are recorded here. The format follow
 ## Unreleased
 
 ### Added
+- `lottier`: `Composition::markers()` and `Composition::marker(name)`, the animation's named
+  segments, with `Marker` (name, start frame, duration in frames) re-exported from
+  `lottier_format::model`.
 - `lottier-geom`: `Point`, `Affine` (Canvas `a..f` layout; `then`, `invert`, `rotate_degrees`
   exact at right angles), `Rect`, and `Path` (move, line, cubic, close; `elements()` yielding
   `PathEl`; `transform`, `extend_transformed`, `bounds`; `clear` keeps capacity) with
@@ -86,6 +89,9 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - `lottier-format`: `WarningKind::InvalidUtf8`.
 
 ### Changed
+- `lottier`: `Player::render` draws precomposition layers (M5.3): each asset compiled once,
+  drawn with its own time (start offset, time stretch, time remapping, as lottie-web), clipped
+  to the layer's `w` x `h` and under the layer's opacity and blend mode.
 - `lottier`: `Player::render` animates (M5.1): keyframes are interpolated as lottie-web does
   (linear, hold, bezier and per-axis easing; points, colours, paths and gradient stops; spatial
   tangents by arc length) and auto-oriented layers turn along their motion. Before, an animated

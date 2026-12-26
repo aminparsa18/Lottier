@@ -16,9 +16,10 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! This is a first API (milestone M4): it renders shape, solid and null layers with groups,
-//! transforms, fills, strokes, gradients and opacity, animated by their keyframes (M5.1).
-//! Precompositions, masks, mattes and shape modifiers come later in M5; the final API (dynamic
+//! This is a first API (milestone M4): it renders shape, solid, null and precomposition layers
+//! (with time remapping, stretch and offsets) with groups, transforms, fills, strokes,
+//! gradients and opacity, animated by their keyframes (M5.1-M5.3). Masks, mattes and shape
+//! modifiers come later in M5; the final API (dynamic
 //! properties, dirty rectangles) in M6. See `planning.md`.
 //!
 //! Scene evaluation lives in this crate for now and moves to its own `lottier-scene` crate once
@@ -39,6 +40,7 @@ mod scene;
 use alloc::sync::Arc;
 use core::fmt;
 
+pub use lottier_format::model::Marker;
 pub use lottier_format::{FeatureReport, LoadOptions};
 pub use lottier_raster::{PixelFormat, Surface, SurfaceError};
 
@@ -149,6 +151,17 @@ impl Composition {
     /// Number of frames, `out_point - in_point`.
     pub fn frame_count(&self) -> f32 {
         self.inner.model.frame_count()
+    }
+
+    /// The named segments of the animation (`markers`), in file order: each a name (`cm`), a
+    /// start frame (`tm`) and a duration in frames (`dr`).
+    pub fn markers(&self) -> &[Marker] {
+        &self.inner.model.markers
+    }
+
+    /// The first marker named `name`.
+    pub fn marker(&self, name: &str) -> Option<&Marker> {
+        self.markers().iter().find(|m| m.name == name)
     }
 
     /// Features the file uses, the ones Lottier cannot render, and warnings.

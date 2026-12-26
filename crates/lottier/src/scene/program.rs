@@ -1,10 +1,15 @@
 //! The render program: a composition's layers compiled once into draw order with their parent
 //! chains resolved, and the per-frame evaluation of which layers draw, where and how opaque.
+//! Each precomposition asset is compiled once into its own [`CompProgram`], however many
+//! layers draw it (planning.md M5.3).
 
+use alloc::vec;
 use alloc::vec::Vec;
 
 use lottier_format::Composition;
-use lottier_format::model::{BlendMode, Color, LayerId, LayerKind, ShapeRange};
+use lottier_format::model::{
+    AssetKind, BlendMode, Color, LayerId, LayerKind, LayerRange, ShapeRange,
+};
 use lottier_geom::Affine;
 
 use super::transform;
@@ -23,9 +28,19 @@ pub(crate) enum NodeKind {
         /// `sh`.
         height: f32,
     },
+    /// A precomposition layer: draws [`Program::comps`]`[comp]` clipped to `width` x
+    /// `height` in its own space.
+    Precomp {
+        /// Index in [`Program::comps`].
+        comp: u32,
+        /// `w`.
+        width: f32,
+        /// `h`.
+        height: f32,
+    },
     /// Draws nothing, but its transform can be a parent's: null layers, hidden layers, matte
-    /// sources, and the kinds M4 does not draw yet (precompositions and time remapping in M5,
-    /// images in M7, text in M9; audio, cameras and data layers never draw).
+    /// sources, precomposition layers without a usable asset, and the kinds not drawn yet
+    /// (images in M7, text in M9; audio, cameras and data layers never draw).
     None,
 }
 
@@ -34,7 +49,7 @@ pub(crate) enum NodeKind {
 pub(crate) struct Node {
     /// The layer in the composition.
     pub(crate) layer: LayerId,
-    /// The parent's index in [`Program::nodes`].
+    /// The parent's index in [`CompProgram::nodes`].
     pub(crate) parent: Option<u32>,
     /// What it draws.
     pub(crate) kind: NodeKind,
@@ -60,7 +75,7 @@ impl Node {
 /// A layer to draw at one frame, bottom first.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct LayerInstance {
-    /// Index in [`Program::nodes`].
+    /// Index in [`CompProgram::nodes`].
     pub(crate) node: u32,
     /// Layer coordinates to surface pixels: the layer's transform, its parents', then the
     /// viewport's.
@@ -69,8 +84,49 @@ pub(crate) struct LayerInstance {
     pub(crate) opacity: f32,
 }
 
-/// The root composition compiled for rendering. Built once per composition; holds no
+/// Every composition of a file compiled for rendering: the root first, then each
+/// precomposition asset that a drawn layer uses, once. Built once per file; holds no
 /// per-playback state.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Program {
+    /// The root at 0, then precompositions.
+    pub(crate) comps: Vec<CompProgram>,
+}
+
+impl Program {
+    /// Compiles the root composition of `comp` and every precomposition it draws.
+    ///
+    /// Precomposition cycles are broken at load (planning.md D9), so this ends; each asset is
+    /// compiled once, so its cost is linear in the file.
+    pub(crate) fn compile(comp: &Composition) -> Self {
+        let mut asset_comp: Vec<Option<u32>> = vec![None; comp.assets.len()];
+        let mut queue = vec![comp.root];
+        let mut comps = Vec::new();
+        let mut next = 0;
+        while let Some(&range) = queue.get(next) {
+            comps.push(CompProgram::compile(
+                comp,
+                range,
+                &mut asset_comp,
+                &mut queue,
+            ));
+            next += 1;
+        }
+        Self { comps }
+    }
+
+    /// The root composition's program.
+    pub(crate) fn root(&self) -> Option<&CompProgram> {
+        self.comps.first()
+    }
+
+    /// Composition `i`.
+    pub(crate) fn comp(&self, i: u32) -> Option<&CompProgram> {
+        self.comps.get(i as usize)
+    }
+}
+
+/// One layer list (the root's or a precomposition's) compiled for rendering.
 ///
 /// Read from lottie-web's SVG renderer: layers are drawn from the last in the list to the
 /// first (`SVGRendererBase.renderFrame`, `appendElementInPos`); a hidden layer (`hd`) and a matte
@@ -79,8 +135,8 @@ pub(crate) struct LayerInstance {
 /// up the chain (`TransformElement.renderTransform`), while its opacity is its own only (set on
 /// its own `<g>`).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(crate) struct Program {
-    /// One per root layer, in file order (top first).
+pub(crate) struct CompProgram {
+    /// One per layer, in file order (top first).
     pub(crate) nodes: Vec<Node>,
     /// Nodes whose matrix a frame needs (drawn ones and their parents), parents first.
     eval_order: Vec<u32>,
@@ -88,10 +144,15 @@ pub(crate) struct Program {
     draw_order: Vec<u32>,
 }
 
-impl Program {
-    /// Compiles the root composition of `comp`.
-    pub(crate) fn compile(comp: &Composition) -> Self {
-        let root = comp.root;
+impl CompProgram {
+    /// Compiles the layer list `root`. A precomposition layer's asset gets the next index in
+    /// `queue` (its layer list is appended there) unless `asset_comp` already has one.
+    fn compile(
+        comp: &Composition,
+        root: LayerRange,
+        asset_comp: &mut [Option<u32>],
+        queue: &mut Vec<LayerRange>,
+    ) -> Self {
         let layers = comp.layer_slice(root);
         let len = layers.len();
         let nodes: Vec<Node> = layers
@@ -115,6 +176,18 @@ impl Program {
                         color: *color,
                         width: *width,
                         height: *height,
+                    },
+                    LayerKind::Precomp {
+                        asset: Some(a),
+                        width,
+                        height,
+                    } if drawn => match precomp_index(comp, *a, asset_comp, queue) {
+                        Some(i) => NodeKind::Precomp {
+                            comp: i,
+                            width: *width,
+                            height: *height,
+                        },
+                        None => NodeKind::None,
                     },
                     _ => NodeKind::None,
                 };
@@ -145,20 +218,25 @@ impl Program {
         }
     }
 
-    /// The layers drawn at `frame`, bottom first, into `out` (cleared first). `world` is
-    /// scratch space for every node's matrix, kept by the caller so a steady state allocates
-    /// nothing.
+    /// Appends the layers drawn at `frame` (in this composition's time), bottom first, to
+    /// `out`, their matrices followed by `outer` (the precomposition layer's matrix, or the
+    /// viewport's for the root). `world` is scratch space for every node's matrix: this
+    /// composition's take the entries from its length on, and are left there, so a caller
+    /// drawing nested compositions keeps one stack. Both are kept by the caller, so a steady
+    /// state allocates nothing.
     pub(crate) fn evaluate(
         &self,
         comp: &Composition,
         frame: f32,
-        viewport: Affine,
+        outer: Affine,
         world: &mut Vec<Affine>,
         out: &mut Vec<LayerInstance>,
     ) {
-        out.clear();
-        world.clear();
-        world.resize(self.nodes.len(), Affine::IDENTITY);
+        let base = world.len();
+        world.resize(base + self.nodes.len(), Affine::IDENTITY);
+        let Some(world) = world.get_mut(base..) else {
+            return;
+        };
         for &i in &self.eval_order {
             let Some(node) = self.nodes.get(i as usize) else {
                 continue;
@@ -196,11 +274,33 @@ impl Program {
             };
             out.push(LayerInstance {
                 node: i,
-                matrix: m.then(viewport),
+                matrix: m.then(outer),
                 opacity,
             });
         }
     }
+}
+
+/// The program index of precomposition asset `a`, queueing its layers the first time; `None`
+/// when it is not a precomposition (the model resolves `refId` only to precompositions, so
+/// this is a guard).
+fn precomp_index(
+    comp: &Composition,
+    a: lottier_format::model::AssetId,
+    asset_comp: &mut [Option<u32>],
+    queue: &mut Vec<LayerRange>,
+) -> Option<u32> {
+    let slot = asset_comp.get_mut(a.0 as usize)?;
+    if let Some(i) = *slot {
+        return Some(i);
+    }
+    let AssetKind::Precomp { layers, .. } = comp.asset(a)?.kind else {
+        return None;
+    };
+    let i = u32::try_from(queue.len()).ok()?;
+    queue.push(layers);
+    *slot = Some(i);
+    Some(i)
 }
 
 /// The nodes `draw_order` needs a matrix for, each after its parent.
@@ -261,7 +361,9 @@ mod tests {
     fn drawn(c: &Composition, frame: f32) -> Vec<LayerInstance> {
         let p = Program::compile(c);
         let (mut world, mut out) = (Vec::new(), Vec::new());
-        p.evaluate(c, frame, Affine::IDENTITY, &mut world, &mut out);
+        p.root()
+            .unwrap()
+            .evaluate(c, frame, Affine::IDENTITY, &mut world, &mut out);
         out
     }
 
@@ -270,7 +372,7 @@ mod tests {
         drawn(c, frame)
             .iter()
             .map(|l| {
-                let node = &p.nodes[l.node as usize];
+                let node = &p.root().unwrap().nodes[l.node as usize];
                 c.layer(node.layer).unwrap().index.unwrap()
             })
             .collect()
@@ -285,7 +387,7 @@ mod tests {
             layer(4, 4, r#","hd":true"#),   // hidden
             layer(4, 5, r#","td":1"#),      // matte source
             layer(4, 6, r#","tt":1"#),      // matted by 5: drawn (mattes are M5)
-            layer(0, 7, r#","refId":"x""#), // precomposition: M5
+            layer(0, 7, r#","refId":"x""#), // precomposition without its asset
             layer(2, 8, ""),                // image: M7
             layer(5, 9, ""),                // text: M9
             layer(6, 10, ""),               // audio
@@ -372,7 +474,9 @@ mod tests {
         let c = comp(&[layer(4, 1, r#","ks":{"p":{"k":[10,0]}}"#)]);
         let p = Program::compile(&c);
         let (mut world, mut out) = (Vec::new(), Vec::new());
-        p.evaluate(&c, 0.0, Affine::scale(2.0, 2.0), &mut world, &mut out);
+        p.root()
+            .unwrap()
+            .evaluate(&c, 0.0, Affine::scale(2.0, 2.0), &mut world, &mut out);
         assert_eq!(
             out[0].matrix.apply(Point::new(1.0, 0.0)),
             Point::new(22.0, 0.0)
@@ -390,6 +494,7 @@ mod tests {
             layer(4, 5, ""),
         ]);
         let p = Program::compile(&c);
+        let p = p.root().unwrap();
         assert_eq!(p.draw_order, [4, 0]);
         assert_eq!(p.eval_order, [4, 2, 1, 0]);
     }
@@ -398,9 +503,12 @@ mod tests {
     fn steady_state_keeps_buffers() {
         let c = comp(&[layer(4, 1, ""), layer(4, 2, "")]);
         let p = Program::compile(&c);
+        let p = p.root().unwrap();
         let (mut world, mut out) = (Vec::new(), Vec::new());
         p.evaluate(&c, 0.0, Affine::IDENTITY, &mut world, &mut out);
         let (wp, op) = (world.as_ptr(), out.as_ptr());
+        world.clear();
+        out.clear();
         p.evaluate(&c, 1.0, Affine::IDENTITY, &mut world, &mut out);
         assert_eq!((world.as_ptr(), out.as_ptr()), (wp, op));
     }

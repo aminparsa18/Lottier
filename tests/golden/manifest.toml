@@ -154,3 +154,26 @@ size = [200, 200]
 file = "tests/fixtures/scene-anim-shapes.json"
 frames = [0, 4, 10, 16, 20]
 size = [200, 200]
+
+# Precompositions and time (planning.md M5.3, D30).
+
+[[case]]
+file = "tests/fixtures/scene-precomp.json"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-precomp-time.json"
+frames = [0, 5, 10, 15, 20, 25]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-precomp-nested.json"
+frames = [0, 6, 12, 18]
+size = [200, 200]
+threshold = 0.03
+reason = """80% group opacity over a large flat area: every pixel under it is one premultiplied \
+level off, Chrome rounding the layer's colour down (yellow 192 x 0.8 = 153.6 stored as 153) where \
+Lottier rounds to nearest (154). The same fixture at opacity 100 scores 0.009, and 80% renders \
+of each renderer equal 0.8 times its own 100% render within 2.4/255 (planning.md M5.3). Scores \
+0.027."""
