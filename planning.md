@@ -260,11 +260,11 @@ flowchart TD
 - **Cached coverage for static subtrees.** If a whole layer or group is static, including its
   transform, its rasterized coverage is kept and reused until the output size changes. For typical
   stickers with static backgrounds this skips most of the drawing work.
-- **Keyframe cursor**: each animated track remembers the index of the last keyframe used.
-  Sequential playback hits the same or next keyframe, so lookup is O(1). Random seeking falls back
-  to binary search.
-- **Modifiers** (trim paths, round corners, offset path, zig-zag, pucker/bloat, twist, repeater,
-  merge paths) are applied in the spec's order on the geometry types from `lottier-geom`.
+- **Keyframe lookup** is a binary search over the track's times. A per-track cursor (the last
+  keyframe used, O(1) in sequential playback) was planned here and measured in M5.1: on corpus
+  tracks (median 3 keyframes) it cannot save 1% of a frame, so it is not built (D29).
+- **Modifiers** (trim paths, round corners, offset path, zig-zag, pucker/bloat, twist, repeater;
+  merge paths after v1, D26) are applied in the spec's order on the geometry types from `lottier-geom`.
 - **Dynamic properties.** Callers can override properties by key path (`"**.Fill 1.Color"`), as
   rlottie and lottie-ios allow. Overrides live in the player, never in the shared composition.
   Telegram-style colour replacement becomes a special case of this.
@@ -349,7 +349,8 @@ primary reference; lottie-web behaviour decides the cases the spec leaves open.
 | Masks (all modes, opacity, expansion) | ✅ | Feather |
 | Track mattes (alpha, inverted alpha, luma, inverted luma), including the newer `tp` field | ✅ | |
 | Trim paths (simultaneous and individual) | ✅ | |
-| Repeater, round corners, merge paths | ✅ | |
+| Repeater, round corners | ✅ | |
+| Merge paths | Ignored, as lottie-web (D26) | ✅ boolean operations |
 | Offset path, zig-zag, pucker/bloat, twist | | ✅ |
 | Layer blend modes | Normal, multiply, screen | All |
 | Image layers (embedded base64 and dotLottie assets; PNG, JPEG, WebP) | ✅ (feature `images`) | |
@@ -651,6 +652,73 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   order (a path gets the one it had last frame), dashes are copied back rather than swapped,
   and the free list makes room while a frame is built. A counting-allocator test checks that a
   second render of a frame allocates nothing.
+- **D26. Merge paths are ignored in v1, as lottie-web does** (decided 2026-12-26, for M5). The
+  Lottie spec does not define them and lottie-web 5.13.0 registers no `mm` modifier
+  (`ShapeModifiers.registerModifier` covers `tm`, `pb`, `rp`, `rd`, `zz`, `op`, `ms`), so the
+  shapes draw as if `mm` were absent, and that is what the references show. 53 of the 531 corpus
+  files use them. After Effects' meaning (boolean union, subtract, intersect, exclude) needs path
+  booleans in `lottier-geom` with no reference renderer to check them, and moves to M9 with the
+  other modifiers. `Feature::MergePaths` stays `supported_in_v1` (it renders as the reference
+  renders it), and its documentation says it is ignored.
+- **D27. How M5's exit is measured** (decided 2026-12-26). The files that count are the corpus
+  files that load and whose `FeatureReport` uses no feature with `supported_in_v1() == false`
+  (text, effects, expressions, 3D, cameras, layer styles, mask feather, offset path and the other
+  later modifiers, blend modes v1 does not draw) and no image layer (M7). Each is rendered at its
+  in-point, its middle frame and 3/4 of the way through, at its own size fitted within 512 px,
+  and passes within the default threshold (0.025) or a per-file one with a reason, as fixtures
+  do. At least 90% of the counted files must pass every frame. Files out of scope are rendered
+  and listed in the report but not counted. Corpus references live in the gitignored cache
+  (D21).
+- **D28. `lottier` gets its own `math.rs` over `libm`** (decided 2026-12-26, for M5).
+  Interpolation needs `sqrt` (spatial bezier lengths), `atan2` (auto-orient) and `floor` (time
+  remapping, frame rounding) in the facade crate, and `core` has none of them; `f32::floor` and
+  friends compile in tests (std is linked) but break the `no_std` wasm build. As in
+  `lottier-geom` (D14) and `lottier-raster` (D17): std builds call the standard library, `no_std`
+  builds `libm` (MIT OR Apache-2.0, already in the workspace). Rejected: moving easing into
+  `lottier-geom` so the facade needs no float functions (easing is not geometry, and later steps
+  need maths in the scene too).
+
+- **D29. Keyframe interpolation follows lottie-web** (decided 2026-12-26, in M5.1). Read from
+  lottie-web 5.13.0 (`PropertyFactory.js` `interpolateValue` and
+  `KeyframedMultidimensionalProperty`, `ShapeProperty.js` `interpolateShape`, `BezierEaser.js`,
+  `bez.js` `buildBezierData`, `TransformProperty.js`, `TransformElement.js`):
+  - Keyframe times are in the time of the composition that holds the layer: lottie-web subtracts
+    the layer's `st` from the frame and from every keyframe time, so it cancels, and a layer's
+    own `sr` does not enter (time stretch applies to a precomposition's content: `CompElement`
+    divides the inner time by `sr`; M5.3).
+  - Before the first keyframe, the first value; from the last keyframe on, the last value;
+    otherwise the segment ending at the first keyframe later than the frame, so a frame on a
+    keyframe starts its segment and two keyframes at one time jump there to the second's value
+    (the spec allows either). A hold keyframe keeps its value until the next one. A frame that is
+    not a number counts as before the first keyframe.
+  - Easing is the CSS cubic bezier from `o` to `i`, one curve per component when the handles
+    are arrays, the first curve past their length; handles on the diagonal are linear, and 0
+    and 1 map to themselves. `t` is solved to 1e-9 (Newton steps inside a bisection bracket)
+    where lottie-web runs four Newton steps from an 11-sample table, which agrees within its own
+    error. Handle `x` values are clamped to [0, 1], as the spec says they are. Paths and spatial
+    points take a single progress, the first curve's.
+  - Values mix component by component in straight values: numbers, points, colours, gradient
+    numbers (colour and opacity stops as lottie-web's one array, so curve `i` eases number
+    `i`), path vertices and tangents. A path keeps the first keyframe's vertex count and closed
+    flag at every frame (lottie-web interpolates into a copy of it); a vertex or gradient number
+    one keyframe lacks is taken from the other, where lottie-web reads past the array.
+  - Spatial tangents (`to`, `ti`, on any point-valued property): the point moves along the
+    cubic from the value to the next by arc length, the eased progress choosing the distance
+    along a 150-point polyline of it. Tangents whose ends lie on the line between the values
+    (determinant within ±0.001, `pointOnLine2D`), or zero tangents between equal values, are
+    dropped at load, and the point moves straight with per-component easing. lottie-web's walk
+    returns the end for a distance it never reaches (an ease below 0 or above 1), which is
+    followed. Hold wins over tangents (lottie-web would throw on a hold keyframe with `to`; none
+    in the corpus has one).
+  - Auto-orient (layers only) adds `atan2` of the position's motion to the rotation, from 0.01
+    frames back to now; from the first keyframe to 0.01 later before it, from 0.05 before the
+    last (0.01 for a split position) to the last after it; nothing without keyframes.
+  - No keyframe cursor (§3.4): `benches/render.rs` `keyframes` renders 40 shapes with 4 tracks
+    each at 64 px, with 2 and with 1000 keyframes per track (values linear in time, so the
+    frames are identical). The difference, the whole cost of the binary search at 10 steps, is
+    about 5 µs of 38 (≈30 ns a lookup). Corpus tracks have a median of 3 keyframes (p99 41,
+    max 239), 1 or 2 steps, where a cursor would save a few nanoseconds a track: under 1% of a
+    frame. M6 can revisit with corpus frames.
 
 ## 8. Open decisions
 
@@ -1195,8 +1263,99 @@ by the golden images in S5-S6.
 ### M5. Animation
 - Keyframe interpolation (linear, hold, bezier easing, spatial bezier for position), keyframe cursor.
 - Precomps, time remapping, time stretch, in/out points, markers.
-- Masks, track mattes, trim paths, repeater, round corners, merge paths.
-- Exit: at least 90% of the corpus within the image-difference threshold on sampled frames.
+- Masks, track mattes, trim paths, repeater, round corners, merge paths (ignored, D26).
+- Exit: at least 90% of the corpus within the image-difference threshold on sampled frames
+  (which files and frames: D27).
+
+Steps, one PR each (decided 2026-12-26, with D26-D28). Mark a step "✅ Done" with a line on
+what landed. As in M4: behaviour is read from lottie-web 5.13.0's SVG renderer
+(`reference/lottie-web`) and the spec, each finding recorded as a decision with the file it came
+from; each step adds one-feature golden fixtures (`tests/golden/make_fixtures.py`, 100x100
+rendered at 200x200, frames at keyframes and mid-segment) and extends `tests/alloc.rs` so a
+second render of an animated frame still allocates nothing. Local checks per step: tests with
+and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo deny`, docs, fmt,
+`cargo xtask golden`.
+- **M5.1. Keyframe interpolation.** ✅ Done. `scene::value::sample` interpolates (the single
+  place M4 left for it): linear, hold, cubic bezier easing (lottie-web's `BezierEaser`: Newton
+  steps and subdivision on an 11-sample table), per-axis easing, values before the first and
+  after the last keyframe, the hold quirks of `interpolateValue` (`PropertyFactory.js`). Kinds:
+  numbers, vectors, colours (straight values), bezier paths (vertex by vertex) and gradient
+  stops (number by number). Spatial bezier for position (`to`/`ti`): lottie-web walks a
+  polyline of the segment by length (`bez.buildBezierData`), which is followed. Auto-orient
+  (`ao`). Which time keyframes are in is read from lottie-web. A keyframe cursor in `Scratch`
+  (§3.4), kept only if a divan benchmark shows it beats binary search (§6). The `lottier`
+  crate's `math.rs` (D28). Tests: easing against the cubic solved by hand, each value kind,
+  segment edges, hold, spatial paths against the bezier at the eased arc length; golden
+  fixtures for each kind of animation at several frames.
+  Landed (rules in D29):
+  - `scene/value.rs`: `sample` for numbers, points and colours (a `Lerp` trait), with spatial
+    curves (`SpatialCurve`: lottie-web's 150-point polyline walked by arc length, in `f64`);
+    `sample_bezier` builds an animated path straight into the shape builder's path, and
+    `sample_stops` mixes gradient stops straight into the display list
+    (`DisplayList::push_stops_with`), so animation adds no buffer. `ease` solves the cubic.
+    Keyframes are found by binary search; no cursor (D29: under 1% of a frame on corpus
+    tracks, measured by the new `keyframes` bench).
+  - `scene/transform.rs`: `oriented_matrix` adds auto-orient for layers.
+  - `src/math.rs` (D28): `atan2`, `abs64`, `sqrt64` over `libm` without std.
+  - Keyframe times turned out to be in the containing composition's time, not `(f − st) / sr`
+    as this plan first said: `st` cancels in lottie-web and `sr` only enters precompositions.
+
+  Tests (value and transform, 12 new):
+  - easing against the Bernstein cubic at 19 points for four curves (one overshooting), the
+    linear, 0/1, clamped-handle and non-finite shortcuts;
+  - segment lookup before, on and after keyframes, NaN, hold, two keyframes at one time;
+  - bezier and per-axis easing on points and colours;
+  - spatial points against a 100 000-chord arc-length reference within 0.05, the ends, the
+    difference from the parametric point, lottie-web's walk edge, tangents on the line, zero
+    tangents, a loop;
+  - path morphs (vertex count and closed flag from the first keyframe, a vertex one keyframe
+    lacks), gradient numbers;
+  - auto-orient through segments and past both ends, on top of `r`, split positions, static
+    positions.
+
+  Two deliberate breaks fail them (a keyframe that ends its segment instead of starting the
+  next; the motion direction reversed). `tests/alloc.rs` gains an animation played twice at
+  quarter frames: eased, per-axis, hold and spatial keyframes, auto-orient, a morph from four
+  vertices to five, gradient stops, a dash offset and a polystar's point count. The second pass
+  allocates nothing; an allocation slipped into `sample_bezier` fails it. Six golden fixtures
+  (`scene-anim-transform`, `-easing`, `-spatial`, `-path`, `-paint`, `-shapes`) at 5-7 frames
+  each, on keyframes and inside segments: all 33 frames pass, mean FLIP 0.0000-0.0115.
+- **M5.2. Corpus golden images.** Extend `cargo xtask golden` to the corpus (D27): pick the
+  in-scope files from their `FeatureReport`, render their references with lottie-web into
+  `corpus/cache/golden/` (`--update --corpus`), compare at the three frames, and write the
+  report with a summary (counted, passing, failing by FLIP, out of scope by feature). A corpus
+  manifest holds per-file thresholds and reasons. Done early so each later step reports the pass
+  rate it reaches; this step records the starting rate.
+- **M5.3. Precompositions and time.** Nested programs: a precomposition layer compiles its
+  asset's layers once, and each use becomes an instance with its own time, bounded by
+  `LoadOptions::max_precomp_instances` and depth (already checked at load, D10). Time: start
+  offset, time stretch, time remapping (`tm`, seconds × frame rate), the precomposition clipped
+  to its `w`/`h`, a precomposition's opacity as one layer over its content, in/out points of
+  inner layers in the inner time. Markers: `Composition::markers()` (name, start, duration).
+  Tests: frame mapping by hand for each time feature and nested ones, the instance limit,
+  clipping; golden fixtures.
+- **M5.4. Masks.** New display commands for a layer's mask (coverage built with
+  `Spans::combine`, D19) and the scene's mapping: modes add, subtract, intersect, lighten,
+  darken, difference and none; opacity; inversion (D19 leaves lottie-web's geometric inversion
+  open); expansion (stroke or erode); the start value; animated mask paths. Masks in a layer's
+  space under its transform and over its precomposition content. Tests against the exact
+  coverage reference; golden fixtures per mode.
+- **M5.5. Track mattes.** Matte commands on `Canvas::pop_matte` (D20): alpha, inverted alpha,
+  luma, inverted luma, the matte source found by `tp` or as the layer above, any layer kind as
+  a source (precompositions included), the source's own transform, parents and visibility.
+  `scene-luma-matte` joins the manifest. Tests; golden fixtures per mode.
+- **M5.6. Trim paths.** In `ShapeBuilder`, with the scope lottie-web gives modifiers within
+  groups (read from `SVGShapeElement.searchShapes` and `TrimModifier.js`): start, end, offset,
+  simultaneous and individual modes, trims stacked on trims, on `lottier-geom`'s `TrimRange`.
+  Tests; golden fixtures.
+- **M5.7. Repeater and round corners.** Repeater (`RepeaterModifier.js`): copies of what
+  precedes it in its group, paints included, with the per-copy transform and start and end
+  opacity, composite order, bounded by the repeater limit (D10). Round corners
+  (`RoundCornersModifier.js`, the spec's rules). Merge paths ignored (D26). Tests; golden
+  fixtures.
+- **M5.8. Fuzzing and the exit.** The parse-plus-render fuzz target (§5: a few frames of each
+  input at a small size). Close the gaps the corpus report shows; each difference from lottie-web
+  becomes a fix or a decision. Exit per D27; mark M5 done.
 
 ### M6. Public API and performance
 - Final `Composition` / `Player` / `Surface` API, dynamic properties, dirty rectangles.

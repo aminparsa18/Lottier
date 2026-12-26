@@ -121,3 +121,36 @@ size = [200, 200]
 file = "tests/fixtures/scene-transforms.json"
 frames = [0]
 size = [200, 200]
+
+# Animation (planning.md M5.1): keyframes at 0, 10 and 20; frames on keyframes and inside
+# segments.
+
+[[case]]
+file = "tests/fixtures/scene-anim-transform.json"
+frames = [0, 4, 10, 16, 20, 25]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-anim-easing.json"
+frames = [0, 4, 10, 16, 20]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-anim-spatial.json"
+frames = [0, 5, 12, 15, 20, 26, 29]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-anim-path.json"
+frames = [0, 4, 10, 16, 20]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-anim-paint.json"
+frames = [0, 4, 10, 16, 20]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-anim-shapes.json"
+frames = [0, 4, 10, 16, 20]
+size = [200, 200]

@@ -66,16 +66,20 @@ crates/lottier-raster   rasterizer (M3 done; R1-R7 in planning.md): coverage ras
                         pixel test compares with; tests/exit.rs: M3's exit over every primitive; benches/raster.rs (divan, coverage, paint, mask and layer rate)
 crates/lottier          public facade: Composition, Player, Error (first API, M4 S3; final in M6);
                         backend.rs draws a DisplayList with lottier-raster (D25). Scene evaluation in
-                        src/scene/ (M4 steps S1-S6 in planning.md): program.rs (load-time compile:
-                        root layers in draw order, parents resolved; per frame, LayerInstances with
-                        matrix and opacity), transform.rs (lottie-web's ks/tr matrix, D23),
-                        viewport.rs (xMidYMid meet fit + clip), value.rs (property at a frame:
-                        the first keyframe until M5), shapes.rs (shape tree -> commands, paint
+                        src/scene/ (M4 steps S1-S6, M5 steps in planning.md): program.rs (load-time
+                        compile: root layers in draw order, parents resolved; per frame,
+                        LayerInstances with matrix and opacity), transform.rs (lottie-web's ks/tr
+                        matrix, D23; auto-orient), viewport.rs (xMidYMid meet fit + clip),
+                        value.rs (keyframe interpolation, D29: easing, spatial curves, paths and
+                        gradient stops mixed straight into their buffers; tests in value/tests.rs),
+                        shapes.rs (shape tree -> commands, paint
                         scope and group opacity as lottie-web's SVG renderer, D24), display.rs
                         (backend-neutral DisplayList: Fill/Stroke/PushLayer/PopLayer, reused
                         path buffers), mod.rs build() per frame; tests.rs. tests/render.rs (vs the
                         exact reference, sharing lottier-raster/tests/common), tests/alloc.rs
-                        (counting allocator: a second render allocates nothing), benches/render.rs
+                        (counting allocator: a second render, and a second pass of an animation,
+                        allocate nothing), benches/render.rs (per fixture; keyframe lookup cost);
+                        src/math.rs (float functions: std or libm, D28)
 xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed
                         and memory for now; src/bench.rs) with a live dashboard (src/live.rs), statistics
                         (src/stats.rs) and an SVG summary card (src/svg.rs); golden (src/golden.rs:

@@ -352,6 +352,7 @@ name = "lottier"
 version = "0.0.0"
 dependencies = [
  "divan",
+ "libm",
  "lottier-format",
  "lottier-geom",
  "lottier-raster",

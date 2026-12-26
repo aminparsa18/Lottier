@@ -14,6 +14,8 @@ std = ["lottier-geom/std", "lottier-format/std", "lottier-raster/std"]
 lottier-geom.workspace = true
 lottier-format.workspace = true
 lottier-raster.workspace = true
+# Float functions in no_std builds (planning.md D28), as lottier-geom and lottier-raster.
+libm = { version = "0.2.16", default-features = false }
 
 [lints]
 workspace = true

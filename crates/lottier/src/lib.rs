@@ -16,10 +16,10 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! This is a first API (milestone M4): it renders static shapes (shape, solid and null layers,
-//! groups, transforms, fills, strokes, gradients, opacity). Animation, precompositions, masks
-//! and mattes come in M5; the final API (dynamic properties, dirty rectangles) in M6. See
-//! `planning.md`.
+//! This is a first API (milestone M4): it renders shape, solid and null layers with groups,
+//! transforms, fills, strokes, gradients and opacity, animated by their keyframes (M5.1).
+//! Precompositions, masks, mattes and shape modifiers come later in M5; the final API (dynamic
+//! properties, dirty rectangles) in M6. See `planning.md`.
 //!
 //! Scene evaluation lives in this crate for now and moves to its own `lottier-scene` crate once
 //! its boundary is clear.
@@ -33,6 +33,7 @@ extern crate alloc;
 extern crate std;
 
 mod backend;
+mod math;
 mod scene;
 
 use alloc::sync::Arc;

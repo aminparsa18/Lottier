@@ -82,7 +82,8 @@ features! {
     RoundCorners = "round-corners", true;
     /// Repeater (`rp`).
     Repeater = "repeater", true;
-    /// Merge paths (`mm`).
+    /// Merge paths (`mm`). Counted as supported because Lottier draws it as lottie-web does:
+    /// ignored, the shapes painted as if it were absent (`planning.md` D26).
     MergePaths = "merge-paths", true;
     /// Offset path (`op`).
     OffsetPath = "offset-path", false;

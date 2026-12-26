@@ -178,6 +178,16 @@ impl DisplayList {
         }
     }
 
+    /// Copies the numbers `numbers` yields into [`DisplayList::stops`].
+    pub(crate) fn push_stops_with(&mut self, numbers: impl Iterator<Item = f32>) -> StopRange {
+        let start = self.stops.len() as u32;
+        self.stops.extend(numbers);
+        StopRange {
+            start,
+            len: self.stops.len() as u32 - start,
+        }
+    }
+
     /// The numbers of a stop range.
     pub(crate) fn stop_numbers(&self, r: StopRange) -> &[f32] {
         let start = r.start as usize;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes the static-shape fixtures of the golden images (planning.md M4 S6) into tests/fixtures/.
+"""Writes the golden-image fixtures (planning.md M4 S6, M5) into tests/fixtures/.
 
 One feature per file, laid out to be looked at: a 100x100 composition, rendered at 200x200 by
 `cargo xtask golden` (see tests/golden/manifest.toml). Our own files, so their licence is ours.
@@ -350,5 +350,141 @@ write("scene-luma-matte", [
                              for i, c in enumerate(BANDS)], td=1),
     solid_layer(2, "white", "#ffffff", 100, 100, tt=3),
 ])
+
+
+# --- Animation (planning.md M5.1) ----------------------------------------------------------------
+#
+# Keyframes as After Effects writes them: values always arrays, every eased keyframe with both
+# handles (lottie-web reads `o.x` on any keyframe that is not a hold), the last one without.
+
+LINEAR = ((0, 0), (1, 1))
+EASE = ((0.333, 0), (0.667, 1))
+OVERSHOOT = ((0.5, -0.5), (0.5, 1.5))
+
+
+def kf(t, v, ease=LINEAR, hold=False, to=None, ti=None, last=False, axes=1):
+    k = {"t": t, "s": v if isinstance(v, list) else [v]}
+    if hold:
+        k["h"] = 1
+    elif not last:
+        (ox, oy), (ix, iy) = ease
+        if axes == 0:
+            # Scalar handles, as After Effects writes them on spatial properties.
+            k["o"], k["i"] = {"x": ox, "y": oy}, {"x": ix, "y": iy}
+        else:
+            k["o"], k["i"] = {"x": [ox] * axes, "y": [oy] * axes}, {"x": [ix] * axes, "y": [iy] * axes}
+    if to is not None:
+        k["to"], k["ti"] = list(to), list(ti)
+    return k
+
+
+def anim(*keys):
+    return {"a": 1, "k": list(keys)}
+
+
+def frames3(v0, v1, v2, ease=LINEAR, axes=1):
+    """Keyframes at 0, 10 and 20."""
+    return anim(kf(0, v0, ease, axes=axes), kf(10, v1, ease, axes=axes), kf(20, v2, last=True))
+
+
+# Layer transform: position (linear), rotation (eased), scale (hold then linear), opacity and
+# anchor, on a square layer; a static layer as a reference point.
+write("scene-anim-transform", [
+    shape_layer(1, "moving", [rect((0, 0), (24, 24)), fill(BLUE)], k={
+        "a": frames3([0, 0], [6, 6], [0, 0]),
+        "p": frames3([20, 25], [80, 25], [50, 75]),
+        "s": anim(kf(0, [100, 100], hold=True), kf(10, [150, 60]), kf(20, [80, 120], last=True)),
+        "r": frames3(0, 90, 45, EASE),
+        "o": frames3(100, 40, 100),
+    }),
+    shape_layer(2, "still", [rect((50, 50), (6, 6)), fill(DARK)]),
+])
+
+# Easing: four bars growing to the right over 0-20 with linear, ease, overshoot and hold, and a
+# fifth eased per axis (x eased, y linear), so every frame shows the curves side by side.
+def bar(y, ease, hold=False, per_axis=False):
+    if per_axis:
+        k0 = {"t": 0, "s": [5, y - 4], "o": {"x": [0.333, 0], "y": [0, 0]},
+              "i": {"x": [0.667, 1], "y": [1, 1]}}
+        p = anim(k0, kf(20, [75, y + 4], last=True))
+    else:
+        p = anim(kf(0, [5, y], ease, hold=hold, axes=2), kf(20, [75, y], last=True))
+    t = {"ty": "tr", "p": p, "a": prop([0, 0]), "s": prop([100, 100]), "r": prop(0), "o": prop(100)}
+    return {"ty": "gr", "nm": f"bar{y}", "it": [rect((10, 0), (20, 10)), fill(BLUE), t]}
+
+
+write("scene-anim-easing", [shape_layer(1, "bars", [
+    bar(15, LINEAR), bar(32, EASE), bar(49, OVERSHOOT), bar(66, LINEAR, hold=True),
+    bar(83, None, per_axis=True),
+])])
+
+# Spatial bezier: an arrow moving along an S curve with auto-orient, and a dot following the
+# same curve without it, 14 units above (its anchor); then a straight segment whose
+# tangents are zero.
+ARROW = path([(-10, -6), (10, 0), (-10, 6), (-5, 0)])
+spatial = anim(
+    kf(0, [15, 80], EASE, to=(0, -60), ti=(-40, 0), axes=0),
+    kf(15, [55, 25], EASE, to=(40, 0), ti=(0, -30), axes=0),
+    kf(25, [85, 75], LINEAR, to=(0, 0), ti=(0, 0), axes=0),
+    kf(29, [85, 95], last=True),
+)
+write("scene-anim-spatial", [
+    shape_layer(1, "arrow", [ARROW, fill(RED)], k={"p": spatial, "a": prop([0, 0]),
+                "s": prop([100, 100]), "r": prop(0), "o": prop(100)}, ao=1),
+    shape_layer(2, "dot", [ellipse((0, 0), (6, 6)), fill(DARK)], k={"p": spatial,
+                "a": prop([0, 14]), "s": prop([100, 100]), "r": prop(0), "o": prop(100)}),
+])
+
+# Path morph: a square into a rounded diamond and back to a wider shape, vertex by vertex with
+# tangents animating too.
+def shape_kf(t, verts, ins, outs, ease=EASE, last=False):
+    return kf(t, [{"c": True, "v": verts, "i": ins, "o": outs}], ease, last=last)
+
+
+Z4 = [[0, 0]] * 4
+write("scene-anim-path", [shape_layer(1, "morph", [
+    {"ty": "sh", "ks": anim(
+        shape_kf(0, [[25, 25], [75, 25], [75, 75], [25, 75]], Z4, Z4),
+        shape_kf(10, [[50, 10], [90, 50], [50, 90], [10, 50]],
+                 [[-15, 0], [0, -15], [15, 0], [0, 15]], [[15, 0], [0, 15], [-15, 0], [0, -15]]),
+        shape_kf(20, [[10, 35], [90, 35], [80, 70], [20, 70]], Z4, Z4, last=True),
+    )},
+    fill(GREEN), stroke(DARK, 3),
+])])
+
+# Paints: fill colour and opacity, stroke width and colour, a dash offset, gradient stops and
+# end point.
+dash_stroke = stroke(DARK, 4, lc=1)
+dash_stroke["d"] = [{"n": "d", "nm": "Dash", "v": prop(8)}, {"n": "g", "nm": "Gap", "v": prop(6)},
+                    {"n": "o", "nm": "Offset", "v": frames3(0, 14, 40)}]
+grad = gradient("gf", 1, (-20, 0), (20, 0), [(0, RED), (1, BLUE)])
+grad["g"] = {"p": 2, "k": frames3([0, *RED, 1, *BLUE], [0.3, *YELLOW, 0.7, *GREEN],
+                                  [0, *BLUE, 1, *RED])}
+grad["e"] = frames3([20, 0], [0, 20], [20, 0])
+write("scene-anim-paint", [shape_layer(1, "paints", [
+    group("fill", [rect((25, 25), (36, 36)),
+                   {"ty": "fl", "c": frames3([*RED, 1], [*BLUE, 1], [*YELLOW, 1], axes=4),
+                    "o": frames3(100, 30, 100), "r": 1}]),
+    group("stroke", [ellipse((75, 25), (30, 30)),
+                     {"ty": "st", "c": frames3([*GREEN, 1], [*DARK, 1], [*RED, 1], axes=4),
+                      "o": prop(100), "w": frames3(2, 9, 4), "lc": 2, "lj": 2, "ml": 4}]),
+    group("dash", [path([(10, 75), (45, 75)], closed=False), dash_stroke]),
+    group("gradient", [rect((0, 0), (36, 36)), grad], p=(75, 75)),
+])])
+
+# Shape parameters: rectangle size and roundness, ellipse size and position, star radii,
+# rotation and point count (rounded down by lottie-web).
+st = star((75, 72), 22, 10, 5)
+st["or"], st["ir"] = frames3(22, 14, 24), frames3(10, 4, 12)
+st["r"], st["pt"] = frames3(0, 72, 20), frames3(5, 8.5, 3)
+write("scene-anim-shapes", [shape_layer(1, "shapes", [
+    group("rect", [{"ty": "rc", "d": 1, "p": prop([28, 28]), "s": frames3([40, 20], [20, 40], [44, 44], axes=2),
+                    "r": frames3(0, 10, 4)}, fill(RED)]),
+    group("ellipse", [{"ty": "el", "d": 1, "p": frames3([72, 28], [78, 22], [72, 30], axes=2),
+                       "s": frames3([20, 20], [36, 14], [10, 30], axes=2)}, fill(BLUE)]),
+    group("star", [st, fill(YELLOW), stroke(DARK, 2)]),
+    group("poly", [star((28, 72), 18, 0, 3, sy=2) | {"pt": frames3(3, 6, 4), "r": frames3(0, 60, 0)},
+                   fill(GREEN)]),
+])])
 
 print("wrote fixtures to", os.path.normpath(OUT))

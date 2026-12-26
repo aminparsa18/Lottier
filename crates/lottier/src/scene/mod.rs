@@ -7,7 +7,7 @@
 //! - S2: shapes and paints into a display list ([`display::DisplayList`], [`build`]);
 //! - S3: the raster backend (`crate::backend`) and the `Player` that owns the buffers.
 //!
-//! M4 evaluates every property at one value ([`value::sample`]); keyframe interpolation is M5.
+//! M5 adds animation: [`value`] interpolates keyframes (M5.1, planning.md D29).
 
 pub(crate) mod display;
 mod program;
