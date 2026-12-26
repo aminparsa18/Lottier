@@ -97,6 +97,37 @@ fn minimal_composition() {
 }
 
 #[test]
+fn shape_direction_is_kept_as_written() {
+    // planning.md D15: `d` is stored as written; lottie-web's reading differs per shape.
+    let cases: [(&str, Direction, bool, bool); 7] = [
+        ("", Direction::Missing, true, false),
+        (r#","d":1"#, Direction::Clockwise, false, false),
+        (r#","d":2"#, Direction::Two, false, false),
+        (r#","d":3"#, Direction::CounterClockwise, true, true),
+        (r#","d":3.0"#, Direction::CounterClockwise, true, true),
+        (r#","d":2.5"#, Direction::Other, true, false),
+        (r#","d":0"#, Direction::Other, true, false),
+    ];
+    for (d, expected, reversed_rect, reversed) in cases {
+        let json = format!(
+            r#"{{"v":"5.7.4","fr":30,"ip":0,"op":60,"w":100,"h":100,"layers":[
+            {{"ty":4,"ip":0,"op":60,"st":0,"ks":{{}},"shapes":[
+            {{"ty":"rc","p":{{"a":0,"k":[0,0]}},"s":{{"a":0,"k":[10,10]}},"r":{{"a":0,"k":0}}{d}}}]}}]}}"#
+        );
+        let c = parse_json(json.as_bytes(), &LoadOptions::default()).unwrap();
+        let LayerKind::Shape { shapes } = root(&c)[0].kind else {
+            panic!("not a shape layer")
+        };
+        let ShapeKind::Rect { direction, .. } = c.shape_slice(shapes)[0].kind else {
+            panic!("not a rectangle")
+        };
+        assert_eq!(direction, expected, "d = {d:?}");
+        assert_eq!(direction.reversed_rect(), reversed_rect, "d = {d:?}");
+        assert_eq!(direction.reversed(), reversed, "d = {d:?}");
+    }
+}
+
+#[test]
 fn escaped_and_long_keys() {
     // Keys with escapes are unescaped into an owned string rather than borrowed from the input;
     // a key longer than the inline key buffer is ignored like any unknown key.
@@ -418,7 +449,8 @@ fn rectangle_ellipse_polystar() {
     else {
         panic!()
     };
-    assert_eq!(*direction, Direction::Reversed);
+    assert_eq!(*direction, Direction::CounterClockwise);
+    assert!(direction.reversed());
     assert_eq!(*size, Property::Static(Vec2::new(30.0, 30.0)));
 
     let c = load("shape-polystar");
