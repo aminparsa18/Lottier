@@ -79,6 +79,8 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - `lottier-format`: `FeatureReport`: features used (`Feature`), features v1 cannot render, and
   grouped warnings (`Warning`, `WarningKind`).
 - `lottier-cli`: `lottier info <file> [--json]`.
+- `lottier-cli`: `lottier render <file> -o <out.png> [--frame N] [--size WxH] [--background
+  COLOR]`, one frame to an 8-bit RGBA PNG.
 - Workspace skeleton: `lottier`, `lottier-geom`, `lottier-format` and `lottier-raster` crates,
   with no public API yet.
 - `lottier-format`: `WarningKind::InvalidUtf8`.
