@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 06a9ce0238b26f9f2b49b969698a9fb2e3b2ec7fa9f12259c16baaabb768c60c # shrinks to dst = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], rgba = (0.0, 0.0, 0.0, 0.51008177), opacity = 0.62442815, coverage = [1, 1, 1, 1, 1, 1, 1, 65]
+cc b3c18414ad25429864aefd2787ffc7e53d3b48c72d95e61f1b633c1b442452f7 # shrinks to dst = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 2]], rgba = (0.0, 0.0, 0.0, 0.9077393), opacity = 0.5537392, coverage = [1, 1, 1, 1, 1, 1, 1, 255]

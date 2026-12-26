@@ -1,0 +1,223 @@
+//! The caller's pixel buffer.
+
+use core::fmt;
+
+use crate::composite;
+use crate::paint::{Color, Paint, Premul};
+use crate::rasterizer::MAX_DIMENSION;
+use crate::spans::Spans;
+
+/// How a [`Surface`] stores its pixels: 4 bytes each, premultiplied alpha (planning.md D16).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PixelFormat {
+    /// Red, green, blue, alpha, in that byte order.
+    #[default]
+    Rgba8Premul,
+    /// Blue, green, red, alpha, in that byte order (Windows DIBs, Android bitmaps, rlottie's
+    /// ARGB32 on little-endian machines).
+    Bgra8Premul,
+}
+
+/// Why a buffer cannot be used as a [`Surface`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SurfaceError {
+    /// The width or height is above [`MAX_DIMENSION`].
+    TooLarge,
+    /// The stride is smaller than `width * 4` bytes.
+    StrideTooSmall,
+    /// The buffer is smaller than `stride * (height - 1) + width * 4` bytes, or that size
+    /// does not fit in `usize`.
+    BufferTooSmall,
+}
+
+impl fmt::Display for SurfaceError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::TooLarge => "surface width or height is above the maximum",
+            Self::StrideTooSmall => "surface stride is smaller than width * 4 bytes",
+            Self::BufferTooSmall => "surface buffer is smaller than its size and stride need",
+        })
+    }
+}
+
+impl core::error::Error for SurfaceError {}
+
+/// A caller's pixel buffer to draw into: `width` x `height` pixels of 4 bytes, rows `stride`
+/// bytes apart. Checked once when made, so drawing never fails or panics.
+#[derive(Debug)]
+pub struct Surface<'a> {
+    data: &'a mut [u8],
+    width: u32,
+    height: u32,
+    stride: usize,
+    format: PixelFormat,
+}
+
+impl<'a> Surface<'a> {
+    /// Wraps `data`. Bytes between rows (past `width * 4` in each stride) and after the last
+    /// row are never touched. A zero width or height is allowed and draws nothing.
+    pub fn new(
+        data: &'a mut [u8],
+        width: u32,
+        height: u32,
+        stride: usize,
+        format: PixelFormat,
+    ) -> Result<Self, SurfaceError> {
+        if width > MAX_DIMENSION || height > MAX_DIMENSION {
+            return Err(SurfaceError::TooLarge);
+        }
+        let row_bytes = width as usize * 4;
+        if stride < row_bytes {
+            return Err(SurfaceError::StrideTooSmall);
+        }
+        let needed = match height {
+            0 => 0,
+            h => stride
+                .checked_mul(h as usize - 1)
+                .and_then(|n| n.checked_add(row_bytes))
+                .ok_or(SurfaceError::BufferTooSmall)?,
+        };
+        if data.len() < needed {
+            return Err(SurfaceError::BufferTooSmall);
+        }
+        Ok(Self {
+            data,
+            width,
+            height,
+            stride,
+            format,
+        })
+    }
+
+    /// Width in pixels.
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// Height in pixels.
+    pub fn height(&self) -> u32 {
+        self.height
+    }
+
+    /// Bytes from the start of one row to the next.
+    pub fn stride(&self) -> usize {
+        self.stride
+    }
+
+    /// The pixel format.
+    pub fn format(&self) -> PixelFormat {
+        self.format
+    }
+
+    /// The buffer.
+    pub fn data(&self) -> &[u8] {
+        self.data
+    }
+
+    /// The pixel at (`x`, `y`) as stored, in the surface's byte order; `None` outside.
+    pub fn pixel(&self, x: u32, y: u32) -> Option<[u8; 4]> {
+        if x >= self.width {
+            return None;
+        }
+        let i = self.row_start(y)?.checked_add(x as usize * 4)?;
+        let p = self.data.get(i..i + 4)?;
+        let mut out = [0; 4];
+        out.copy_from_slice(p);
+        Some(out)
+    }
+
+    /// Sets every pixel to `color` (not blended).
+    pub fn clear(&mut self, color: Color) {
+        let c = self.to_surface_order(color.premul(1.0));
+        for y in 0..self.height {
+            if let Some(row) = self.row_mut(y) {
+                row.as_chunks_mut::<4>().0.fill(c.0);
+            }
+        }
+    }
+
+    /// Paints `paint`, with `opacity` (clamped to [0, 1]; NaN paints nothing), through
+    /// `spans` over the pixels already there (source-over). Spans outside the surface are cut.
+    pub fn fill(&mut self, spans: &Spans, paint: &Paint, opacity: f32) {
+        match *paint {
+            Paint::Solid(color) => {
+                let c = self.to_surface_order(color.premul(opacity));
+                if c.0[3] == 0 {
+                    return;
+                }
+                for (y, row_spans) in spans.rows() {
+                    if let Some(row) = self.row_mut(y) {
+                        composite::fill_solid_row(row, row_spans, c);
+                    }
+                }
+            }
+        }
+    }
+
+    fn to_surface_order(&self, c: Premul) -> Premul {
+        match self.format {
+            PixelFormat::Rgba8Premul => c,
+            PixelFormat::Bgra8Premul => c.swap_rb(),
+        }
+    }
+
+    fn row_start(&self, y: u32) -> Option<usize> {
+        if y >= self.height {
+            return None;
+        }
+        self.stride.checked_mul(y as usize)
+    }
+
+    /// The `width * 4` bytes of row `y`.
+    fn row_mut(&mut self, y: u32) -> Option<&mut [u8]> {
+        let start = self.row_start(y)?;
+        let end = start.checked_add(self.width as usize * 4)?;
+        self.data.get_mut(start..end)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+
+    #[test]
+    fn new_checks_size_stride_and_buffer() {
+        let mut buf = vec![0_u8; 100];
+        let rgba = PixelFormat::Rgba8Premul;
+        assert!(Surface::new(&mut buf, 5, 5, 20, rgba).is_ok());
+        // The last row needs only width * 4 bytes, not a whole stride.
+        assert!(Surface::new(&mut buf, 4, 4, 28, rgba).is_ok()); // 3 * 28 + 16 = 100
+        assert_eq!(
+            Surface::new(&mut buf, 4, 4, 29, rgba).err(),
+            Some(SurfaceError::BufferTooSmall)
+        );
+        assert_eq!(
+            Surface::new(&mut buf, 5, 5, 19, rgba).err(),
+            Some(SurfaceError::StrideTooSmall)
+        );
+        assert_eq!(
+            Surface::new(&mut buf, MAX_DIMENSION + 1, 1, usize::MAX, rgba).err(),
+            Some(SurfaceError::TooLarge)
+        );
+        assert_eq!(
+            Surface::new(&mut buf, 1, 3, usize::MAX, rgba).err(),
+            Some(SurfaceError::BufferTooSmall)
+        );
+        assert!(Surface::new(&mut [], 0, 0, 0, rgba).is_ok());
+        assert!(Surface::new(&mut [], 7, 0, 28, rgba).is_ok());
+    }
+
+    #[test]
+    fn clear_respects_stride_and_byte_order() {
+        let mut buf = vec![9_u8; 2 * 12 + 8];
+        let mut s = Surface::new(&mut buf, 2, 3, 12, PixelFormat::Bgra8Premul).unwrap();
+        s.clear(Color::new(1.0, 0.5, 0.0, 1.0));
+        assert_eq!(s.pixel(1, 2), Some([0, 128, 255, 255]));
+        assert_eq!(s.pixel(2, 0), None);
+        assert_eq!(s.pixel(0, 3), None);
+        // The padding between rows is untouched.
+        assert_eq!(&buf[8..12], &[9; 4]);
+        assert_eq!(&buf[20..24], &[9; 4]);
+    }
+}

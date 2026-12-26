@@ -2,9 +2,11 @@
 //!
 //! [`Rasterizer`] turns a [`lottier_geom::Path`] (a fill, or a stroke outline from
 //! `lottier_geom::Stroker`) into anti-aliased coverage, as sorted [`Spans`] per row, with the
-//! non-zero or even-odd [`FillRule`] (planning.md §3.5, M3 step R1).
+//! non-zero or even-odd [`FillRule`] (planning.md §3.5, M3 step R1). [`Surface`] wraps the
+//! caller's pixel buffer (premultiplied RGBA8 or BGRA8, [`PixelFormat`]) and paints spans into
+//! it with a [`Paint`], source-over, each result rounded once from the exact value (R2).
 //!
-//! Still to come in M3: surfaces and solid paint (R2), gradients (R3), span masks (R4),
+//! Still to come in M3: gradients (R3), span masks (R4),
 //! offscreen layers and blend modes (R5), and the SIMD versions of the hot loops (R6).
 //!
 //! `unsafe` is denied in this crate except in the private `simd` module, the only module that
@@ -19,11 +21,16 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+mod composite;
 mod math;
+mod paint;
 mod rasterizer;
 #[allow(unsafe_code)]
 mod simd;
 mod spans;
+mod surface;
 
+pub use paint::{Color, Paint};
 pub use rasterizer::{BAND, DEFAULT_TOLERANCE, FillRule, MAX_DIMENSION, Rasterizer};
 pub use spans::{Span, Spans};
+pub use surface::{PixelFormat, Surface, SurfaceError};

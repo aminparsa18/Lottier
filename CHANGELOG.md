@@ -37,6 +37,11 @@ All notable changes to Lottier's public API are recorded here. The format follow
   runs of equal 8-bit coverage per row (`Span { x, len, coverage }`; `row`, `rows`,
   `y_start`/`y_end`), and keeps its buffers between fills. Constants `BAND` (rows per band) and
   `MAX_DIMENSION` (largest surface side a fill covers).
+- `lottier-raster`: `Surface` over the caller's buffer (`Surface::new(data, width, height,
+  stride, PixelFormat) -> Result<Surface, SurfaceError>`; `PixelFormat::Rgba8Premul` and
+  `Bgra8Premul`), with `clear(Color)`, `fill(&Spans, &Paint, opacity)` (source-over),
+  `pixel(x, y)` and accessors. `Color` (straight RGBA in [0, 1]; `from_rgba8`, `TRANSPARENT`,
+  `BLACK`, `WHITE`) and `Paint::Solid(Color)`.
 - `lottier-format`: `parse_json(bytes, &LoadOptions) -> Result<Composition, Error>` and the full
   data model in `lottier_format::model`: every layer type, every shape item, text, effects, masks,
   track mattes, assets, markers, fonts, glyphs and slots; `Property<T>` (static or keyframe

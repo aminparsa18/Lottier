@@ -5,14 +5,14 @@
 //! square surface of 64, 256, 512 or 1024 px; the time is one `Rasterizer::fill` into reused
 //! buffers (the steady state), and the counter is the surface's pixels.
 
-#![allow(missing_docs)]
+#![allow(missing_docs, clippy::unwrap_used)]
 
 use divan::Bencher;
 use divan::counter::ItemsCount;
 use lottier_geom::{
     Affine, Direction, LineCap, LineJoin, Path, Point, Polystar, PolystarKind, StrokeStyle, Stroker,
 };
-use lottier_raster::{FillRule, Rasterizer, Spans};
+use lottier_raster::{Color, FillRule, Paint, PixelFormat, Rasterizer, Spans, Surface};
 
 const SIZES: &[u32] = &[64, 256, 512, 1024];
 
@@ -90,4 +90,37 @@ fn fill_stroked_ellipse(bencher: Bencher, size: u32) {
     let mut outline = Path::new();
     Stroker::new().stroke(&device, &style, 0.25, &mut outline);
     bench_fill(bencher, outline, size);
+}
+
+/// Painting only (R2): an ellipse's spans, made once, painted into a surface, opaque (mostly a
+/// copy) and translucent (every pixel blended). The counter is the surface's pixels.
+fn bench_paint(bencher: Bencher, size: u32, color: Color) {
+    let mut spans = Spans::new();
+    Rasterizer::new().fill(
+        &scaled(&shape("ellipse"), size),
+        &Affine::IDENTITY,
+        FillRule::NonZero,
+        size,
+        size,
+        &mut spans,
+    );
+    let stride = size as usize * 4;
+    let mut buf = vec![0_u8; stride * size as usize];
+    bencher
+        .counter(ItemsCount::new(size as usize * size as usize))
+        .bench_local(|| {
+            let mut surface =
+                Surface::new(&mut buf, size, size, stride, PixelFormat::Rgba8Premul).unwrap();
+            surface.fill(divan::black_box(&spans), &Paint::Solid(color), 1.0);
+        });
+}
+
+#[divan::bench(args = SIZES)]
+fn paint_opaque(bencher: Bencher, size: u32) {
+    bench_paint(bencher, size, Color::new(0.9, 0.3, 0.2, 1.0));
+}
+
+#[divan::bench(args = SIZES)]
+fn paint_translucent(bencher: Bencher, size: u32) {
+    bench_paint(bencher, size, Color::new(0.9, 0.3, 0.2, 0.5));
 }
