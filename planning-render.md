@@ -76,6 +76,31 @@ with all three (rlottie rejects 11, one by hanging; tlottie 8). Steady frame:
   times on those are not like for like.
 - Every §1 criterion fails; this is the baseline.
 
+**Profile** (A2, the same list, `render_loop` for 20 s, out/profile/a2-*.txt). Over the whole
+list, three files take a fifth of the time (`issue_1732` 32 ms a frame, `1667-firework` 23 ms,
+`issue_1762` 20 ms). Without the ten heaviest (276 files), self time:
+
+| function | share |
+|---|---:|
+| `Rasterizer::fill` (with what it inlines: cell accumulation, span output) | 66.9% |
+| `composite::fill_table_row` (gradients) | 6.4% |
+| `Spans::combine` (masks) | 5.4% |
+| `composite::fill_solid_row` | 4.8% |
+| `Surface::clear` | 4.2% |
+| `Canvas::pop_matte` | 1.6% |
+| `composite::blend_layer_run` | 1.5% |
+| `rasterizer::push_clipped` | 1.2% |
+
+Scene evaluation, shape building and stroking are each under 1%. So B1 (building static shapes
+once) saves little by itself; what pays is not rasterizing static content again (B2), and then
+`Rasterizer::fill` itself (D1).
+
+**Allocations** (A2, `render_loop --allocs`): 286 files, 33,361 allocations (61.8 MB) for their
+first frames. One file allocates in steady state: `IconTransitions.json`, once in the second
+pass and never in the third, a buffer that reaches its size only when the frames come in a new
+order (last frame, then the first again). `tests/alloc.rs` would catch it on a fixture that
+does this; fix with B1.
+
 What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
 - **Every masked or matted layer is an offscreen layer** (D31, D32): a layer buffer the size of
   its bounds, cleared, drawn into, then composited through the mask or matte coverage. Span
@@ -118,8 +143,19 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
 - **Corpus timing:** `cargo xtask bench-compare --render` (A1; tools/render-compare/README.md):
   first and steady frame per file, three engines, the same statistics and report as parsing,
   `--ab <rev>` against an older commit. Its drawing check compares how much each engine draws
-  (RD4). Profiling (to build, A2) as in planning-parser.md §3: macOS `sample` on a loop binary
-  built with LTO off.
+  (RD4).
+- **Profiling and allocations** (A2): `crates/lottier/examples/render_loop.rs` renders files, or
+  a bench-compare `render-list.txt` (exactly what the benchmark renders), in a loop. Build it
+  without LTO so functions stay visible, into its own target folder:
+  ```
+  CARGO_PROFILE_RELEASE_LTO=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
+  CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
+    cargo build --release -p lottier --example render_loop --target-dir target/profile
+  target/profile/release/examples/render_loop --seconds 20 --sample out/profile/x.txt <list>
+  ```
+  It prints each file's share of the time; `--sample` runs macOS `sample` over the loop (read
+  the "Sort by top of stack" section through `c++filt`). `--allocs` counts each file's
+  allocations: the first frame with a new player, and a second and third pass (steady state).
 - **References:** Samsung rlottie and tlottie in `reference/` (CLAUDE.md), built by the xtask
   outside the workspace, never dependencies.
 
@@ -136,8 +172,10 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   Settled on the way: RD1-RD5. Feature buckets come from Lottier's `FeatureReport` (a file is
   in each bucket whose features it uses; "plain shapes" when none). rlottie hangs on
   `repro_infinite_loop.json`, so a timer silent for 60 s is restarted after its file (RD5).
-- **A2.** A corpus loop binary for profiling (one file or all, N frames), and allocation counts
-  per frame for the first frame.
+- **A2. ✅ Done** (2026-12-27). A corpus loop binary for profiling (one file or all, N frames),
+  and allocation counts per frame for the first frame. Result: the `render_loop` example (§3).
+  Findings (§2): rasterizing is two-thirds of a typical frame; one corpus file allocates once in
+  its second pass.
 - **A3.** Record the starting numbers in §2 and §6 and settle §1 with the owner.
 
 ### Phase B: work not done twice
@@ -194,6 +232,9 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
 - **RD5. A timer silent for 60 s is restarted after its file** (2026-12-27, A1). rlottie loops in
   its rasterizer (`gray_cubic_to`) on `repro_infinite_loop.json`; the file counts as failed for
   that engine, is named in the report, and the run goes on.
+- **RD6. Phase B before Phase C** (decided by the owner 2026-12-27, closes O3). A1's worst files
+  are static or nearly static ones, which rlottie and tlottie do not redraw; masked and matted
+  files (Phase C) are no further behind than plain shapes (§2).
 
 ## Open decisions
 
@@ -201,8 +242,6 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   1.5x weak-spot bound, the stop rule: proposed above, to be settled once A1 gives the starting
   numbers.
 - **O2. Which frames count as steady.** D27's three frames, every frame of one pass, or both.
-- **O3. Order of Phase B and C.** Static caching (B1-B2) helps every sticker with a static
-  background; fewer layers (C1-C3) helps masked and matted files. A1's buckets decide.
 
 ---
 
@@ -211,6 +250,7 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
 Every attempted change, kept or not: what, the numbers (fastest per case, old/new), the verdict.
 
 - 2026-12-27, A1: the baseline above (no change to rendering).
+- 2026-12-27, A2: the profile and allocation counts above (no change to rendering).
 - 2026-12-27, before this plan (M5.8): fills and strokes that cannot change a pixel are culled,
   and the stroker's tolerance is floored. Kept for robustness, not speed: a fuzz input went from
   3.6 s to 18 ms for five frames; golden scores identical; fixtures unchanged (no fixture has

@@ -92,6 +92,8 @@ crates/lottier          public facade: Composition, Player, Error (first API, M4
                         exact reference, sharing lottier-raster/tests/common), tests/alloc.rs
                         (counting allocator: a second render, and a second pass of an animation,
                         allocate nothing), benches/render.rs (per fixture; keyframe lookup cost);
+                        examples/render_loop.rs (files or a render-list.txt in a loop: profiling
+                        with `--sample`, allocation counts with `--allocs`; planning-render.md §3);
                         src/math.rs (float functions: std or libm, D28)
 xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed
                         and memory, or render speed with --render; src/bench.rs) with a live dashboard (src/live.rs), statistics
