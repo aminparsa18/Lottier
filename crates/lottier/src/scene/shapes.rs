@@ -35,15 +35,18 @@ use alloc::vec::Vec;
 
 use lottier_format::model::{BlendMode, Color, DashKind, FillRule};
 use lottier_format::model::{
-    Gradient, GradientKind, LineCap, LineJoin, ShapeKind, ShapeRange, StarType, StrokeLine,
-    Transform, Trim, TrimMode,
+    Gradient, GradientKind, LineCap, LineJoin, Repeater, RepeaterComposite, Shape, ShapeKind,
+    ShapeRange, StarType, StrokeLine, Transform, Trim, TrimMode,
 };
 use lottier_format::{Composition, LoadOptions};
-use lottier_geom::{self as geom, Affine, Path, PathMeasure, Point, StrokeStyle, TrimRange};
+use lottier_geom::{
+    self as geom, Affine, CornerRounder, Path, PathMeasure, Point, StrokeStyle, TrimRange,
+};
 
 use super::display::{Command, DisplayList, LayerMask, Paint};
 use super::transform;
 use super::value::{sample, sample_bezier, sample_stops};
+use crate::math;
 
 /// Scratch space for building display lists, kept between frames.
 #[derive(Debug, Default)]
@@ -56,8 +59,13 @@ pub(crate) struct ShapeBuilder {
     /// For each shape item, by its index in the composition's shape arena, its entry in
     /// `paths`; only the current layer's shapes are up to date.
     slots: Vec<u32>,
+    /// For each repeater item, by its index in the arena: its copies and the pool entries one
+    /// copy takes; only the current layer's repeaters are up to date.
+    reps: Vec<[u32; 2]>,
     /// The lengths of the shapes an individual trim covers.
     lengths: Vec<f64>,
+    /// Rounds corners.
+    rounder: CornerRounder,
     /// A shape being trimmed, before it is copied back.
     trimmed: Path,
     /// Dashes cut from a path.
@@ -88,18 +96,34 @@ impl ShapeBuilder {
         list: &mut DisplayList,
     ) {
         self.used = 0;
-        self.modify(cx, shapes);
+        self.modify(cx, shapes, usize::MAX, 1);
         // A `tr` among a layer's top-level items acts like a group transform around them.
         let (m, opacity) = group_transform(cx, shapes);
         scope(list, opacity, BlendMode::Normal, |list| {
-            self.group(cx, shapes, m.then(matrix), list);
+            self.group(cx, shapes, usize::MAX, m.then(matrix), 0, list);
         });
     }
 
-    /// Draws a group's items, last first; `m` maps the group's space to surface pixels.
-    fn group(&mut self, cx: &Ctx<'_>, items: ShapeRange, m: Affine, list: &mut DisplayList) {
+    /// Draws a group's first `end` items, last first; `m` maps the group's space to surface
+    /// pixels, and `base` is added to every slot (the copy of the enclosing repeaters).
+    ///
+    /// Items before a repeater are drawn as its copies instead (D34): the copies come first in
+    /// the list, as groups of those items with the copy's transform and opacity, so they draw
+    /// above the items after the repeater, the first copy on top.
+    fn group(
+        &mut self,
+        cx: &Ctx<'_>,
+        items: ShapeRange,
+        end: usize,
+        m: Affine,
+        base: usize,
+        list: &mut DisplayList,
+    ) {
         let slice = cx.comp.shape_slice(items);
-        for (j, item) in slice.iter().enumerate().rev() {
+        let end = end.min(slice.len());
+        let repeater = last_repeater(slice, end);
+        let from = repeater.map_or(0, |(r, _)| r + 1);
+        for (j, item) in slice.iter().enumerate().take(end).skip(from).rev() {
             if item.hidden {
                 continue;
             }
@@ -107,32 +131,44 @@ impl ShapeBuilder {
                 ShapeKind::Group { items: sub } => {
                     let (t, opacity) = group_transform(cx, *sub);
                     scope(list, opacity, BlendMode::Normal, |list| {
-                        self.group(cx, *sub, t.then(m), list);
+                        self.group(cx, *sub, usize::MAX, t.then(m), base, list);
                     });
                 }
                 ShapeKind::Fill(_)
                 | ShapeKind::Stroke(_)
                 | ShapeKind::GradientFill(_)
                 | ShapeKind::GradientStroke(_) => {
-                    let before = ShapeRange {
-                        start: items.start,
-                        len: j as u32,
-                    };
-                    self.paint(cx, &item.kind, before, m, list);
+                    self.paint(cx, &item.kind, items, j, m, base, list);
                 }
                 _ => {}
             }
         }
+        if let Some((r, rep)) = repeater {
+            let (n, stride) = self.copies_of(index(items, r));
+            for g in (0..n).rev() {
+                let (t, opacity) = copy_transform(cx, rep, g, n);
+                if !t.is_finite() {
+                    continue;
+                }
+                let base = base.saturating_add(g as usize * stride);
+                scope(list, opacity, BlendMode::Normal, |list| {
+                    self.group(cx, items, r, t.then(m), base, list);
+                });
+            }
+        }
     }
 
-    /// Draws one paint over the shapes in `before` (and the groups there), in the space `m`
-    /// maps to surface pixels.
+    /// Draws one paint over the first `end` items of a group (and the groups and copies
+    /// there), in the space `m` maps to surface pixels.
+    #[allow(clippy::too_many_arguments)]
     fn paint(
         &mut self,
         cx: &Ctx<'_>,
         kind: &ShapeKind,
-        before: ShapeRange,
+        items: ShapeRange,
+        end: usize,
         m: Affine,
+        base: usize,
         list: &mut DisplayList,
     ) {
         let f = cx.frame;
@@ -173,7 +209,7 @@ impl ShapeBuilder {
             _ => return,
         };
         let mut path = list.take_path();
-        self.collect(cx, before, Affine::IDENTITY, &mut path);
+        self.collect(cx, items, end, Affine::IDENTITY, base, &mut path);
         if path.is_empty() {
             list.give_back(path);
             return;
@@ -200,29 +236,60 @@ impl ShapeBuilder {
         });
     }
 
-    /// Builds every shape in `items` (and in the groups there) into the pool, in file order, and
-    /// applies each modifier there to the shapes before it in `items` and in their groups.
+    /// Builds every shape in the first `end` items of a group (and in the groups there) into
+    /// the pool, in file order, and applies each modifier there to the shapes before it in the
+    /// group and in its nested groups. `mult` is how many copies enclosing repeaters make.
     ///
     /// Walking in file order applies a shape's modifiers nearest first: those after it in its
     /// own group, then those after that group in the enclosing one, and so on, which is the
     /// order lottie-web processes its modifier list in (`renderModifiers` runs it backwards,
     /// and `searchShapes` filled it walking backwards) and the spec's `Trim(Trim(shape))`.
-    fn modify(&mut self, cx: &Ctx<'_>, items: ShapeRange) {
+    ///
+    /// The items before a group's last repeater are built once, as its first copy, and the
+    /// pool entries they took are copied for the other copies (all copies are the same shapes;
+    /// only their transforms differ), so a modifier after the repeater sees every copy.
+    fn modify(&mut self, cx: &Ctx<'_>, items: ShapeRange, end: usize, mult: u32) {
+        let slice = cx.comp.shape_slice(items);
+        let end = end.min(slice.len());
         let first = self.used;
-        for (i, item) in cx.comp.shape_slice(items).iter().enumerate() {
+        let mut from = 0;
+        if let Some((r, rep)) = last_repeater(slice, end) {
+            let n = copies(cx, rep, mult);
+            let start = self.used;
+            if n > 0 {
+                self.modify(cx, items, r, mult.saturating_mul(n));
+            }
+            let stride = self.used - start;
+            for _ in 1..n {
+                for src in start..start + stride {
+                    self.duplicate(src);
+                }
+            }
+            let i = index(items, r);
+            if self.reps.len() <= i {
+                self.reps.resize(i.saturating_add(1), [0, 0]);
+            }
+            if let Some(entry) = self.reps.get_mut(i) {
+                *entry = [n, stride as u32];
+            }
+            from = r + 1;
+        }
+        for (i, item) in slice.iter().enumerate().take(end).skip(from) {
             // Hidden modifiers and shapes take no part (the spec; D33).
             if item.hidden {
                 continue;
             }
             match &item.kind {
-                ShapeKind::Group { items: sub } => self.modify(cx, *sub),
+                ShapeKind::Group { items: sub } => self.modify(cx, *sub, usize::MAX, mult),
                 ShapeKind::Trim(trim) => self.trim(cx, trim, first),
+                ShapeKind::RoundCorners { radius } => {
+                    self.round_corners(sample(radius, cx.frame), first);
+                }
                 kind @ (ShapeKind::Path { .. }
                 | ShapeKind::Rect { .. }
                 | ShapeKind::Ellipse { .. }
                 | ShapeKind::Polystar(_)) => {
-                    let index = (items.start as usize).saturating_add(i);
-                    self.push_shape(cx, kind, index);
+                    self.push_shape(cx, kind, index(items, i));
                 }
                 _ => {}
             }
@@ -235,24 +302,59 @@ impl ShapeBuilder {
         self.paths.len()
     }
 
-    /// Builds one shape into the next entry of the pool and records its slot.
-    fn push_shape(&mut self, cx: &Ctx<'_>, kind: &ShapeKind, index: usize) {
+    /// The next pool entry, grown if needed.
+    fn next_entry(&mut self) -> usize {
         let k = self.used;
         if self.paths.len() <= k {
             self.paths.push(Path::new());
         }
-        let Some(path) = self.paths.get_mut(k) else {
-            return;
-        };
-        path.clear();
-        build(cx, kind, path);
+        self.used += 1;
+        k
+    }
+
+    /// Builds one shape into the next entry of the pool and records its slot.
+    fn push_shape(&mut self, cx: &Ctx<'_>, kind: &ShapeKind, index: usize) {
+        let k = self.next_entry();
+        if let Some(path) = self.paths.get_mut(k) {
+            path.clear();
+            build(cx, kind, path);
+        }
         if self.slots.len() <= index {
             self.slots.resize(index.saturating_add(1), u32::MAX);
         }
         if let Some(slot) = self.slots.get_mut(index) {
             *slot = k as u32;
         }
-        self.used += 1;
+    }
+
+    /// Copies the pool entry `src` into the next one (a repeater's copy).
+    fn duplicate(&mut self, src: usize) {
+        let k = self.next_entry();
+        let (done, rest) = self.paths.split_at_mut(k);
+        if let (Some(from), Some(to)) = (done.get(src), rest.first_mut()) {
+            copy(from, to);
+        }
+    }
+
+    /// A repeater's copies and the pool entries each takes, as `modify` found them.
+    fn copies_of(&self, index: usize) -> (u32, usize) {
+        let [n, stride] = self.reps.get(index).copied().unwrap_or([0, 0]);
+        (n, stride as usize)
+    }
+
+    /// Rounds the corners of the pool's shapes from `first` to the last one built (D34).
+    fn round_corners(&mut self, radius: f32, first: usize) {
+        if radius.is_nan() || radius <= 0.0 {
+            return;
+        }
+        let Some(paths) = self.paths.get_mut(first..self.used) else {
+            return;
+        };
+        for path in paths {
+            self.trimmed.clear();
+            self.rounder.round(path, radius, &mut self.trimmed);
+            copy(&self.trimmed, path);
+        }
     }
 
     /// Trims the pool's shapes from `first` to the last one built (lottie-web's
@@ -314,28 +416,51 @@ impl ShapeBuilder {
         }
     }
 
-    /// Appends every shape in `items` (and in the groups there, recursively) to `out`, as the
-    /// layer's modifiers left them, mapped by the nested groups' transforms and then `rel`.
-    fn collect(&self, cx: &Ctx<'_>, items: ShapeRange, rel: Affine, out: &mut Path) {
-        for (i, item) in cx.comp.shape_slice(items).iter().enumerate() {
+    /// Appends every shape in the first `end` items of a group (and in the groups and copies
+    /// there, recursively) to `out`, as the layer's modifiers left them, mapped by the nested
+    /// groups' and copies' transforms and then `rel`; `base` is added to every slot.
+    fn collect(
+        &self,
+        cx: &Ctx<'_>,
+        items: ShapeRange,
+        end: usize,
+        rel: Affine,
+        base: usize,
+        out: &mut Path,
+    ) {
+        let slice = cx.comp.shape_slice(items);
+        let end = end.min(slice.len());
+        let mut from = 0;
+        if let Some((r, rep)) = last_repeater(slice, end) {
+            // The copies, in the order `modify` built them.
+            let (n, stride) = self.copies_of(index(items, r));
+            for g in 0..n {
+                let (t, _) = copy_transform(cx, rep, g, n);
+                if t.is_finite() {
+                    let base = base.saturating_add(g as usize * stride);
+                    self.collect(cx, items, r, t.then(rel), base, out);
+                }
+            }
+            from = r + 1;
+        }
+        for (i, item) in slice.iter().enumerate().take(end).skip(from) {
             if item.hidden {
                 continue;
             }
             match &item.kind {
                 ShapeKind::Group { items: sub } => {
                     let (t, _) = group_transform(cx, *sub);
-                    self.collect(cx, *sub, t.then(rel), out);
+                    self.collect(cx, *sub, usize::MAX, t.then(rel), base, out);
                 }
                 ShapeKind::Path { .. }
                 | ShapeKind::Rect { .. }
                 | ShapeKind::Ellipse { .. }
                 | ShapeKind::Polystar(_) => {
-                    let index = (items.start as usize).saturating_add(i);
-                    // `modify` gave every visible shape of the layer a slot.
-                    let path = self
-                        .slots
-                        .get(index)
-                        .and_then(|&k| self.paths.get(..self.used)?.get(k as usize));
+                    // `modify` gave every visible shape of the layer a slot, in its first copy.
+                    let path = self.slots.get(index(items, i)).and_then(|&k| {
+                        let k = (k as usize).checked_add(base)?;
+                        self.paths.get(..self.used)?.get(k)
+                    });
                     if let Some(path) = path {
                         out.extend_transformed(path, &rel);
                     }
@@ -443,6 +568,102 @@ fn build(cx: &Ctx<'_>, kind: &ShapeKind, out: &mut Path) {
 fn copy(from: &Path, to: &mut Path) {
     to.clear();
     to.extend_transformed(from, &Affine::IDENTITY);
+}
+
+/// The arena index of item `i` of a group.
+fn index(items: ShapeRange, i: usize) -> usize {
+    (items.start as usize).saturating_add(i)
+}
+
+/// The last visible repeater among the first `end` items, with its position. Hidden repeaters
+/// take no part (D33, D34).
+fn last_repeater(slice: &[Shape], end: usize) -> Option<(usize, &Repeater)> {
+    slice
+        .iter()
+        .take(end)
+        .enumerate()
+        .rev()
+        .find_map(|(i, item)| match &item.kind {
+            ShapeKind::Repeater(r) if !item.hidden => Some((i, &**r)),
+            _ => None,
+        })
+}
+
+/// How many copies a repeater makes at the frame: `c` rounded up (lottie-web's `Math.ceil`),
+/// none when not positive, and at most what `max_repeater_copies` leaves once the enclosing
+/// repeaters' `mult` copies are counted (D10; checked at load too, but eased values can
+/// overshoot their keyframes).
+fn copies(cx: &Ctx<'_>, rep: &Repeater, mult: u32) -> u32 {
+    let c = sample(&rep.copies, cx.frame);
+    if c.is_nan() || c <= 0.0 {
+        return 0;
+    }
+    // Rounded up without `f32::ceil`, which needs std.
+    let whole = c.min(u32::MAX as f32) as u32;
+    let up = whole.saturating_add(u32::from((whole as f32) < c));
+    up.min(cx.options.max_repeater_copies / mult.max(1))
+}
+
+/// The transform and opacity of copy `g` of `n` (in the order the copies come in the group,
+/// the first on top), as lottie-web's `RepeaterModifier.processShapes` computes them (D34).
+///
+/// With composite `m` 1 copy `g` is `g` steps along, with 2 it is `n − 1 − g`; the offset adds
+/// `o` steps. `steps` steps rotate by `steps · r` around the anchor, then scale around it, then
+/// move by `steps · p`. Whole steps multiply the scale by `s`; a fraction `f` of a step in the
+/// offset scales by `s + (1 − s)(1 − f)`, and a negative offset divides instead. The opacity
+/// runs from the start opacity on the first copy to the end opacity on the last, by position
+/// in the group.
+fn copy_transform(cx: &Ctx<'_>, rep: &Repeater, g: u32, n: u32) -> (Affine, f32) {
+    let f = cx.frame;
+    let k = match rep.composite {
+        RepeaterComposite::Above => g,
+        RepeaterComposite::Below => n.saturating_sub(1).saturating_sub(g),
+    };
+    let o = sample(&rep.offset, f);
+    let o = if o.is_finite() { o } else { 0.0 };
+    let t = &rep.transform;
+    let a = sample(&t.anchor, f);
+    let p = transform::position(&t.position, f);
+    let r = sample(&t.rotation, f);
+    let s = sample(&t.scale, f);
+    let steps = o + k as f32;
+    let matrix = Affine::translate(-a.x, -a.y)
+        .then(Affine::rotate_degrees(r * steps))
+        .then(Affine::scale(
+            step_scale(s.x / 100.0, o, k),
+            step_scale(s.y / 100.0, o, k),
+        ))
+        .then(Affine::translate(a.x, a.y))
+        .then(Affine::translate(p.x * steps, p.y * steps));
+    let so = sample(&rep.start_opacity, f) / 100.0;
+    let eo = sample(&rep.end_opacity, f) / 100.0;
+    let opacity = if n <= 1 {
+        so
+    } else {
+        so + (eo - so) * (g as f32 / (n - 1) as f32)
+    };
+    (matrix, unit(opacity))
+}
+
+/// The scale along one axis after an offset of `o` steps and `k` more whole steps, for a
+/// per-step scale `s` (lottie-web's `applyTransforms`).
+fn step_scale(s: f32, o: f32, k: u32) -> f32 {
+    let partial = |frac: f32| s + (1.0 - s) * (1.0 - frac);
+    let mut v = math::powi(s, k);
+    if o > 0.0 {
+        let whole = math::floor(o);
+        v *= math::powi(s, whole.min(u32::MAX as f32) as u32);
+        if o > whole {
+            v *= partial(o - whole);
+        }
+    } else if o < 0.0 {
+        let whole = math::floor(-o);
+        v /= math::powi(s, whole.min(u32::MAX as f32) as u32);
+        if -o > whole {
+            v /= partial(-o - whole);
+        }
+    }
+    v
 }
 
 /// What a paint does with its path.

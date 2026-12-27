@@ -863,6 +863,61 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
     (only stacked modifiers make one) would get a straight seam joint in lottie-web where
     `PathMeasure` starts a new piece; no corpus file has one.
 
+- **D34. Repeaters follow lottie-web except for its bugs; round corners follow the spec**
+  (decided 2026-12-27, in M5.7; paints after a repeater, negative offsets, stacking and the
+  corner rule chosen by the project owner). Read from lottie-web 5.13.0
+  (`RepeaterModifier.js`, `RoundCornersModifier.js`, `SVGShapeElement.searchShapes`) and
+  confirmed by rendering small cases in it; the spec defines round corners (shapes, Rounded
+  Corners) but has no repeater:
+  - **Repeater, what is copied:** the items before it in its group (shapes, paints, groups,
+    modifiers) become `n` copies, each a group of those items with the copy's transform and
+    opacity, placed where the items were. Items after the repeater stay single, and a paint or
+    modifier after it covers every copy. `n` is `c` rounded up (`Math.ceil`), none when not
+    positive, bounded at render by `max_repeater_copies` with the enclosing repeaters' copies
+    counted (D10; eased values can overshoot the keyframes the load check saw). A hidden
+    repeater does nothing (as D33). With several repeaters in one group, the last repeats
+    everything before it, the earlier ones included (After Effects' meaning).
+  - **Copies only (After Effects):** lottie-web leaves the original items in the tree when it
+    inserts the copies, so a paint after the repeater draws the original shapes once more (an
+    extra copy at offset 0 when the offset is not 0), and a modifier after it also counts them.
+    Lottier draws the copies only. 1 corpus file has a paint after a repeater, not counted.
+  - **Steps:** copy `k` is `o + k` steps along, `o` the offset. A step rotates by `r` around the
+    anchor, then scales by `s` around it, then moves by `p` (lottie-web composes the rotation,
+    scale and position matrices in that order; skew is not used). Rotation and position grow
+    linearly with the steps; whole steps multiply the scale, a fractional step `f` of the offset
+    scales by `s + (1 − s)(1 − f)`, and a negative offset divides by the same factors.
+    **Negative whole offsets (correct steps):** lottie-web's loop resets the matrix to identity
+    when its step counter is exactly 0 without taking a step, so with `o` = −1 its copies sit
+    at −1, 0, 0, 1 steps; Lottier gives −1, 0, 1, 2. 4 corpus files have one, none counted.
+  - **Stacking and opacity (lottie-web):** the copies come first in their group, so they draw
+    above the items after the repeater. The copy at the front, drawn on top, is copy 0 with
+    `m` 1 and copy `n − 1` with `m` 2. Opacity goes by position, not by step: the top copy gets
+    the start opacity `so`, the bottom one the end opacity `eo`, linearly between. A copy's
+    opacity is a group opacity over the paints inside it (D24). lottie-web reads a missing `m`
+    as 2 (`m === 1`); the parser defaults it to 1; every corpus repeater has `m`.
+  - Not followed: lottie-web clones the items as JSON after an inner repeater has already
+    inserted its copies, so nested and stacked repeaters double copies and give odd
+    transforms; and with several repeaters it builds their copies one repeater per frame
+    (`renderModifiers` stops after a repeater reloads the shapes). No corpus file nests or
+    stacks repeaters.
+  - Each layer's copies are built once: the first copy's shapes go into the pool (D33) and are
+    copied for the others, so drawing a copy reads the first copy's entries plus the copy's
+    stride.
+  - **Round corners (spec):** a vertex is rounded when both segments around it are straight:
+    lines, or cubics whose handles lie on the line between their ends (within `1e-4` of the
+    segment's length). lottie-web instead rounds a vertex whose own two tangents are zero,
+    whatever its neighbours do: it rounds a vertex beside a curve that ends with a handle, and
+    keeps one between straight segments written with handles (as its own trims write cut
+    segments). 1 corpus file differs, not counted. The rest is lottie-web's and the spec's: the
+    corner becomes two vertices on its segments at `r` from it but at most half the segment's
+    length (lottie-web's `min(length / 2, r)`; the spec's "merge with existing vertices" read
+    that way), joined by a cubic with handles towards the old corner `0.5519` times the
+    distance to it; the ends of open paths stay; `r` of 0 changes nothing, and a negative one
+    too (lottie-web would push the points outward). It runs in each shape's own space, in file
+    order with the other modifiers (D33). Vertices are read back from Lottier's paths as
+    `push_bezier` writes them; a closed path whose last vertex repeats the first with a curved
+    segment into it reads as one vertex there (no corpus file has a corner there).
+
 ## 8. Open decisions
 
 Each has a recommendation; confirm or change before the milestone that needs it.
@@ -1704,11 +1759,57 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
   `skottie_sample_search` (24 px, 0.030), `done.json` (70 px, 0.028). Rendered at 480 px they
   match lottie-web (same extents, trim ends in place); the error runs along every curved
   outline, untrimmed ones too: M5.4's flattening finding, for M5.8. No new cause found.
-- **M5.7. Repeater and round corners.** Repeater (`RepeaterModifier.js`): copies of what
+- **M5.7. Repeater and round corners.** ✅ Done. Repeater (`RepeaterModifier.js`): copies of what
   precedes it in its group, paints included, with the per-copy transform and start and end
   opacity, composite order, bounded by the repeater limit (D10). Round corners
   (`RoundCornersModifier.js`, the spec's rules). Merge paths ignored (D26). Tests; golden
   fixtures.
+  Landed (rules in D34):
+  - `scene/shapes.rs`: the three walks (`modify` building the pool, `group` drawing, `collect`
+    gathering a paint's shapes) take a group's first `end` items and treat the items before
+    its last repeater as that repeater's copies (`last_repeater`, `copies`, `copy_transform`).
+    `modify` builds the first copy and copies its pool entries for the others, recording the
+    count and stride per repeater; `group` and `collect` read copy `g` at the first copy's slots
+    plus `g` strides. Round corners run in `modify` like trims.
+  - `lottier-geom`: `CornerRounder` (`src/round.rs`): vertices read back from a path, the
+    spec's corner rule, lottie-web's cut and handles.
+  - `lottier`'s `math.rs` gains `floor` and `powi` (scale per step).
+
+  Tests:
+  - 11 scene tests (`scene/repeater_tests.rs`): copy order and steps for both composites,
+    opacity by position, a paint after the repeater (copies only), offsets −1 and −1.5,
+    rotation and scale around the anchor and their order, fractional, zero and negative counts,
+    a hidden repeater, stacked and nested repeaters, trims before and after a repeater, the copy
+    limit compounded at render; round corners' scope, radius 0, a hidden modifier, and their
+    order with trims.
+  - 7 `lottier-geom` tests: a square's four arcs by hand, short segments cut at the middle,
+    open ends and curves, handles on the line, a curved closing segment, odd radii, buffers kept.
+  - A pixel test (`tests/render.rs`): three copies of a square at their steps and opacities
+    against the exact coverage.
+  - `tests/alloc.rs`: animated counts, offsets and opacity, a repeater inside a repeated group,
+    a trim after a repeater and animated round corners, played twice, allocate nothing.
+  - Deliberate breaks fail them: the first copy at the bottom, opacity by step, the offset
+    ignored, scale before rotation, copies left empty, the limit not compounded, lottie-web's
+    corner rule, opacity reversed (pixels), a new rounder per shape and a cloned path per copy
+    (allocations).
+
+  Golden fixtures `scene-repeater` (petals turned with fading opacity, shrinking squares with
+  `m` 2, a growing fractional count with an offset, turned copies under a trim; 5 frames) and
+  `scene-round-corners` (a square up to past half its side, a star, an open zig-zag, a group
+  rounded from outside; 3 frames): all 8 frames pass, FLIP 0.0074-0.0105. A first version of
+  `scene-repeater` with a repeater inside a repeated group scored 0.034-0.046: lottie-web's
+  nested repeaters, left out (D34).
+
+  Performance: `benches/render.rs` fastest times within 1% of main on every fixture (no fixture
+  has a repeater). Each copy costs a path copy in the pool and a walk of its items per paint;
+  copies of the same shapes are not shared; not tuned.
+
+  **Corpus: 243 of 286 counted files pass (85.0%, from 82.2%).** 8 files are fixed (7 with
+  repeaters and the spec's `rounded_corners.json`), none regressed. One counted file with a
+  repeater still fails, for M5.8: `rlottie/…/repro_infinite_loop.json` (0.27, from 0.42), a
+  crash reproduction whose copies are scaled 9x in x per step with an offset of 5 (up to about
+  10²² wide): both renderers draw horizontal stripes, in different places; probably flattening
+  and stroking at that stretch (segment caps), not yet checked.
 - **M5.8. Fuzzing and the exit.** The parse-plus-render fuzz target (§5: a few frames of each
   input at a small size). Close the gaps the corpus report shows; each difference from lottie-web
   becomes a fix or a decision. Exit per D27; mark M5 done.

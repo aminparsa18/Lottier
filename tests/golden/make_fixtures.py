@@ -843,4 +843,65 @@ write("scene-trim-stack", [
         trim(frames3(0, 25, 40), frames3(30, 75, 100), m=2)]),
 ])
 
+# --- Repeater and round corners (planning.md M5.7, D34) ------------------------------------------
+#
+# Left out on purpose, where D34 departs from lottie-web: paints and individual trims after a
+# repeater (lottie-web also covers the original shapes there), negative whole-number offsets
+# (lottie-web puts two copies on one step), hidden repeaters, and vertices where the spec's
+# corner rule and lottie-web's differ (a corner beside a curve, handles along a straight line).
+
+
+def repeater(c, o=0, m=1, p=(0, 0), a=(0, 0), s=(100, 100), r=0, so=100, eo=100):
+    def v(x):
+        return x if isinstance(x, dict) else prop(x)
+    return {"ty": "rp", "nm": "Repeater 1", "c": v(c), "o": v(o), "m": m,
+            "tr": {"ty": "tr", "p": v(list(p) if isinstance(p, tuple) else p), "a": prop(list(a)),
+                   "s": v(list(s) if isinstance(s, tuple) else s), "r": v(r), "so": v(so),
+                   "eo": v(eo)}}
+
+
+def round_corners(r):
+    return {"ty": "rd", "nm": "Round Corners 1", "r": r if isinstance(r, dict) else prop(r)}
+
+
+# Repeaters, one per cell: five petals turned around the centre with fading opacity and a
+# rotation that grows; overlapping squares stepping and shrinking, below each other (m 2: the
+# last copy on top, with the start opacity); a copy count growing from 1 to 6 (fractional
+# counts round up) with an offset moving the row along; turned copies under a trim after the
+# repeater, which trims each copy (the stroke is inside the copies, so it is drawn trimmed).
+# Nested and stacked repeaters are left out too: lottie-web clones an inner repeater's copies
+# along with it (D34).
+petal = [ellipse((0, -10), (7, 14)), fill(BLUE), stroke(DARK, 1, lc=2, lj=2)]
+write("scene-repeater", [
+    shape_layer(1, "petals", [
+        group("flower", petal + [repeater(5, r=frames3(72, 60, 72), so=100, eo=30)], p=(25, 25))]),
+    shape_layer(2, "below", [
+        group("squares", [rect((0, 0), (16, 16)), fill(RED), stroke(DARK, 1, lc=2, lj=2),
+                          repeater(4, m=2, p=(6, 4), s=(88, 88), so=100, eo=35)], p=(66, 16))]),
+    shape_layer(3, "growing", [
+        group("row", [ellipse((0, 0), (6, 6)), fill(GREEN),
+                      repeater(anim(kf(0, 1), kf(20, 6, last=True)), o=frames3(0, 1, 0.5),
+                               p=(7, 0))], p=(8, 75))]),
+    shape_layer(4, "trimmed", [
+        group("row", [rect((0, 0), (7, 7)), stroke(YELLOW, 2, lc=1, lj=1),
+                      repeater(3, p=(11, 4), r=10),
+                      trim(0, frames3(40, 100, 70))], p=(64, 66))]),
+])
+
+# Round corners: a square whose radius grows from 0 to 12 and beyond half a side (the cut stops
+# at the middle); a star with sharp points; an open zig-zag (its ends stay); a triangle and a
+# thin rectangle (cut at half its width) in a group, rounded from outside the group.
+zigzag = path([(55, 72), (63, 58), (71, 86), (79, 58), (87, 86), (95, 72)], closed=False)
+triangle = path([(14, 88), (26, 60), (38, 88)])
+write("scene-round-corners", [
+    shape_layer(1, "square", [rect((25, 25), (30, 30)), round_corners(anim(kf(0, 0), kf(20, 18, last=True))),
+                              fill(BLUE), stroke(DARK, 2, lc=2, lj=1)]),
+    shape_layer(2, "star", [star((75, 25), 18, 8, 5), round_corners(frames3(2, 6, 4)),
+                            fill(YELLOW), stroke(DARK, 1.5, lc=2, lj=1)]),
+    shape_layer(3, "zigzag", [zigzag, round_corners(5), stroke(GREEN, 3, lc=1, lj=1)]),
+    shape_layer(4, "group", [group("shapes", [triangle, rect((40, 74), (6, 20)),
+                                              fill(RED)]),
+                             round_corners(frames3(3, 8, 5))]),
+])
+
 print("wrote fixtures to", os.path.normpath(OUT))

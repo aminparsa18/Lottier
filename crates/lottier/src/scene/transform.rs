@@ -102,7 +102,7 @@ fn orientation(p: &Position, frame: f32) -> f32 {
     angle.to_degrees()
 }
 
-fn position(p: &Position, frame: f32) -> Vec2 {
+pub(crate) fn position(p: &Position, frame: f32) -> Vec2 {
     match p {
         Position::Combined(v) => sample(v, frame),
         Position::Split { x, y } => Vec2::new(sample(x, frame), sample(y, frame)),
