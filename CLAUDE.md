@@ -69,7 +69,9 @@ crates/lottier-raster   rasterizer (M3 done; R1-R7 in planning.md): coverage ras
                         pixel test compares with; tests/exit.rs: M3's exit over every primitive; benches/raster.rs (divan, coverage, paint, mask and layer rate)
 crates/lottier          public facade: Composition, Player, Error (first API, M4 S3; final in M6);
                         backend.rs draws a DisplayList with lottier-raster (D25; layer masks combined
-                        with Spans::combine when a layer pops, D31). Scene evaluation in
+                        with Spans::combine when a layer pops, D31);
+                        backend/cache.rs keeps each fill's and stroke's coverage for the next
+                        frame, reused when exactly equal (planning-render.md RD7). Scene evaluation in
                         src/scene/ (M4 steps S1-S6, M5 steps in planning.md): program.rs (load-time
                         compile: one CompProgram per composition, root then each precomp asset
                         once; layers in draw order, parents resolved; per frame, LayerInstances
