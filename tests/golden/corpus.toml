@@ -9,3 +9,87 @@
 # path = "<source>/<path in the source>"   # as the report names it
 # threshold = 0.05                         # or: exclude = true
 # reason = "…"
+
+# lottie-web catches exceptions while rendering a frame and leaves it blank (planning.md D35).
+# The Skottie phonehub files are valid by the spec: `o` is optional on fills, strokes and group
+# transforms, and SVGShapeElement throws building a shape without it. Rendered from a copy with
+# `o: 100` written in, lottie-web matches Lottier at frame 0 except along edges.
+[[file]]
+path = "skia/resources/skottie/skottie-phonehub-connecting_min.json"
+exclude = true
+reason = "lottie-web throws building shapes without `o` (optional in the spec): blank reference (D35)"
+
+[[file]]
+path = "skia/resources/skottie/skottie-phonehub-generic-error_min.json"
+exclude = true
+reason = "lottie-web throws building shapes without `o` (optional in the spec): blank reference (D35)"
+
+[[file]]
+path = "skia/resources/skottie/skottie-phonehub-onboard_min.json"
+exclude = true
+reason = "lottie-web throws building shapes without `o` (optional in the spec): blank reference (D35)"
+
+[[file]]
+path = "skia/resources/skottie/skottie-phonehub-svgo-connecting_min.json"
+exclude = true
+reason = "lottie-web throws building shapes without `o` (optional in the spec): blank reference (D35)"
+
+[[file]]
+path = "skia/resources/skottie/skottie-phonehub-svgo-generic-error_min.json"
+exclude = true
+reason = "lottie-web throws building shapes without `o` (optional in the spec): blank reference (D35)"
+
+[[file]]
+path = "skia/resources/skottie/skottie-phonehub-svgo-no-frills-connecting_min.json"
+exclude = true
+reason = "lottie-web throws building shapes without `o` (optional in the spec): blank reference (D35)"
+
+[[file]]
+path = "skia/resources/skottie/skottie-phonehub-svgo-no-frills-generic-error_min.json"
+exclude = true
+reason = "lottie-web throws building shapes without `o` (optional in the spec): blank reference (D35)"
+
+[[file]]
+path = "skia/resources/skottie/skottie-phonehub-svgo-no-frills-onboard_min.json"
+exclude = true
+reason = "lottie-web throws building shapes without `o` (optional in the spec): blank reference (D35)"
+
+[[file]]
+path = "skia/resources/skottie/skottie-phonehub-svgo-no-masks-connecting_min.json"
+exclude = true
+reason = "lottie-web throws building shapes without `o` (optional in the spec): blank reference (D35)"
+
+[[file]]
+path = "skia/resources/skottie/skottie-phonehub-svgo-no-masks-onboard_min.json"
+exclude = true
+reason = "lottie-web throws building shapes without `o` (optional in the spec): blank reference (D35)"
+
+[[file]]
+path = "skia/resources/skottie/skottie-phonehub-svgo-onboard_min.json"
+exclude = true
+reason = "lottie-web throws building shapes without `o` (optional in the spec): blank reference (D35)"
+
+# A transform property animated with one keyframe: lottie-web's interpolateValue reads the next
+# keyframe's `t` and throws at frames after it. Lottier holds the keyframe's value.
+[[file]]
+path = "lottie-ios/Tests/Samples/Issues/pr_1599.json"
+exclude = true
+reason = "lottie-web throws on a property with a single keyframe: blank reference (D35)"
+
+[[file]]
+path = "lottie-ios/Tests/Samples/Issues/issue_1643.json"
+exclude = true
+reason = "lottie-web throws on a property with a single keyframe: blank reference (D35)"
+
+# Invalid by the spec: an animated opacity whose keyframe values are numbers, not arrays, with
+# `i`/`o` null. lottie-web never sets the value (its loop runs to `s.length`) and draws nothing;
+# Lottier reads a number as one value, as lottie-ios (whose test files these are) does.
+[[file]]
+path = "lottie-ios/Tests/Samples/Issues/pr_1632_1.json"
+exclude = true
+reason = "keyframe values that are numbers, not arrays (invalid by the spec): lottie-web draws nothing (D35)"
+
+[[file]]
+path = "lottie-ios/Tests/Samples/Issues/pr_1632_2.json"
+exclude = true
+reason = "keyframe values that are numbers, not arrays (invalid by the spec): lottie-web draws nothing (D35)"

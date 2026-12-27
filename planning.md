@@ -917,6 +917,29 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
     order with the other modifiers (D33). Vertices are read back from Lottier's paths as
     `push_bezier` writes them; a closed path whose last vertex repeats the first with a curved
     segment into it reads as one vertex there (no corpus file has a corner there).
+- **D35. lottie-web's caught errors are recorded; files it cannot draw are excluded, and
+  flattening stays at 0.25 px** (decided 2026-12-27, in M5.8, by the owner).
+  - lottie-web catches exceptions met while rendering a frame (`AnimationItem.renderFrame`
+    fires an `error` event instead), so a reference could be blank with no error recorded.
+    `tools/golden/render.mjs` now collects those events into the job's errors; D27 then counts
+    the file as failing unless `tests/golden/corpus.toml` excludes it. Re-rendering all 1 534
+    corpus references showed 13 counted files with caught errors (the rest are out of scope),
+    and changed no other reference beyond two nondeterministic out-of-scope frames and one
+    frame of `issue_2330`.
+  - Excluded (15): the 11 Skottie phonehub files, valid by the spec (`o` is optional on fills,
+    strokes and group transforms; lottie-web's `SVGTransformData` and `SVGFillStyleData` throw
+    without it; with `o` written in, lottie-web matches Lottier at frame 0 but for edges);
+    `pr_1599` and `issue_1643` (a transform property animated with one keyframe:
+    `interpolateValue` reads the missing next keyframe; Lottier holds the value); `pr_1632_1`
+    and `pr_1632_2` (keyframe values that are numbers, not arrays, with `i`/`o` null: invalid by
+    the spec; lottie-web never sets the value and draws nothing; Lottier keeps reading a number
+    as one value, as lottie-ios does).
+  - Flattening stays at 0.25 px (D25). Measured over the corpus: at 0.1 px five files pass and
+    one regresses (`abstract_circle`); at 0.05 px six pass and two regress. Several small files
+    get worse with finer flattening (`issue_1887` 0.034 → 0.048, `skottie_sample_search` 0.030
+    → 0.041, `issue_2130` 0.030 → 0.036): Chrome's curves carry their own flattening error, so
+    exact curves are not what the references show. A tolerance change trades files; it is not a
+    fix.
 
 ## 8. Open decisions
 
@@ -1840,6 +1863,19 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
     stretched-stroke test takes 0.5 s instead of 0 s without the floor, the same pixels: the
     geometry test is the one that catches it. The case is also a seed
     (`fuzz/seeds/render-stretched-stroke.json`).
+  Landed, part 2 (lottie-web's caught errors, D35):
+  - `tools/golden/render.mjs` records the errors lottie-web catches while rendering; all corpus
+    references were rendered again to find them: 13 counted files, all blank references.
+  - `tests/golden/corpus.toml` excludes 15 files with reasons (D35): the 13, and `pr_1632_1/2`.
+  - **Corpus: 243 of 271 counted files pass (89.7%, from 243 of 286, 85.0%).** One more passing
+    file meets D27. Flattening tried at 0.1 and 0.05 px and kept at 0.25 (D35).
+  - Sorting the 28 failing files so far: curves at small sizes (issue_2262, 1847, 2094, 2130,
+    1887, 2205, skottie_sample_search, done, emoji_shock, movie_loading, 9squares and its copy
+    issue_1837_opacity: these match at 4x; finer flattening trades them, D35); a fractional
+    canvas height (`issue_1460`, `h` 58.84, kept as 58; the only such file); a missing `st`
+    (3 metadata files); a parent chain lottie-web drops (`pr_1699`); the two D32 matte tests;
+    gradient banding (`gradient_pill`); not yet looked at closely: repro_infinite_loop, cactus,
+    issue_1762, issue_1732, issue_1744, gatin, gradient_2, gradient_animated_background.
 
 ### M6. Public API and performance
 - Final `Composition` / `Player` / `Surface` API, dynamic properties, dirty rectangles.

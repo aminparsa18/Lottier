@@ -11,7 +11,9 @@
 // so a reference does not depend on which frames were rendered before it.
 //
 // lottie-web errors (an exception while building or drawing) would leave a blank or partial
-// reference. Without `error_file` they fail the run (our own fixtures must render cleanly);
+// reference. lottie-web catches the exceptions it meets while rendering a frame
+// (`AnimationItem.renderFrame`) and only fires an `error` event, so those are collected from the
+// event too (planning.md M5.8). Without `error_file` they fail the run (our own fixtures must render cleanly);
 // with it, they are written there and the run goes on (corpus files, planning.md M5.2), and a
 // clean render removes a stale one. A job that takes longer than TIMEOUT_MS (an expression
 // that never returns, say) is an error too, and gets a fresh page.
@@ -60,6 +62,8 @@ function show(page, job, data) {
   return page.evaluate(
     ({ data, width, height, frame }) =>
       new Promise((resolve, reject) => {
+        // Errors lottie-web caught itself while rendering; resolved with the job.
+        const caught = [];
         if (window.anim) window.anim.destroy();
         const c = document.getElementById('c');
         c.innerHTML = '';
@@ -74,6 +78,10 @@ function show(page, job, data) {
           rendererSettings: { preserveAspectRatio: 'xMidYMid meet' },
         });
         window.anim = anim;
+        anim.addEventListener('error', (e) => {
+          const why = (e && e.nativeError && (e.nativeError.stack || e.nativeError.message)) || e;
+          caught.push(`lottie-web caught at frame ${e && e.currentTime}: ${why}`);
+        });
         const stop = () => {
           // `goToAndStop` counts from the animation's first frame: lottie-web renders
           // `frame + firstFrame`, with `firstFrame = Math.round(ip)` (`AnimationItem`). Jobs give
@@ -81,7 +89,7 @@ function show(page, job, data) {
           const first = Math.round(Number(data.ip)) || 0;
           anim.goToAndStop(frame - first, true);
           // Two animation frames: the SVG has been laid out and painted.
-          requestAnimationFrame(() => requestAnimationFrame(resolve));
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve(caught)));
         };
         anim.addEventListener('data_failed', () => reject(new Error('data_failed')));
         if (anim.isLoaded) stop();
@@ -108,7 +116,7 @@ try {
     try {
       const data = JSON.parse(fs.readFileSync(job.input, 'utf8'));
       await page.setViewportSize({ width: job.width, height: job.height });
-      await withTimeout(show(page, job, data));
+      errors.push(...(await withTimeout(show(page, job, data))));
       fs.mkdirSync(path.dirname(job.output), { recursive: true });
       await page.locator('#c').screenshot({ path: job.output, omitBackground: true });
     } catch (e) {
