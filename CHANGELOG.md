@@ -89,6 +89,14 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - `lottier-format`: `WarningKind::InvalidUtf8`.
 
 ### Changed
+- `lottier`: `Player::render` draws trim paths (M5.6): start, end and offset (animated too),
+  simultaneous and individual modes, trims stacked on trims and trims over nested groups, as
+  lottie-web applies them: a trim changes the shapes before it, and every paint covering them
+  draws them trimmed, a paint placed between the shape and the trim included. Hidden trims and
+  hidden shapes take no part, as the spec says (planning.md D33). Before, trims were ignored.
+- `lottier-geom`: `TrimRange::lottie` returns `Full` when start and end (clamped and rounded)
+  are 0 and 100 whatever the offset, so the shape is kept as it is, as the spec says; before, an
+  offset made it a `Wrapped` range that opened a closed path at the offset, as lottie-web does.
 - `lottier`: `Player::render` draws track mattes (M5.5): alpha, inverted alpha, luma and
   inverted luma, the source named by `tp` or the layer above, drawn with its own transform,
   parents, opacity, masks and range (precompositions included); a source without `td` or a

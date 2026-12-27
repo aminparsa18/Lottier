@@ -771,4 +771,76 @@ write("scene-matte-source", [
     backdrop(12, [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1)]),
 ], assets=[dots, inside])
 
+# --- Trim paths (planning.md M5.6, D33) ---------------------------------------------------------
+#
+# Left out on purpose, where D33 follows the spec rather than lottie-web: hidden trims and hidden
+# shapes, and a range of 0 to 100 with an offset (every offset below is paired with an end short
+# of 100 or a start above 0).
+
+
+def trim(s, e, o=None, m=1, name="Trim Paths 1"):
+    def v(x):
+        return x if isinstance(x, dict) else prop(x)
+    return {"ty": "tm", "nm": name, "s": v(s), "e": v(e), "o": v(o if o is not None else 0), "m": m}
+
+
+def three_shapes(y):
+    """A clockwise square, ellipse and star in a row at height y."""
+    return [rect((20, y), (24, 24)), ellipse((50, y), (26, 26)), star((80, y), 14, 6, 5)]
+
+
+# Modes: simultaneous (top: each shape trimmed by the range) and individual (bottom: the three
+# laid end to end in file order). The bottom star is drawn at 150% by its group but counts at
+# its own length (lottie-web). Start 0, 0, 40 and end 5, 60, 100 at frames 0, 10, 20.
+s_anim = frames3(0, 0, 40)
+e_anim = frames3(5, 60, 100)
+write("scene-trim-modes", [
+    shape_layer(1, "simultaneous", three_shapes(25) + [
+        trim(s_anim, e_anim, m=1), stroke(BLUE, 3, lc=1, lj=1)]),
+    shape_layer(2, "individual", [
+        rect((20, 70), (24, 24)), ellipse((50, 70), (26, 26)),
+        group("big star", [star((0, 0), 9.33, 4, 5)], p=(80, 70), s=(150, 150)),
+        trim(s_anim, e_anim, m=2), stroke(RED, 3, lc=1, lj=1)]),
+])
+
+# Offsets and wrapping, one per cell: a circle with round caps whose offset runs two turns
+# (the range wraps past the start on the way); a square with butt caps and a negative offset;
+# an open wave whose range wraps (two pieces); a star filled through an animated end (each
+# trimmed piece is filled closed, as SVG fills open paths).
+wave = path([(55, 70), (65, 60), (75, 80), (85, 60), (95, 70)], closed=False)
+write("scene-trim-offset", [
+    shape_layer(1, "circle", [ellipse((25, 25), (34, 34)),
+                              trim(0, 30, anim(kf(0, 0), kf(29, 720, last=True))),
+                              stroke(BLUE, 4, lc=2)]),
+    shape_layer(2, "square", [rect((75, 25), (32, 32)),
+                              trim(60, 90, anim(kf(0, -360), kf(29, 0, last=True))),
+                              stroke(RED, 4, lc=1, lj=1)]),
+    shape_layer(3, "wave", [wave, trim(10, 50, anim(kf(0, 0), kf(29, 300, last=True))),
+                            stroke(GREEN, 3, lc=2, lj=2)]),
+    shape_layer(4, "star fill", [star((25, 75), 18, 8, 5),
+                                 trim(0, frames3(20, 80, 50), 30), fill(YELLOW),
+                                 stroke(DARK, 1.5, lc=2, lj=2)]),
+])
+
+# Stacking: two trims in one group (the first applies first: 0-60, then 25-100 of that); a
+# trim over a nested group that trims its own shape (the inner thin stroke draws on top of the
+# outer wide one); a thin stroke between the shape and the trim (it is trimmed too) over a wide
+# dashed one, dashed after trimming; a layer-level individual trim over two groups with their
+# own strokes.
+write("scene-trim-stack", [
+    shape_layer(1, "stacked", [ellipse((25, 25), (34, 34)), trim(0, 60),
+                               trim(frames3(25, 0, 25), 100), stroke(BLUE, 4, lc=1)]),
+    shape_layer(2, "nested", [
+        group("inner", [rect((75, 25), (32, 32)), trim(0, frames3(50, 100, 75)),
+                        stroke(DARK, 2, lc=1, lj=1)]),
+        trim(frames3(0, 30, 10), 80), stroke(YELLOW, 7, lc=1, lj=1)]),
+    shape_layer(3, "paint before", [ellipse((25, 75), (30, 30)), stroke(GREEN, 2, lc=2),
+                                    trim(0, frames3(30, 70, 45), 45),
+                                    stroke(BLUE, 7, lc=1, dashes=[("d", 6), ("g", 4)])]),
+    shape_layer(4, "layer trim", [
+        group("left", [path([(55, 60), (95, 60)], closed=False), stroke(RED, 4, lc=1)]),
+        group("right", [path([(55, 80), (95, 80)], closed=False), stroke(BLUE, 4, lc=1)]),
+        trim(frames3(0, 25, 40), frames3(30, 75, 100), m=2)]),
+])
+
 print("wrote fixtures to", os.path.normpath(OUT))

@@ -821,6 +821,48 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   - A matte section never adds to the bounds of the layer it mattes. A matted layer that draws
     nothing draws no matte.
 
+- **D33. Trim paths follow lottie-web, except hidden items and a full range with an offset,
+  which follow the spec** (decided 2026-12-27, in M5.6; those two and the individual mode's
+  space chosen by the project owner). Read from lottie-web 5.13.0 (`TrimModifier.js`,
+  `ShapeModifiers.js`, `ShapeElement.renderModifiers`, `SVGShapeElement.searchShapes`,
+  `bez.js`) and the spec (shapes, Shape Rendering Model and Trim Path):
+  - A modifier changes the shapes themselves, before any paint reads them: lottie-web's trim
+    rewrites each covered shape's path, and the spec's render stack applies every modifier
+    after the shape (`Index(shape) < Index(modifier)`) whatever the style's index. So every
+    paint covering a shape draws it trimmed, a paint placed between the shape and the trim too
+    (15 corpus files have one).
+  - A trim covers the shapes before it in its group and in the groups nested there, as paints
+    do (D24), never a sibling group after it. A shape's modifiers apply nearest first: those
+    after it in its own group in file order, then those after that group in the enclosing one
+    (lottie-web fills its modifier list walking backwards and runs it backwards; the spec's
+    `Trim(Trim(shape))`). Lottier builds each layer's shapes once per frame, in file order,
+    into a pool, applies each trim when the walk reaches it, and paints read the pool.
+  - Start, end and offset are `TrimRange::lottie`'s (G3): clamped, offset, swapped, rounded to
+    1e-4; equal values keep nothing.
+  - **Full range (spec):** a clamped start of 0 and end of 100 keep the shape as it is for any
+    offset ("rendered as-is"). lottie-web adds the offset first, trims from it round to it, and
+    so opens a closed path at the offset (a seam on strokes) and splits an open one there. One
+    counted corpus file has this (`issue_1979`, an open path with round caps: no visible
+    difference).
+  - Simultaneous (`m` 1, or anything but 2): each shape trimmed by the range as a fraction of
+    its own length, its sub-paths measured as one. A range past the end wraps to the start; on
+    a shape whose last sub-path is closed the two pieces join into one (no seam).
+  - Individual (`m` 2) with two or more shapes: the shapes laid end to end in file order (the
+    first in the file first), the range taken of their total length, each piece cut on its
+    own (`calculateShapeEdges`). Each shape is measured in its own space, before the
+    transforms of the groups nested inside the trim's group, so a shape scaled 2x by its group
+    counts at its unscaled length (lottie-web; the spec only says "in render order"). Shapes
+    no paint covers still count. With one shape, individual is simultaneous.
+  - **Hidden items (spec):** a hidden trim does nothing, and hidden shapes add no length and do
+    not count as shapes. lottie-web never tests `hd` on a trim (it still trims) and counts a
+    hidden shape in individual mode though it does not draw it. No corpus file has either.
+  - Lengths: lottie-web measures each cubic with 150 points and rounds cut points to 1/1000;
+    `PathMeasure` samples each curve by its shape (up to ~120 points, sums in `f64`). Cut
+    points agree within a small fraction of a pixel at corpus sizes (`issue_1847` at 480 px:
+    the same extents). A shape whose last sub-path is closed and that has several sub-paths
+    (only stacked modifiers make one) would get a straight seam joint in lottie-web where
+    `PathMeasure` starts a new piece; no corpus file has one.
+
 ## 8. Open decisions
 
 Each has a recommendation; confirm or change before the milestone that needs it.
@@ -1616,10 +1658,52 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
   `skottie-matte-visible`), and two just over the threshold, for M5.8: `issue_1762` (0.027, a
   glow of stacked translucent rings, error across it) and `emoji_shock` (0.027, along curved
   outlines, like M5.4's flattening finding).
-- **M5.6. Trim paths.** In `ShapeBuilder`, with the scope lottie-web gives modifiers within
+- **M5.6. Trim paths.** ✅ Done. In `ShapeBuilder`, with the scope lottie-web gives modifiers within
   groups (read from `SVGShapeElement.searchShapes` and `TrimModifier.js`): start, end, offset,
   simultaneous and individual modes, trims stacked on trims, on `lottier-geom`'s `TrimRange`.
   Tests; golden fixtures.
+  Landed (rules in D33):
+  - `scene/shapes.rs`: `ShapeBuilder::layer` first builds the layer's visible shapes once, in
+    file order, into a pool of paths kept between layers and frames (`modify`), and applies each
+    trim to the shapes before it in its group when the walk reaches it (`trim`: simultaneous
+    with `PathMeasure::trim`, individual through each shape's offset along the total). Paints
+    read the pool (`collect`), so a shape covered by several paints is now built once. Every
+    layer takes this path, trims or not.
+  - `lottier-geom`: `TrimRange::lottie` gives `Full` for a 0-100 range at any offset (D33).
+
+  Tests:
+  - 11 scene tests (`scene/trim_tests.rs`): scope (nested groups, siblings, a trim before its
+    shapes), a paint between shape and trim, stacking order (inner and in-group, with ranges
+    where the other order differs), each mode's lengths, individual mode's own-space lengths,
+    wrapping, uncovered shapes and the single-shape case, wrapping on closed and open paths,
+    empty and full ranges, hidden trims and shapes, animated start/end/offset, dashes after
+    trimming, the pool shared across layers.
+  - A pixel test (`tests/render.rs`): a trimmed square filled closed, plain and wrapped,
+    against the exact coverage of its polygon.
+  - `tests/alloc.rs`: both modes with animated values, wrapping, stacked trims over a nested
+    group, a dashed trimmed stroke, a star whose point count grows, two layers of different
+    sizes (one in a precomposition) sharing the pool, played twice, allocate nothing.
+  - `lottier-geom`: the full-range cases.
+  - Deliberate breaks fail them: applying hidden trims, a trim covering every shape built so
+    far, individual as simultaneous, walking backwards, lottie-web's full range, allocations
+    in `trim`, trims ignored.
+
+  Golden fixtures `scene-trim-modes` (both modes over a square, circle and star, one scaled by
+  its group), `scene-trim-offset` (offsets over two turns and negative, a wrapping open path,
+  a fill of a trimmed star) and `scene-trim-stack` (stacked trims, a trim over a trimmed nested
+  group, a paint before the trim over a dashed stroke, a layer-level individual trim): all 16
+  frames pass, FLIP 0.0006-0.0105.
+
+  Performance: `benches/render.rs`, main and this branch run alternately twice: every fixture
+  within 1.5% (noise; dashes 1.5% faster). Individual trims measure each shape twice (once for
+  the total, once to cut); not tuned.
+
+  **Corpus: 235 of 286 counted files pass (82.2%, from 68.2%).** 40 files are fixed, none
+  regressed. Five failing files use trims, all small and just over the threshold:
+  `issue_1847` (24 px, 0.038), `issue_2094` (64 px, 0.031), `issue_2130` (70 px, 0.030),
+  `skottie_sample_search` (24 px, 0.030), `done.json` (70 px, 0.028). Rendered at 480 px they
+  match lottie-web (same extents, trim ends in place); the error runs along every curved
+  outline, untrimmed ones too: M5.4's flattening finding, for M5.8. No new cause found.
 - **M5.7. Repeater and round corners.** Repeater (`RepeaterModifier.js`): copies of what
   precedes it in its group, paints included, with the per-copy transform and start and end
   opacity, composite order, bounded by the repeater limit (D10). Round corners

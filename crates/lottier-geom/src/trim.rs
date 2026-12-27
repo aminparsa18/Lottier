@@ -30,14 +30,15 @@ pub enum TrimRange {
 }
 
 impl TrimRange {
-    /// The range a Lottie trim keeps, computed as lottie-web does: `start` and `end` in percent
-    /// (`s`, `e`: 0 to 100, clamped), `offset` in degrees (`o`: 360 is one whole turn of the
-    /// path).
+    /// The range a Lottie trim keeps: `start` and `end` in percent (`s`, `e`: 0 to 100,
+    /// clamped), `offset` in degrees (`o`: 360 is one whole turn of the path).
     ///
     /// Start and end are clamped to `[0, 1]`, both shifted by the offset (folded into one
-    /// turn), swapped if start comes after end, and rounded to 1e-4. Equal values keep
-    /// nothing; `0` and `1` keep everything. Non-finite offsets count as 0, NaN start or end as
-    /// 0.
+    /// turn), swapped if start comes after end, and rounded to 1e-4, as lottie-web does. Equal
+    /// values keep nothing. A start of 0 and an end of 1 (after clamping and rounding) keep
+    /// everything whatever the offset, as the spec says ("rendered as-is"); lottie-web instead
+    /// trims from the offset round to it, which opens a closed path there. Non-finite offsets
+    /// count as 0, NaN start or end as 0.
     pub fn lottie(start: f32, end: f32, offset: f32) -> Self {
         let offset = f64::from(offset);
         let mut o = if offset.is_finite() {
@@ -59,18 +60,18 @@ impl TrimRange {
                 0.0
             }
         };
-        let mut s = clamp(start) + o;
-        let mut e = clamp(end) + o;
-        if s > e {
-            core::mem::swap(&mut s, &mut e);
-        }
         // JavaScript's Math.round(x * 10000) * 0.0001: halves round up.
         let round = |v: f64| math::floor64(v * 10000.0 + 0.5) * 0.0001;
-        let (s, e) = (round(s), round(e));
+        let (lo, hi) = (clamp(start), clamp(end));
+        let (lo, hi) = if lo > hi { (hi, lo) } else { (lo, hi) };
+        if round(lo) == 0.0 && round(hi) == 1.0 {
+            return Self::Full;
+        }
+        let (s, e) = (round(lo + o), round(hi + o));
 
         if s == e {
             Self::Empty
-        } else if (s == 0.0 && e == 1.0) || (s == 1.0 && e == 0.0) {
+        } else if s == 0.0 && e == 1.0 {
             Self::Full
         } else if e <= 1.0 {
             Self::Span { start: s, end: e }
@@ -150,13 +151,17 @@ mod tests {
             }
         ));
         assert!(approx(TrimRange::lottie(10.0, 20.0, 720.0), span(0.1, 0.2)));
-        // A full range moved by an offset is still everything, but now as a wrapped range,
-        // as in lottie-web (the closed path loses its close).
+        // A full range moved by an offset is still everything, kept as it is (the spec;
+        // lottie-web makes it a wrapped range from 0.25 round to 0.25, opening the path).
+        assert_eq!(TrimRange::lottie(0.0, 100.0, 90.0), TrimRange::Full);
+        assert_eq!(TrimRange::lottie(100.0, 0.0, -45.0), TrimRange::Full);
+        assert_eq!(TrimRange::lottie(-20.0, 150.0, 30.0), TrimRange::Full);
+        // Just short of everything is not.
         assert!(approx(
-            TrimRange::lottie(0.0, 100.0, 90.0),
+            TrimRange::lottie(0.0, 99.0, 90.0),
             TrimRange::Wrapped {
                 start: 0.25,
-                end: 0.25
+                end: 0.24
             }
         ));
     }

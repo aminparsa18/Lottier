@@ -333,3 +333,78 @@ fn a_second_pass_of_track_mattes_allocates_nothing() {
     }
     assert_ne!(first[0], first[frames.len() - 1]);
 }
+
+#[test]
+fn a_second_pass_of_trim_paths_allocates_nothing() {
+    // Trim paths (planning.md M5.6): simultaneous and individual trims with animated start,
+    // end and offset, wrapping on closed shapes, stacked trims over a nested group, a dashed
+    // trimmed stroke, a star whose point count grows, and two layers of different sizes
+    // sharing the builder's pool (one inside a precomposition).
+    let ease = r#""o":{"x":[0.333],"y":[0]},"i":{"x":[0.667],"y":[1]}"#;
+    let anim = |a: f32, b: f32| {
+        format!(r#"{{"a":1,"k":[{{"t":0,"s":[{a}],{ease}}},{{"t":20,"s":[{b}]}}]}}"#)
+    };
+    let trim = |s: &str, e: &str, o: &str, m: u8| {
+        format!(r#"{{"ty":"tm","s":{s},"e":{e},"o":{o},"m":{m}}}"#)
+    };
+    let stroke = r#"{"ty":"st","c":{"k":[0,0,1,1]},"o":{"k":100},"w":{"k":3},"lc":2,"lj":2,"ml":4,"d":[{"n":"d","nm":"Dash","v":{"k":5}},{"n":"g","nm":"Gap","v":{"k":3}}]}"#;
+    let fill = r#"{"ty":"fl","c":{"k":[1,0,0,1]},"o":{"k":100},"r":1}"#;
+    let ellipse = r#"{"ty":"el","p":{"k":[20,20]},"s":{"k":[24,24]}}"#;
+    let rect = r#"{"ty":"rc","p":{"k":[44,20]},"s":{"k":[20,16]},"r":{"k":3}}"#;
+    let star = format!(
+        r#"{{"ty":"sr","sy":1,"p":{{"k":[30,36]}},"or":{{"k":10}},"ir":{{"k":4}},"os":{{"k":0}},"is":{{"k":0}},"r":{{"k":0}},"pt":{}}}"#,
+        anim(3.0, 9.0)
+    );
+    let path = r#"{"ty":"sh","ks":{"k":{"c":false,"v":[[4,44],[20,30],[36,44],[60,30]],"i":[[0,0],[-5,0],[0,0],[0,0]],"o":[[0,0],[5,0],[0,0],[0,0]]}}}"#;
+    let nested = format!(
+        r#"{{"ty":"gr","it":[{rect},{},{{"ty":"tr","s":{{"k":[90,90]}}}}]}}"#,
+        trim(&anim(0.0, 40.0), r#"{"k":90}"#, r#"{"k":0}"#, 1)
+    );
+    let big = [
+        ellipse.to_string(),
+        nested,
+        star,
+        path.into(),
+        trim(&anim(10.0, 0.0), &anim(30.0, 95.0), &anim(0.0, 400.0), 2),
+        trim(r#"{"k":5}"#, &anim(100.0, 60.0), &anim(-90.0, 90.0), 1),
+        stroke.into(),
+        fill.into(),
+    ]
+    .join(",");
+    let small = [
+        ellipse.to_string(),
+        trim(r#"{"k":0}"#, &anim(20.0, 80.0), &anim(0.0, 720.0), 1),
+        stroke.into(),
+    ]
+    .join(",");
+    let layers = [
+        format!(r#"{{"ty":4,"ind":1,"ip":0,"op":40,"st":0,"ks":{{}},"shapes":[{big}]}}"#),
+        r#"{"ty":0,"ind":2,"refId":"small","w":64,"h":48,"ip":0,"op":40,"st":0,"ks":{}}"#.into(),
+    ]
+    .join(",");
+    let json = format!(
+        r#"{{"v":"5.7.4","fr":30,"ip":0,"op":21,"w":64,"h":48,
+          "assets":[{{"id":"small","layers":[{{"ty":4,"ind":1,"ip":0,"op":40,"st":0,"ks":{{}},"shapes":[{small}]}}]}}],
+          "layers":[{layers}]}}"#
+    );
+    let comp = Composition::from_slice(json.as_bytes()).unwrap();
+    let mut player = Player::new(comp);
+    let mut px = vec![0_u8; 96 * 96 * 4];
+    let mut surface = Surface::new(&mut px, 96, 96, 96 * 4, PixelFormat::Rgba8Premul).unwrap();
+    let frames: Vec<f32> = (0..=80).map(|i| i as f32 * 0.25).collect();
+    let mut first = Vec::new();
+    for &f in &frames {
+        player.render(f, &mut surface).unwrap();
+        first.push(surface.data().to_vec());
+    }
+    for (i, &f) in frames.iter().enumerate() {
+        let n = count(|| player.render(f, &mut surface).unwrap());
+        assert_eq!(n, 0, "allocations rendering frame {f} again");
+        assert_eq!(
+            surface.data(),
+            &first[i][..],
+            "frame {f} renders the same pixels"
+        );
+    }
+    assert_ne!(first[0], first[frames.len() - 1]);
+}

@@ -657,3 +657,44 @@ fn a_source_without_td_mattes_and_draws_by_itself() {
         }
     }
 }
+
+#[test]
+fn a_trimmed_fill_is_filled_closed() {
+    // A square 47 on a side, 188 around, starting at its top-left corner and running
+    // clockwise. A fill closes each trimmed piece straight back to its start, as SVG fills
+    // open paths (M5.6).
+    let square = r#"{"ty":"sh","ks":{"k":{"c":true,"v":[[8.5,8.25],[55.5,8.25],[55.5,55.25],[8.5,55.25]],"i":[[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0]]}}}"#;
+    let fill = r#"{"ty":"fl","c":{"k":[1,0,0,1]},"o":{"k":100},"r":1}"#;
+    let cases: [(&str, &[(f32, f32)]); 2] = [
+        // 0 to 62.5%: 117.5 along, so the top, the right side and half the bottom.
+        (
+            r#""s":{"k":0},"e":{"k":62.5},"o":{"k":0}"#,
+            &[(8.5, 8.25), (55.5, 8.25), (55.5, 55.25), (32.0, 55.25)],
+        ),
+        // 0 to 50% turned by 270°: 75% to 125%, up the left side and along the top, joined
+        // at the corner: a triangle.
+        (
+            r#""s":{"k":0},"e":{"k":50},"o":{"k":270}"#,
+            &[(8.5, 55.25), (8.5, 8.25), (55.5, 8.25)],
+        ),
+    ];
+    for (trim, polygon) in cases {
+        let c = comp(
+            64,
+            64,
+            &[shape_layer(
+                &format!(r#"{square},{{"ty":"tm",{trim},"m":1}},{fill}"#),
+                "",
+            )],
+        );
+        let exact = exact_polygon(polygon, &Affine::IDENTITY);
+        let src = premul([1.0, 0.0, 0.0], 1.0);
+        let want: Vec<_> = exact
+            .coverage
+            .iter()
+            .map(|&cov| over(src, cov, [0.0; 4]))
+            .collect();
+        let w = worst(&render(&c), &want, &exact);
+        assert!(w <= 1, "{trim}: off by {w}");
+    }
+}
