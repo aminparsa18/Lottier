@@ -243,6 +243,35 @@ fn a_fractional_canvas_size_is_fitted_as_written() {
 }
 
 #[test]
+fn a_background_over_the_whole_frame_replaces_what_the_buffer_held() {
+    // An opaque solid over every pixel lets the frame skip clearing (planning-render.md D1c):
+    // whatever the buffer held before, the frame is the same. A background one pixel short
+    // still clears the rest.
+    let frame = |solid_w: u32, prefill: u8| {
+        let c = comp(
+            64,
+            48,
+            &[
+                shape_layer(&small_rect(20.0, 10.0, 12.0, 9.0, None), ""),
+                format!(
+                    r##"{{"ty":1,"ip":0,"op":10,"st":0,"sc":"#3080c0","sw":{solid_w},"sh":48,"ks":{{}}}}"##
+                ),
+            ],
+        );
+        let mut player = Player::new(c);
+        let mut px = vec![prefill; 64 * 48 * 4];
+        let mut s = Surface::new(&mut px, 64, 48, 64 * 4, PixelFormat::Rgba8Premul).unwrap();
+        player.render(0.0, &mut s).unwrap();
+        px
+    };
+    assert_eq!(frame(64, 0), frame(64, 0xa5));
+    let short = frame(63, 0xa5);
+    assert_eq!(short, frame(63, 0));
+    // Column 63 is outside the 63 px solid and the rectangle: cleared.
+    assert_eq!(&short[63 * 4..64 * 4], &[0, 0, 0, 0]);
+}
+
+#[test]
 fn margins_outside_the_composition_stay_empty() {
     // A 64x32 composition in a 64x64 surface: drawn in rows 16..48 only, even though the solid
     // layer is much larger than the composition.

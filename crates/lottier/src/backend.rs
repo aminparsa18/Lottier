@@ -117,7 +117,10 @@ impl RasterBackend {
     /// Clears `surface` to transparent and draws `list` into it.
     pub(crate) fn draw<'s>(&mut self, list: &DisplayList, mut surface: Surface<'s>) -> Surface<'s> {
         let (w, h) = (surface.width(), surface.height());
-        surface.clear(Color::TRANSPARENT);
+        // A first drawing that paints every pixel opaque leaves nothing of what was there.
+        if !first_covers_surface(list, w, h) {
+            surface.clear(Color::TRANSPARENT);
+        }
         let Self {
             raster,
             clips,
@@ -444,6 +447,41 @@ fn push_clip(
         rect,
         stamp,
     }
+}
+
+/// Whether the list's first drawing paints every pixel of a `w` x `h` surface opaque: a solid
+/// fill at full opacity of an axis-aligned rectangle holding the surface (and the viewport's
+/// clip), with nothing before it but clips that hold the surface too. Then clearing the surface
+/// first changes no pixel of the frame, and is skipped.
+fn first_covers_surface(list: &DisplayList, w: u32, h: u32) -> bool {
+    let holds = |path: u32, m: &Affine| {
+        m.b == 0.0
+            && m.c == 0.0
+            && list.path(path).is_some_and(|p| {
+                is_rect(p)
+                    && exact_bounds(p, m).is_some_and(|r| {
+                        r.x0 <= 0.0 && r.y0 <= 0.0 && r.x1 >= w as f32 && r.y1 >= h as f32
+                    })
+            })
+    };
+    let surface = Rect::new(0.0, 0.0, w as f32, h as f32);
+    if intersect(list.clip, surface) != Some(surface) {
+        return false;
+    }
+    for c in &list.commands {
+        match c {
+            Command::PushClip { path, transform } if holds(*path, transform) => {}
+            Command::Fill {
+                path,
+                transform,
+                paint: ScenePaint::Solid(_),
+                opacity,
+                ..
+            } => return *opacity >= 1.0 && holds(*path, transform),
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Whether `path` is one closed sub-path of four straight sides along the axes (the shape
