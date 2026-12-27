@@ -334,3 +334,5 @@ mod matte_tests;
 mod precomp_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod trim_tests;

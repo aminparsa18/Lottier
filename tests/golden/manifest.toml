@@ -217,3 +217,18 @@ size = [200, 200]
 file = "tests/fixtures/scene-matte-source.json"
 frames = [0, 10, 14, 15, 20]
 size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-trim-modes.json"
+frames = [0, 5, 10, 15, 20, 29]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-trim-offset.json"
+frames = [0, 7, 15, 22, 29]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/scene-trim-stack.json"
+frames = [0, 5, 10, 15, 20]
+size = [200, 200]

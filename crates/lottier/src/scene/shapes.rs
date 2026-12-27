@@ -21,18 +21,25 @@
 //!   hidden group (it never tests `hd` on groups); that is not followed. A group's transform is
 //!   used even when marked hidden, as lottie-web does (After Effects cannot hide one).
 //!
-//! Not yet: modifiers (trim, round corners, repeater, merge paths, offset, …; M5) leave paths
-//! unchanged, and blend modes on shape items are ignored.
+//! Modifiers change the shapes themselves, before any paint reads them (D33; lottie-web's
+//! `ShapeModifiers` and `TrimModifier.js`, and the spec's render stack): each layer's shapes are
+//! first built once, in file order, into [`ShapeBuilder`]'s pool, and a modifier changes the
+//! shapes before it in its group and in the groups nested there, nearest modifier first. Every
+//! paint covering a shape then draws it modified, a paint between the shape and the modifier
+//! too. Trim paths (`tm`) are the modifier drawn so far.
+//!
+//! Not yet: round corners and repeaters (M5.7); merge paths are ignored (D26); blend modes on
+//! shape items are ignored.
 
 use alloc::vec::Vec;
 
 use lottier_format::model::{BlendMode, Color, DashKind, FillRule};
 use lottier_format::model::{
     Gradient, GradientKind, LineCap, LineJoin, ShapeKind, ShapeRange, StarType, StrokeLine,
-    Transform,
+    Transform, Trim, TrimMode,
 };
 use lottier_format::{Composition, LoadOptions};
-use lottier_geom::{self as geom, Affine, Path, PathMeasure, Point, StrokeStyle};
+use lottier_geom::{self as geom, Affine, Path, PathMeasure, Point, StrokeStyle, TrimRange};
 
 use super::display::{Command, DisplayList, LayerMask, Paint};
 use super::transform;
@@ -41,11 +48,21 @@ use super::value::{sample, sample_bezier, sample_stops};
 /// Scratch space for building display lists, kept between frames.
 #[derive(Debug, Default)]
 pub(crate) struct ShapeBuilder {
-    /// One shape before it is mapped into its paint's space.
-    shape: Path,
+    /// The current layer's shapes after its modifiers, in file order (depth first), each in its
+    /// own space. Entries keep their memory from layer to layer and frame to frame.
+    paths: Vec<Path>,
+    /// How many entries of `paths` the current layer uses.
+    used: usize,
+    /// For each shape item, by its index in the composition's shape arena, its entry in
+    /// `paths`; only the current layer's shapes are up to date.
+    slots: Vec<u32>,
+    /// The lengths of the shapes an individual trim covers.
+    lengths: Vec<f64>,
+    /// A shape being trimmed, before it is copied back.
+    trimmed: Path,
     /// Dashes cut from a path.
     dashed: Path,
-    /// Measures paths for dashing.
+    /// Measures paths for trimming and dashing.
     measure: PathMeasure,
     /// A dash pattern.
     pattern: Vec<f32>,
@@ -70,6 +87,8 @@ impl ShapeBuilder {
         matrix: Affine,
         list: &mut DisplayList,
     ) {
+        self.used = 0;
+        self.modify(cx, shapes);
         // A `tr` among a layer's top-level items acts like a group transform around them.
         let (m, opacity) = group_transform(cx, shapes);
         scope(list, opacity, BlendMode::Normal, |list| {
@@ -181,80 +200,149 @@ impl ShapeBuilder {
         });
     }
 
-    /// Appends every shape in `items` (and in the groups there, recursively) to `out`, mapped
-    /// by the nested groups' transforms and then `rel`.
-    fn collect(&mut self, cx: &Ctx<'_>, items: ShapeRange, rel: Affine, out: &mut Path) {
-        for item in cx.comp.shape_slice(items) {
+    /// Builds every shape in `items` (and in the groups there) into the pool, in file order, and
+    /// applies each modifier there to the shapes before it in `items` and in their groups.
+    ///
+    /// Walking in file order applies a shape's modifiers nearest first: those after it in its
+    /// own group, then those after that group in the enclosing one, and so on, which is the
+    /// order lottie-web processes its modifier list in (`renderModifiers` runs it backwards,
+    /// and `searchShapes` filled it walking backwards) and the spec's `Trim(Trim(shape))`.
+    fn modify(&mut self, cx: &Ctx<'_>, items: ShapeRange) {
+        let first = self.used;
+        for (i, item) in cx.comp.shape_slice(items).iter().enumerate() {
+            // Hidden modifiers and shapes take no part (the spec; D33).
             if item.hidden {
                 continue;
             }
-            if let ShapeKind::Group { items: sub } = &item.kind {
-                let (t, _) = group_transform(cx, *sub);
-                self.collect(cx, *sub, t.then(rel), out);
-                continue;
-            }
-            self.shape.clear();
-            if self.build(cx, &item.kind) {
-                out.extend_transformed(&self.shape, &rel);
+            match &item.kind {
+                ShapeKind::Group { items: sub } => self.modify(cx, *sub),
+                ShapeKind::Trim(trim) => self.trim(cx, trim, first),
+                kind @ (ShapeKind::Path { .. }
+                | ShapeKind::Rect { .. }
+                | ShapeKind::Ellipse { .. }
+                | ShapeKind::Polystar(_)) => {
+                    let index = (items.start as usize).saturating_add(i);
+                    self.push_shape(cx, kind, index);
+                }
+                _ => {}
             }
         }
     }
 
-    /// Builds a path item into `self.shape`; false for items that are not paths.
-    fn build(&mut self, cx: &Ctx<'_>, kind: &ShapeKind) -> bool {
-        let f = cx.frame;
-        match kind {
-            ShapeKind::Path { path, .. } => {
-                // lottie-web ignores `d` on bezier paths (D15).
-                sample_bezier(cx.comp, path, f, &mut self.shape);
-            }
-            ShapeKind::Rect {
-                position,
-                size,
-                roundness,
-                direction,
-            } => self.shape.push_rect(
-                point(sample(position, f)),
-                point(sample(size, f)),
-                sample(roundness, f),
-                dir(direction.reversed_rect()),
-            ),
-            ShapeKind::Ellipse {
-                position,
-                size,
-                direction,
-            } => self.shape.push_ellipse(
-                point(sample(position, f)),
-                point(sample(size, f)),
-                dir(direction.reversed()),
-            ),
-            ShapeKind::Polystar(s) => {
-                // lottie-web rounds the point count down; the limit was checked at load for
-                // the stored values, and is applied again here.
-                let points = sample(&s.points, f);
-                let points = if points >= 1.0 {
-                    (points as u32).min(cx.options.max_polystar_points)
-                } else {
-                    0
-                };
-                self.shape.push_polystar(&geom::Polystar {
-                    kind: match s.star_type {
-                        StarType::Star => geom::PolystarKind::Star,
-                        StarType::Polygon => geom::PolystarKind::Polygon,
-                    },
-                    center: point(sample(&s.position, f)),
-                    points,
-                    outer_radius: sample(&s.outer_radius, f),
-                    outer_roundness: sample(&s.outer_roundness, f),
-                    inner_radius: sample(&s.inner_radius, f),
-                    inner_roundness: sample(&s.inner_roundness, f),
-                    rotation: sample(&s.rotation, f),
-                    direction: dir(s.direction.reversed()),
-                });
-            }
-            _ => return false,
+    /// How many entries the pool holds.
+    #[cfg(test)]
+    pub(crate) fn pool_len(&self) -> usize {
+        self.paths.len()
+    }
+
+    /// Builds one shape into the next entry of the pool and records its slot.
+    fn push_shape(&mut self, cx: &Ctx<'_>, kind: &ShapeKind, index: usize) {
+        let k = self.used;
+        if self.paths.len() <= k {
+            self.paths.push(Path::new());
         }
-        true
+        let Some(path) = self.paths.get_mut(k) else {
+            return;
+        };
+        path.clear();
+        build(cx, kind, path);
+        if self.slots.len() <= index {
+            self.slots.resize(index.saturating_add(1), u32::MAX);
+        }
+        if let Some(slot) = self.slots.get_mut(index) {
+            *slot = k as u32;
+        }
+        self.used += 1;
+    }
+
+    /// Trims the pool's shapes from `first` to the last one built (lottie-web's
+    /// `TrimModifier.processShapes`, D33).
+    ///
+    /// Simultaneous mode (`m` 1) trims each shape by the range, as a fraction of its own length
+    /// (a shape's sub-paths measured as one), and on a closed path the two ends of a range that
+    /// wraps join into one piece. Individual mode (`m` 2) lays the shapes end to end in file
+    /// order and trims that as one path, each shape measured in its own space; each piece of
+    /// it is cut on its own, so nothing joins. With a single shape both modes are the same.
+    fn trim(&mut self, cx: &Ctx<'_>, trim: &Trim, first: usize) {
+        let f = cx.frame;
+        let range = TrimRange::lottie(
+            sample(&trim.start, f),
+            sample(&trim.end, f),
+            sample(&trim.offset, f),
+        );
+        let Some(paths) = self.paths.get_mut(first..self.used) else {
+            return;
+        };
+        let pieces = match range {
+            TrimRange::Full => return,
+            TrimRange::Empty => {
+                paths.iter_mut().for_each(Path::clear);
+                return;
+            }
+            TrimRange::Span { start, end } => [(start, end), (0.0, 0.0)],
+            TrimRange::Wrapped { start, end } => [(start, 1.0), (0.0, end)],
+        };
+        if trim.mode != TrimMode::Individually || paths.len() < 2 {
+            for path in paths {
+                self.measure.set_path(path);
+                self.trimmed.clear();
+                self.measure.trim(range, &mut self.trimmed);
+                copy(&self.trimmed, path);
+            }
+            return;
+        }
+        self.lengths.clear();
+        for path in paths.iter() {
+            self.measure.set_path(path);
+            self.lengths.push(self.measure.length());
+        }
+        let total: f64 = self.lengths.iter().sum();
+        // Where this shape starts along all of them.
+        let mut added = 0.0;
+        for (path, &length) in paths.iter_mut().zip(&self.lengths) {
+            self.measure.set_path(path);
+            self.trimmed.clear();
+            for (a, b) in pieces {
+                // lottie-web's `calculateShapeEdges`: the piece, from this shape's start.
+                let (from, to) = (a * total - added, b * total - added);
+                if to >= 0.0 && from <= length {
+                    self.measure.extract(from, to, &mut self.trimmed);
+                }
+            }
+            added += length;
+            copy(&self.trimmed, path);
+        }
+    }
+
+    /// Appends every shape in `items` (and in the groups there, recursively) to `out`, as the
+    /// layer's modifiers left them, mapped by the nested groups' transforms and then `rel`.
+    fn collect(&self, cx: &Ctx<'_>, items: ShapeRange, rel: Affine, out: &mut Path) {
+        for (i, item) in cx.comp.shape_slice(items).iter().enumerate() {
+            if item.hidden {
+                continue;
+            }
+            match &item.kind {
+                ShapeKind::Group { items: sub } => {
+                    let (t, _) = group_transform(cx, *sub);
+                    self.collect(cx, *sub, t.then(rel), out);
+                }
+                ShapeKind::Path { .. }
+                | ShapeKind::Rect { .. }
+                | ShapeKind::Ellipse { .. }
+                | ShapeKind::Polystar(_) => {
+                    let index = (items.start as usize).saturating_add(i);
+                    // `modify` gave every visible shape of the layer a slot.
+                    let path = self
+                        .slots
+                        .get(index)
+                        .and_then(|&k| self.paths.get(..self.used)?.get(k as usize));
+                    if let Some(path) = path {
+                        out.extend_transformed(path, &rel);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Cuts `path` into its dashes, in place, when the stroke has a dash pattern.
@@ -288,12 +376,73 @@ impl ShapeBuilder {
             &mut self.dashed,
         ) == geom::Dashing::Dashed
         {
-            // Copied, not swapped: a swap would trade buffers between the list and this
-            // scratch path every frame, and the smaller one would have to grow.
-            path.clear();
-            path.extend_transformed(&self.dashed, &Affine::IDENTITY);
+            copy(&self.dashed, path);
         }
     }
+}
+
+/// Builds a path item (`sh`, `rc`, `el`, `sr`) into `out`, in its own space; other items add
+/// nothing.
+fn build(cx: &Ctx<'_>, kind: &ShapeKind, out: &mut Path) {
+    let f = cx.frame;
+    match kind {
+        ShapeKind::Path { path, .. } => {
+            // lottie-web ignores `d` on bezier paths (D15).
+            sample_bezier(cx.comp, path, f, out);
+        }
+        ShapeKind::Rect {
+            position,
+            size,
+            roundness,
+            direction,
+        } => out.push_rect(
+            point(sample(position, f)),
+            point(sample(size, f)),
+            sample(roundness, f),
+            dir(direction.reversed_rect()),
+        ),
+        ShapeKind::Ellipse {
+            position,
+            size,
+            direction,
+        } => out.push_ellipse(
+            point(sample(position, f)),
+            point(sample(size, f)),
+            dir(direction.reversed()),
+        ),
+        ShapeKind::Polystar(s) => {
+            // lottie-web rounds the point count down; the limit was checked at load for the
+            // stored values, and is applied again here.
+            let points = sample(&s.points, f);
+            let points = if points >= 1.0 {
+                (points as u32).min(cx.options.max_polystar_points)
+            } else {
+                0
+            };
+            out.push_polystar(&geom::Polystar {
+                kind: match s.star_type {
+                    StarType::Star => geom::PolystarKind::Star,
+                    StarType::Polygon => geom::PolystarKind::Polygon,
+                },
+                center: point(sample(&s.position, f)),
+                points,
+                outer_radius: sample(&s.outer_radius, f),
+                outer_roundness: sample(&s.outer_roundness, f),
+                inner_radius: sample(&s.inner_radius, f),
+                inner_roundness: sample(&s.inner_roundness, f),
+                rotation: sample(&s.rotation, f),
+                direction: dir(s.direction.reversed()),
+            });
+        }
+        _ => {}
+    }
+}
+
+/// Replaces `to` with a copy of `from`. Copied, not swapped: a swap would trade buffers between
+/// pool entries and scratch paths, and the smaller one would have to grow again.
+fn copy(from: &Path, to: &mut Path) {
+    to.clear();
+    to.extend_transformed(from, &Affine::IDENTITY);
 }
 
 /// What a paint does with its path.
