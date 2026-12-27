@@ -698,3 +698,42 @@ fn a_trimmed_fill_is_filled_closed() {
         assert!(w <= 1, "{trim}: off by {w}");
     }
 }
+
+#[test]
+fn repeated_copies_each_get_their_step_and_opacity() {
+    // A square with its fill, repeated three times 18.5 right and 6.25 down per step, opacity
+    // 100% to 50% (M5.7): copy g is the square moved g steps, at 100%, 75% and 50%. The
+    // copies do not overlap, so each pixel is one copy's coverage.
+    let shapes = r#"{"ty":"sh","ks":{"k":{"c":true,"v":[[4.5,4.25],[16.5,4.25],[16.5,16.25],[4.5,16.25]],"i":[[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0]]}}},
+        {"ty":"fl","c":{"k":[0,0,1,1]},"o":{"k":100},"r":1},
+        {"ty":"rp","c":{"k":3},"o":{"k":0},"m":1,"tr":{"ty":"tr","p":{"k":[18.5,6.25]},"so":{"k":100},"eo":{"k":50}}}"#;
+    let c = comp(64, 64, &[shape_layer(shapes, "")]);
+    let got = render(&c);
+    let mut want = vec![[0.0; 4]; N * N];
+    let mut overlap = vec![false; N * N];
+    for (g, opacity) in [(0.0, 1.0), (1.0, 0.75), (2.0, 0.5)] {
+        let (dx, dy) = (18.5 * g, 6.25 * g);
+        let square = [
+            (4.5 + dx, 4.25 + dy),
+            (16.5 + dx, 4.25 + dy),
+            (16.5 + dx, 16.25 + dy),
+            (4.5 + dx, 16.25 + dy),
+        ];
+        let exact = exact_polygon(&square, &Affine::IDENTITY);
+        let src = premul([0.0, 0.0, 1.0], opacity);
+        for i in 0..N * N {
+            if exact.coverage[i] > 0.0 {
+                want[i] = over(src, exact.coverage[i], want[i]);
+            }
+            overlap[i] |= exact.overlap[i];
+        }
+    }
+    let all = Exact {
+        width: N,
+        height: N,
+        coverage: vec![0.0; N * N],
+        overlap,
+    };
+    let w = worst(&got, &want, &all);
+    assert!(w <= 1, "off by {w}");
+}

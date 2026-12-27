@@ -50,7 +50,8 @@ crates/lottier-geom     f32 geometry (M2 done, D14): Point, Affine, Rect, Path (
                         (src/measure.rs, src/trim.rs; lottie-web's trim rules), rect/ellipse/
                         polystar builders (src/shapes.rs; lottie-web's point placement),
                         Stroker (src/stroke.rs: flatten, then offset polylines), dashing
-                        (src/dash.rs: PathMeasure::dash, Canvas/SVG rules);
+                        (src/dash.rs: PathMeasure::dash, Canvas/SVG rules), CornerRounder
+                        (src/round.rs: round corners, the spec's corner rule, D34);
                         float functions via src/math.rs (std, or libm without std);
                         tests/tiny_skia.rs compares stroke output with tiny-skia (M2 exit)
 crates/lottier-raster   rasterizer (M3 done; R1-R7 in planning.md): coverage rasterizer (src/rasterizer.rs:
@@ -78,13 +79,14 @@ crates/lottier          public facade: Composition, Player, Error (first API, M4
                         shapes.rs (shape tree -> commands, paint
                         scope and group opacity as lottie-web's SVG renderer, D24; masked_scope;
                         each layer's shapes built once into a pool, modifiers applied there:
-                        trim paths, D33),
+                        trim paths D33, repeaters (copies of the first copy's entries) and
+                        round corners D34),
                         masks.rs (layer masks -> the list's masks, D31), display.rs
                         (backend-neutral DisplayList: Fill/Stroke/PushLayer (with an optional
                         LayerMask)/PopLayer/PushClip/PopClip/PushMatte/PopMatte, reused path
                         buffers); mod.rs draw_node puts a matted layer in its group and draws
                         its source as the matte (D32); tests.rs, precomp_tests.rs,
-                        mask_tests.rs, matte_tests.rs, trim_tests.rs. tests/render.rs (vs the
+                        mask_tests.rs, matte_tests.rs, trim_tests.rs, repeater_tests.rs. tests/render.rs (vs the
                         exact reference, sharing lottier-raster/tests/common), tests/alloc.rs
                         (counting allocator: a second render, and a second pass of an animation,
                         allocate nothing), benches/render.rs (per fixture; keyframe lookup cost);

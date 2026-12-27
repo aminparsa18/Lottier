@@ -17,6 +17,10 @@ mod imp {
     pub(crate) fn sqrt64(x: f64) -> f64 {
         x.sqrt()
     }
+
+    pub(crate) fn floor(x: f32) -> f32 {
+        x.floor()
+    }
 }
 
 #[cfg(not(feature = "std"))]
@@ -32,6 +36,35 @@ mod imp {
     pub(crate) fn sqrt64(x: f64) -> f64 {
         libm::sqrt(x)
     }
+
+    pub(crate) fn floor(x: f32) -> f32 {
+        libm::floorf(x)
+    }
 }
 
-pub(crate) use imp::{abs64, atan2, sqrt64};
+pub(crate) use imp::{abs64, atan2, floor, sqrt64};
+
+/// `x` to the power `n`, by repeated squaring (`f32::powi` needs std).
+pub(crate) fn powi(x: f32, n: u32) -> f32 {
+    let (mut base, mut n, mut acc) = (x, n, 1.0f32);
+    while n > 0 {
+        if n & 1 == 1 {
+            acc *= base;
+        }
+        base *= base;
+        n >>= 1;
+    }
+    acc
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn powi_multiplies_n_times() {
+        assert_eq!(super::powi(2.0, 0), 1.0);
+        assert_eq!(super::powi(2.0, 10), 1024.0);
+        assert_eq!(super::powi(0.5, 3), 0.125);
+        assert_eq!(super::powi(-3.0, 3), -27.0);
+        assert_eq!(super::powi(0.0, 0), 1.0);
+    }
+}

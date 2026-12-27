@@ -408,3 +408,68 @@ fn a_second_pass_of_trim_paths_allocates_nothing() {
     }
     assert_ne!(first[0], first[frames.len() - 1]);
 }
+
+#[test]
+fn a_second_pass_of_repeaters_and_round_corners_allocates_nothing() {
+    // Repeaters and round corners (planning.md M5.7): an animated copy count that grows and
+    // shrinks, an animated offset and opacity, a repeater inside a repeated group, a trim
+    // after a repeater, and animated round corners over a star and a rectangle.
+    let ease = r#""o":{"x":[0.333],"y":[0]},"i":{"x":[0.667],"y":[1]}"#;
+    let anim3 = |a: f32, b: f32, c: f32| {
+        format!(
+            r#"{{"a":1,"k":[{{"t":0,"s":[{a}],{ease}}},{{"t":10,"s":[{b}],{ease}}},{{"t":20,"s":[{c}]}}]}}"#
+        )
+    };
+    let fill = r#"{"ty":"fl","c":{"k":[1,0,0,1]},"o":{"k":100},"r":1}"#;
+    let stroke =
+        r#"{"ty":"st","c":{"k":[0,0,1,1]},"o":{"k":100},"w":{"k":2},"lc":2,"lj":2,"ml":4}"#;
+    let rect = r#"{"ty":"rc","p":{"k":[6,6]},"s":{"k":[8,6]},"r":{"k":0}}"#;
+    let star = r#"{"ty":"sr","sy":1,"p":{"k":[40,30]},"or":{"k":12},"ir":{"k":5},"os":{"k":0},"is":{"k":0},"r":{"k":0},"pt":{"k":5}}"#;
+    let repeater = |c: &str, o: &str, p: &str| {
+        format!(
+            r#"{{"ty":"rp","c":{c},"o":{o},"m":1,"tr":{{"ty":"tr","p":{{"k":{p}}},"r":{{"k":15}},"s":{{"k":[95,95]}},"so":{},"eo":{{"k":40}}}}}}"#,
+            anim3(100.0, 50.0, 100.0)
+        )
+    };
+    let inner = format!(
+        r#"{{"ty":"gr","it":[{rect},{},{fill},{{"ty":"tr"}}]}}"#,
+        repeater(&anim3(1.0, 4.0, 2.0), r#"{"k":0}"#, "[9,0]")
+    );
+    let shapes = [
+        inner,
+        repeater(&anim3(2.0, 3.5, 1.0), &anim3(0.0, 1.5, -1.0), "[0,9]"),
+        format!(
+            r#"{{"ty":"tm","s":{{"k":0}},"e":{},"o":{{"k":0}},"m":2}}"#,
+            anim3(20.0, 90.0, 60.0)
+        ),
+        stroke.into(),
+        star.into(),
+        format!(r#"{{"ty":"rd","r":{}}}"#, anim3(0.0, 4.0, 2.0)),
+        fill.into(),
+    ]
+    .join(",");
+    let json = format!(
+        r#"{{"v":"5.7.4","fr":30,"ip":0,"op":21,"w":64,"h":48,
+          "layers":[{{"ty":4,"ind":1,"ip":0,"op":40,"st":0,"ks":{{}},"shapes":[{shapes}]}}]}}"#
+    );
+    let comp = Composition::from_slice(json.as_bytes()).unwrap();
+    let mut player = Player::new(comp);
+    let mut px = vec![0_u8; 96 * 96 * 4];
+    let mut surface = Surface::new(&mut px, 96, 96, 96 * 4, PixelFormat::Rgba8Premul).unwrap();
+    let frames: Vec<f32> = (0..=80).map(|i| i as f32 * 0.25).collect();
+    let mut first = Vec::new();
+    for &f in &frames {
+        player.render(f, &mut surface).unwrap();
+        first.push(surface.data().to_vec());
+    }
+    for (i, &f) in frames.iter().enumerate() {
+        let n = count(|| player.render(f, &mut surface).unwrap());
+        assert_eq!(n, 0, "allocations rendering frame {f} again");
+        assert_eq!(
+            surface.data(),
+            &first[i][..],
+            "frame {f} renders the same pixels"
+        );
+    }
+    assert_ne!(first[0], first[frames.len() - 1]);
+}

@@ -7,6 +7,9 @@ All notable changes to Lottier's public API are recorded here. The format follow
 ## Unreleased
 
 ### Added
+- `lottier-geom`: `CornerRounder::round(path, radius, out)`, which rounds a path's corners as
+  Lottie's round corners modifier does (corners between straight segments, cut at most half a
+  segment, handles of `LOTTIE_KAPPA` times the distance); its buffers are kept between calls.
 - `lottier`: `Composition::markers()` and `Composition::marker(name)`, the animation's named
   segments, with `Marker` (name, start frame, duration in frames) re-exported from
   `lottier_format::model`.
@@ -89,6 +92,12 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - `lottier-format`: `WarningKind::InvalidUtf8`.
 
 ### Changed
+- `lottier`: `Player::render` draws repeaters and round corners (M5.7). Repeaters: copies of
+  the items before them with each copy's step (rotation and scale around the anchor, then
+  position), offset, composite order and start/end opacity as lottie-web, bounded by
+  `max_repeater_copies` at render too; paints after a repeater draw only the copies, and
+  negative offsets step evenly (planning.md D34). Round corners: corners between straight
+  segments, as the spec defines them. Before, both were ignored.
 - `lottier`: `Player::render` draws trim paths (M5.6): start, end and offset (animated too),
   simultaneous and individual modes, trims stacked on trims and trims over nested groups, as
   lottie-web applies them: a trim changes the shapes before it, and every paint covering them
