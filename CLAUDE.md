@@ -10,8 +10,10 @@ rlottie, safe on untrusted input, and free of global state.
 
 **[planning.md](planning.md) is the source of truth** for goals, architecture, feature scope,
 decisions and milestones. Parser speed work has its own plan, exit criteria and results log in
-**[planning-parser.md](planning-parser.md)**, finished on 2026-12-26 (D13), so M2 can start. Read the relevant section before starting work, and keep it current in
-the same change:
+**[planning-parser.md](planning-parser.md)**, finished on 2026-12-26 (D13), so M2 can start.
+Render speed work (M6) has its plan in **[planning-render.md](planning-render.md)**, written at
+the end of M5. Read the relevant section before starting work, and keep it current in the same
+change:
 - a finished milestone is **marked "✅ Done"** in its heading in "Milestones", not deleted;
 - an "Open decision" that gets settled moves to "Decisions" with its reason;
 - a hard-to-reverse architecture decision also gets `docs/adr/NNNN-title.md` (numbered, never

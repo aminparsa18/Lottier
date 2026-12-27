@@ -93,3 +93,16 @@ reason = "keyframe values that are numbers, not arrays (invalid by the spec): lo
 path = "lottie-ios/Tests/Samples/Issues/pr_1632_2.json"
 exclude = true
 reason = "keyframe values that are numbers, not arrays (invalid by the spec): lottie-web draws nothing (D35)"
+
+# Chrome dithers gradients: neighbouring pixels alternate by one level where Lottier's 256-entry
+# table gives smooth steps. Every pixel is within one level of lottie-web's, and neither
+# renderer is biased against the exact gradient by more than about half a level (D36).
+[[file]]
+path = "lottie-ios/Tests/Samples/LottieFiles/gradient_2.json"
+threshold = 0.026
+reason = "Chrome dithers gradients; every pixel within one level of lottie-web's (0.0251) (D36)"
+
+[[file]]
+path = "rlottie/example/resource/gradient_animated_background.json"
+threshold = 0.026
+reason = "Chrome dithers gradients; every pixel within one level of lottie-web's (0.0251) (D36)"

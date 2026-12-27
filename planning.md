@@ -941,6 +941,18 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
     exact curves are not what the references show. A tolerance change trades files; it is not a
     fix.
 
+- **D36. Gradients get a threshold for Chrome's dithering; layer compositing keeps rounding to
+  nearest** (decided 2026-12-27, in M5.8, by the owner). Chrome dithers gradients (neighbouring
+  pixels alternate by one level); Lottier paints smooth steps from its 256-entry table (D18).
+  On `gradient_2.json` (also in rlottie as `gradient_animated_background.json`) every pixel is
+  within one level, neither renderer is off the exact gradient by more than about half a level
+  on average, and FLIP is 0.0251: both copies get a threshold of 0.026 in
+  `tests/golden/corpus.toml`. Lottier does not imitate the dither. Translucent layers: Chrome
+  truncates where Lottier rounds to nearest (seen first in M5.3's `scene-precomp-nested`); on
+  `lottie-web/demo/gatin` a fill of blue 87 at 90% over 230 is 101.3 exactly, Lottier 101,
+  Chrome 100. Lottier keeps the correctly rounded result (D17's exact reference) and `gatin`
+  stays failing (0.0265; its other differences lie along edges, with no single cause).
+
 ## 8. Open decisions
 
 Each has a recommendation; confirm or change before the milestone that needs it.
@@ -1481,7 +1493,7 @@ by the golden images in S5-S6.
     page.
   - `no_std` wasm build passes. M4 is done (2026-12-26).
 
-### M5. Animation
+### M5. Animation ✅ Done
 - Keyframe interpolation (linear, hold, bezier easing, spatial bezier for position), keyframe cursor.
 - Precomps, time remapping, time stretch, in/out points, markers.
 - Masks, track mattes, trim paths, repeater, round corners, merge paths (ignored, D26).
@@ -1833,9 +1845,9 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
   crash reproduction whose copies are scaled 9x in x per step with an offset of 5 (up to about
   10²² wide): both renderers draw horizontal stripes, in different places; probably flattening
   and stroking at that stretch (segment caps), not yet checked.
-- **M5.8. Fuzzing and the exit.** The parse-plus-render fuzz target (§5: a few frames of each
-  input at a small size). Close the gaps the corpus report shows; each difference from lottie-web
-  becomes a fix or a decision. Exit per D27; mark M5 done.
+- **M5.8. Fuzzing and the exit.** ✅ Done. The parse-plus-render fuzz target (§5: a few frames
+  of each input at a small size). Close the gaps the corpus report shows; each difference from
+  lottie-web becomes a fix or a decision. Exit per D27; mark M5 done.
   Landed, part 1 (the fuzz target):
   - `fuzz/fuzz_targets/render.rs`: inputs as in `parse` (raw, or generated when the first
     byte is ≥ 0x80), loaded with lower render-time limits (`render_options`: 500 repeater
@@ -1876,8 +1888,25 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
     (3 metadata files); a parent chain lottie-web drops (`pr_1699`); the two D32 matte tests;
     gradient banding (`gradient_pill`); not yet looked at closely: repro_infinite_loop, cactus,
     issue_1762, issue_1732, issue_1744, gatin, gradient_2, gradient_animated_background.
+  Landed, part 3 (the exit, D36):
+  - The near misses: `gradient_2` and its copy `gradient_animated_background` (0.0251) differ by
+    Chrome's gradient dithering, every pixel within a level: threshold 0.026 (D36).
+    `gradient_pill` (0.0386) shows the same dithering plus its rim at small size. `gatin`
+    (0.0265): Chrome truncates translucent layers where Lottier rounds (D36), plus edge
+    differences; kept failing.
+  - **Corpus: 245 of 271 counted files pass (90.4%): D27's exit is met.** From 45.5% at M5.2.
+  - Left failing (26), by cause: curves at small sizes (12, D35: matching them would mean
+    matching Chrome's flattening); a missing `st` (3), a parent chain lottie-web drops
+    (`pr_1699`) and a fractional canvas height (`issue_1460`), open for the owner; the two D32
+    matte tests; Chrome's dithering and rounding (`gradient_pill`, `gatin`); not explained:
+    `repro_infinite_loop` (copies ~10²² wide), `cactus`, `issue_1762`, `issue_1732`,
+    `issue_1744`.
+  - Performance: not tuned in M5. The inputs collected along the way, and the plan for M6,
+    are in [planning-render.md](planning-render.md).
 
 ### M6. Public API and performance
+- Performance work follows [planning-render.md](planning-render.md) (written at the end of M5):
+  goals, exit criteria, method, tasks and results log.
 - Final `Composition` / `Player` / `Surface` API, dynamic properties, dirty rectangles.
 - Cached coverage for static subtrees, zero-allocation steady state (enforced by test).
 - Optional `parallel` feature.
