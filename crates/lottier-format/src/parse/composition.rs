@@ -19,6 +19,9 @@ pub(crate) struct RawRoot {
     pub name: Option<String>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// `w` and `h` as written (the spec makes them integers; some files hold fractions).
+    pub exact_width: f32,
+    pub exact_height: f32,
     pub frame_rate: Option<f32>,
     pub in_point: f32,
     pub out_point: Option<f32>,
@@ -62,11 +65,12 @@ impl Read for RawRoot {
                     if v > cx.opts.max_canvas_size as f32 {
                         return Err(cx.limit(Limit::CanvasSize));
                     }
-                    let v = v as u32;
                     if key == "w" {
-                        root.width = Some(v);
+                        root.width = Some(v as u32);
+                        root.exact_width = v;
                     } else {
-                        root.height = Some(v);
+                        root.height = Some(v as u32);
+                        root.exact_height = v;
                     }
                 }
                 "fr" => {

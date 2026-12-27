@@ -94,6 +94,17 @@ fn minimal_composition() {
     assert_eq!(c.duration_seconds(), 2.0);
     assert_eq!(c.version.as_deref(), Some("5.7.4"));
     assert!(c.layers.is_empty());
+    assert_eq!((c.exact_width, c.exact_height), (100.0, 100.0));
+}
+
+#[test]
+fn a_fractional_canvas_size_is_kept_as_written() {
+    // As issue_1460.json (an SVG converter's output): `width` and `height` round down, the
+    // exact size is what rendering fits (D37).
+    let json = br#"{"v":"5.6.6","fr":60,"ip":0,"op":1,"w":100,"h":58.84,"layers":[]}"#;
+    let c = parse_json(json, &LoadOptions::default()).unwrap();
+    assert_eq!((c.width, c.height), (100, 58));
+    assert_eq!((c.exact_width, c.exact_height), (100.0, 58.84));
 }
 
 #[test]

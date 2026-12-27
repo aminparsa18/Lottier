@@ -106,3 +106,29 @@ reason = "Chrome dithers gradients; every pixel within one level of lottie-web's
 path = "rlottie/example/resource/gradient_animated_background.json"
 threshold = 0.026
 reason = "Chrome dithers gradients; every pixel within one level of lottie-web's (0.0251) (D36)"
+
+# A layer without `st`: the spec gives it a default of 0, as Lottier reads it. lottie-web
+# computes `ip - st` with `st` undefined, gets NaN, and never shows the layer (D37). These are
+# the spec project's own samples.
+[[file]]
+path = "lottie-spec/docs/static/examples/metadata.json"
+exclude = true
+reason = "layers without `st` (default 0 in the spec): lottie-web gets NaN and hides them (D37)"
+
+[[file]]
+path = "lottie-spec/tests/animations/valid/metadata.json"
+exclude = true
+reason = "layers without `st` (default 0 in the spec): lottie-web gets NaN and hides them (D37)"
+
+[[file]]
+path = "lottie-spec/tests/animations/invalid/invalid-metadata.json"
+exclude = true
+reason = "layers without `st` (default 0 in the spec): lottie-web gets NaN and hides them (D37)"
+
+# A NULL parent whose own `parent` names no layer. Lottier drops only that broken link (the NULL
+# becomes a root); lottie-web's buildElementParenting then never calls setHierarchy, so the
+# child loses its valid parent too and draws with its own transform only (D37).
+[[file]]
+path = "lottie-ios/Tests/Samples/Issues/pr_1699.json"
+exclude = true
+reason = "a broken parent link: lottie-web drops the whole chain, Lottier only the broken link (D37)"

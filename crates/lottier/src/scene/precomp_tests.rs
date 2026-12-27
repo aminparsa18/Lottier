@@ -46,7 +46,7 @@ fn comp(layers: &[String], assets: &[(&str, &[String])]) -> Composition {
 
 fn list_at(c: &Composition, frame: f32, options: &LoadOptions) -> DisplayList {
     let program = Program::compile(c);
-    let viewport = Viewport::fit(c.width, c.height, c.width, c.height).unwrap();
+    let viewport = Viewport::fit(c.exact_width, c.exact_height, c.width, c.height).unwrap();
     let mut list = DisplayList::default();
     build(
         c,
@@ -322,7 +322,7 @@ fn steady_state_reuses_the_stacks() {
         ],
     );
     let program = Program::compile(&c);
-    let viewport = Viewport::fit(100, 100, 100, 100).unwrap();
+    let viewport = Viewport::fit(100.0, 100.0, 100, 100).unwrap();
     let mut scratch = Scratch::default();
     let mut l = DisplayList::default();
     let options = LoadOptions::default();

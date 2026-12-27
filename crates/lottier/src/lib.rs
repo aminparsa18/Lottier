@@ -208,8 +208,8 @@ impl Player {
     pub fn render(&mut self, frame: f32, surface: &mut Surface<'_>) -> Result<(), Error> {
         let inner = &self.comp.inner;
         let viewport = Viewport::fit(
-            inner.model.width,
-            inner.model.height,
+            inner.model.exact_width,
+            inner.model.exact_height,
             surface.width(),
             surface.height(),
         );

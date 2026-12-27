@@ -80,7 +80,7 @@ fn comp(shapes: &[String]) -> Composition {
 fn list_with(shapes: &[String], options: &LoadOptions) -> DisplayList {
     let c = comp(shapes);
     let program = Program::compile(&c);
-    let viewport = Viewport::fit(c.width, c.height, c.width, c.height).unwrap();
+    let viewport = Viewport::fit(c.exact_width, c.exact_height, c.width, c.height).unwrap();
     let mut list = DisplayList::default();
     build(
         &c,
