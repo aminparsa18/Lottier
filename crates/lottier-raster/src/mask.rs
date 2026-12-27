@@ -122,36 +122,74 @@ impl Spans {
         }
         let m_of = |raw: u8| scaled.get(raw as usize).copied().unwrap_or(0);
         let outside = apply(op.mode, 0, m_of(0)) != 0;
+        // Whether an uncovered pixel of this side gives an uncovered result whatever the other
+        // side holds (intersect on both sides, subtract on this one...): then only the rows and
+        // columns this side covers are walked. A small drawing in a large clip walks its own
+        // rows, not the clip's.
+        // Worked out from the mode, and from `m_of` at 0 and 255: it is monotonic, so it is 0
+        // everywhere when it is at both ends (a test checks this against every value).
+        let (m0, m255) = (m_of(0), m_of(255));
+        let a_bounds = match op.mode {
+            MaskMode::Intersect | MaskMode::Subtract | MaskMode::Darken => true,
+            // These give the mask's value where `a` is 0.
+            MaskMode::Add | MaskMode::Lighten | MaskMode::Difference => m0 == 0 && m255 == 0,
+        };
+        let m_bounds = match op.mode {
+            MaskMode::Intersect | MaskMode::Darken => m0 == 0,
+            MaskMode::Subtract => m0 == 255,
+            MaskMode::Add | MaskMode::Lighten | MaskMode::Difference => false,
+        };
 
         let (y0, y1) = if outside {
             (0, height)
         } else {
-            let ranges = [self, mask]
+            let range = |s: &Spans| (!s.is_empty()).then(|| (s.y_start(), s.y_end()));
+            let (ra, rm) = (range(self), range(mask));
+            let union = [ra, rm]
                 .into_iter()
-                .filter(|s| !s.is_empty())
-                .map(|s| (s.y_start(), s.y_end()));
-            let (lo, hi) = ranges.fold((u32::MAX, 0), |(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
-            if lo >= hi {
+                .flatten()
+                .fold((u32::MAX, 0), |(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
+            let cut = |(lo, hi): (u32, u32), side: Option<(u32, u32)>| match side {
+                Some((a, b)) => (lo.max(a), hi.min(b)),
+                None => (0, 0),
+            };
+            let mut r = union;
+            if a_bounds {
+                r = cut(r, ra);
+            }
+            if m_bounds {
+                r = cut(r, rm);
+            }
+            if r.0 >= r.1 {
                 return;
             }
-            (lo.min(height), hi.min(height))
+            (r.0.min(height), r.1.min(height))
         };
         out.begin(y0);
         for y in y0..y1 {
             let (a_row, m_row) = (self.row(y), mask.row(y));
+            let extent = |row: &[Span]| {
+                let first = row.first().map(|s| s.x)?;
+                let last = row.last().map(|s| s.x.saturating_add(s.len))?;
+                Some((first, last))
+            };
             let (x0, x1) = if outside {
                 (0, width)
             } else {
-                let firsts = a_row.first().into_iter().chain(m_row.first()).map(|s| s.x);
-                let lasts = a_row
-                    .last()
+                let (ea, em) = (extent(a_row), extent(m_row));
+                let mut r = [ea, em]
                     .into_iter()
-                    .chain(m_row.last())
-                    .map(|s| s.x.saturating_add(s.len));
-                (
-                    firsts.min().unwrap_or(0).min(width),
-                    lasts.max().unwrap_or(0).min(width),
-                )
+                    .flatten()
+                    .fold((u32::MAX, 0), |(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
+                for (bounds, side) in [(a_bounds, ea), (m_bounds, em)] {
+                    if bounds {
+                        r = match side {
+                            Some((a, b)) => (r.0.max(a), r.1.min(b)),
+                            None => (0, 0),
+                        };
+                    }
+                }
+                (r.0.min(width), r.1.min(width))
             };
             let (mut ia, mut im) = (0, 0);
             let mut x = x0;
@@ -171,6 +209,180 @@ impl Spans {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // `combine` before it walked only the rows and columns that can come out covered (M6), to
+    // check against.
+    impl Spans {
+        fn combine_reference(
+            &self,
+            mask: &Spans,
+            op: MaskOp,
+            width: u32,
+            height: u32,
+            out: &mut Spans,
+        ) {
+            out.clear();
+            if width == 0 || height == 0 {
+                return;
+            }
+            // M' for every raw mask coverage, rounded once.
+            let o = if op.opacity.is_nan() {
+                0.0
+            } else {
+                op.opacity.clamp(0.0, 1.0)
+            };
+            let mut scaled = [0_u8; 256];
+            for (raw, s) in (0_u32..).zip(scaled.iter_mut()) {
+                let v = if op.inverted { 255 - raw } else { raw };
+                *s = (o * v as f32 + 0.5) as u8;
+            }
+            let m_of = |raw: u8| scaled.get(raw as usize).copied().unwrap_or(0);
+            let outside = apply(op.mode, 0, m_of(0)) != 0;
+
+            let (y0, y1) = if outside {
+                (0, height)
+            } else {
+                let ranges = [self, mask]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .map(|s| (s.y_start(), s.y_end()));
+                let (lo, hi) =
+                    ranges.fold((u32::MAX, 0), |(lo, hi), (a, b)| (lo.min(a), hi.max(b)));
+                if lo >= hi {
+                    return;
+                }
+                (lo.min(height), hi.min(height))
+            };
+            out.begin(y0);
+            for y in y0..y1 {
+                let (a_row, m_row) = (self.row(y), mask.row(y));
+                let (x0, x1) = if outside {
+                    (0, width)
+                } else {
+                    let firsts = a_row.first().into_iter().chain(m_row.first()).map(|s| s.x);
+                    let lasts = a_row
+                        .last()
+                        .into_iter()
+                        .chain(m_row.last())
+                        .map(|s| s.x.saturating_add(s.len));
+                    (
+                        firsts.min().unwrap_or(0).min(width),
+                        lasts.max().unwrap_or(0).min(width),
+                    )
+                };
+                let (mut ia, mut im) = (0, 0);
+                let mut x = x0;
+                while x < x1 {
+                    let (a, next_a) = value_at(a_row, &mut ia, x, x1);
+                    let (m, next_m) = value_at(m_row, &mut im, x, x1);
+                    let next = next_a.min(next_m).max(x + 1);
+                    out.push(x, next - x, apply(op.mode, a, m_of(m)));
+                    x = next;
+                }
+                out.end_row();
+            }
+            out.finish();
+        }
+    }
+
+    #[test]
+    fn bounds_rules_match_every_value() {
+        // `combine` decides from the mode and the mask table's ends whether an uncovered pixel
+        // of one side always gives an uncovered result; check that against every value.
+        let modes = [
+            MaskMode::Add,
+            MaskMode::Subtract,
+            MaskMode::Intersect,
+            MaskMode::Lighten,
+            MaskMode::Darken,
+            MaskMode::Difference,
+        ];
+        for mode in modes {
+            for m0 in 0..=255_u8 {
+                let a_kills = (0..=255_u8).all(|m| apply(mode, 0, m) == 0);
+                let m_kills = (0..=255_u8).all(|a| apply(mode, a, m0) == 0);
+                let a_rule = matches!(
+                    mode,
+                    MaskMode::Intersect | MaskMode::Subtract | MaskMode::Darken
+                );
+                let m_rule = match mode {
+                    MaskMode::Intersect | MaskMode::Darken => m0 == 0,
+                    MaskMode::Subtract => m0 == 255,
+                    _ => false,
+                };
+                assert_eq!(a_rule, a_kills, "{mode:?}");
+                assert_eq!(m_rule, m_kills, "{mode:?} m0 {m0}");
+            }
+        }
+    }
+
+    #[test]
+    fn combine_equals_walking_the_union() {
+        let mut seed = 3_u32;
+        let mut next = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed >> 8
+        };
+        let (w, h) = (90, 70);
+        let random_spans = |next: &mut dyn FnMut() -> u32| {
+            let mut s = Spans::new();
+            let (y0, rows) = (next() % 60, next() % 40);
+            s.begin(y0);
+            for _ in 0..rows {
+                let mut x = next() % 50;
+                for _ in 0..next() % 5 {
+                    let len = 1 + next() % 30;
+                    let c = if next().is_multiple_of(2) {
+                        255
+                    } else {
+                        (next() % 256) as u8
+                    };
+                    s.push(x, len, c);
+                    x += len + next() % 6;
+                }
+                s.end_row();
+            }
+            s.finish();
+            s
+        };
+        let modes = [
+            MaskMode::Add,
+            MaskMode::Subtract,
+            MaskMode::Intersect,
+            MaskMode::Lighten,
+            MaskMode::Darken,
+            MaskMode::Difference,
+        ];
+        for round in 0_u32..400 {
+            let a = if round.is_multiple_of(9) {
+                Spans::new()
+            } else {
+                random_spans(&mut next)
+            };
+            let m = if round.is_multiple_of(7) {
+                Spans::new()
+            } else {
+                random_spans(&mut next)
+            };
+            for mode in modes {
+                for inverted in [false, true] {
+                    let opacity = [1.0, 0.5, 0.0][(next() % 3) as usize];
+                    let op = MaskOp {
+                        mode,
+                        opacity,
+                        inverted,
+                    };
+                    let (mut x, mut y) = (Spans::new(), Spans::new());
+                    a.combine(&m, op, w, h, &mut x);
+                    a.combine_reference(&m, op, w, h, &mut y);
+                    for row in 0..h {
+                        assert_eq!(x.row(row), y.row(row), "{op:?} row {row}");
+                    }
+                    assert_eq!(x.y_end(), y.y_end());
+                }
+            }
+        }
+    }
 
     #[test]
     fn modes_match_rounded_f64_formulas() {

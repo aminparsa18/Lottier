@@ -245,6 +245,43 @@ fn bench_mask(bencher: Bencher, size: u32, op: MaskOp) {
         });
 }
 
+/// A small drawing cut by a clip the size of the surface with fractional edges: what a
+/// precomposition's clip does to each drawing inside it.
+#[divan::bench(args = SIZES)]
+fn clip_small_drawing(bencher: Bencher, size: u32) {
+    let mut raster = Rasterizer::new();
+    let (mut a, mut m, mut out) = (Spans::new(), Spans::new(), Spans::new());
+    let s = size as f32;
+    let small = Affine::translate(0.4 * s, 0.3 * s).then(Affine::scale(0.125, 0.125));
+    raster.fill(
+        &scaled(&shape("ellipse"), size),
+        &small,
+        FillRule::NonZero,
+        size,
+        size,
+        &mut a,
+    );
+    let mut clip = Path::new();
+    clip.move_to(Point::new(0.5, 0.25));
+    clip.line_to(Point::new(s - 0.5, 0.25));
+    clip.line_to(Point::new(s - 0.5, s - 0.75));
+    clip.line_to(Point::new(0.5, s - 0.75));
+    clip.close();
+    raster.fill(
+        &clip,
+        &Affine::IDENTITY,
+        FillRule::NonZero,
+        size,
+        size,
+        &mut m,
+    );
+    let op = MaskOp::new(MaskMode::Intersect);
+    bencher.bench_local(|| {
+        divan::black_box(&a).combine(divan::black_box(&m), op, size, size, &mut out);
+        divan::black_box(out.span_count());
+    });
+}
+
 #[divan::bench(args = SIZES)]
 fn mask_intersect(bencher: Bencher, size: u32) {
     bench_mask(bencher, size, MaskOp::new(MaskMode::Intersect));
