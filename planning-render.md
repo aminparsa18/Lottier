@@ -200,9 +200,18 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   pass for the cut).
 
 ### Phase C: fewer offscreen layers
-- **C1.** A masked layer that draws one path, or drawings that do not overlap, composites
-  through the mask coverage straight onto its parent (span masks, §3.5), without a layer.
+- **C1. Tried, not kept** (2026-12-27; §6). A masked layer that draws one path, or drawings
+  that do not overlap, composites through the mask coverage straight onto its parent (span
+  masks, §3.5), without a layer. Built (the mask as a clip on each drawing, the layer's opacity
+  on each drawing's; masks given stamps) and measured within noise; the owner dropped it for
+  the mattes, which cost more (§6).
 - **C2.** The same for alpha mattes whose content is one drawing.
+- **C4. ✅ Done** (2026-12-27). Applying a track matte row by row: `Canvas::pop_matte` was
+  10.7% of the masked and matted files' time, a loop testing the matte's kind and frame at
+  every pixel. Now one loop per kind, each row split once into the part the matte covers and
+  the parts it does not (a fill there). Bit-identical (a test checks it against the old loop).
+  Matted files 0.846, those 68 files 0.954 per file (§6). Chosen by the owner over C2, which
+  would only remove layers for mattes over one drawing.
 - **C3.** Layer bounds already cut layers to what they draw (D25); cull whole layers, masks and
   matte sources whose bounds miss the clip.
 
@@ -299,6 +308,24 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   not looked into yet. Kept: the slower files add 2.7 ms over the corpus, the faster save
   62 ms. Pixels: golden fixtures pass, corpus scores identical; tests/alloc.rs passes; render
   fuzz 60 s clean. First frames: 67,354 allocations, 101.4 MB (from 60,247, 92.1 MB).
+- 2026-12-27, C1 (span masks): **not kept**. Masked layers holding only fills and strokes with
+  disjoint bounds, normal blend and no clip in effect, drawn without a layer: each drawing cut
+  by the mask (kept, with a stamp) and faded by the layer's opacity. Took 206 of 382 masked
+  layers in the masked and matted files; 154 more were inside a precomposition clip. On those
+  68 files (5 rounds, load 2.5): per-file median 0.987 (0.955-1.018), total 0.972
+  (0.922-1.022), within noise; `masks.json` 0.48, `like.json` 0.74, `cooking.json` 0.86.
+  Pixels moved by at most one level (rounding once instead of twice); golden and corpus
+  unchanged. Profile of those files before it: `Canvas::pop_matte` 10.7%,
+  `blend_layer_run` 5.1%, layer compositing 3.5%, clearing 5.5%: the mattes are the larger
+  cost, so the owner chose them next.
+- 2026-12-27, C4 (mattes row by row): **kept**. `cargo bench -p lottier-raster --bench raster`
+  `layer_luma_matte` (a layer, its matte, applied), old/new fastest over 2 rounds: 64 px 18.5 /
+  15.6 µs, 256 px 254 / 190 µs, 512 px 981 / 731 µs; the control `layer_normal` equal in
+  round 2 (11.54, 166, 667 µs). `bench-compare --render --ab main` on the 68 masked and matted
+  files (5 rounds, load 4.4-6.3): per-file median **0.954** (0.915-0.992, every round agrees),
+  total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
+  `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
+  identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
 - 2026-12-27, B1's pool caching: not built; the A2 profile caps it at about 1.25% (RD7).
 - 2026-12-27, before this plan (M5.8): fills and strokes that cannot change a pixel are culled,
   and the stroker's tolerance is floored. Kept for robustness, not speed: a fuzz input went from
