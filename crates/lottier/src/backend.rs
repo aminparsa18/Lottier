@@ -166,6 +166,11 @@ impl RasterBackend {
                     opacity,
                 } => {
                     let Some(p) = list.path(path) else { continue };
+                    let clip_rect = clip_stack.last().map_or(clip_rect, |l| l.rect);
+                    if !can_cover(p, &transform, 0.0, clip_rect) {
+                        skip_slot(&paint, &mut gradient);
+                        continue;
+                    }
                     let rule = match rule {
                         LottieRule::NonZero => FillRule::NonZero,
                         LottieRule::EvenOdd => FillRule::EvenOdd,
@@ -204,6 +209,11 @@ impl RasterBackend {
                         + transform.c.abs()
                         + transform.d.abs();
                     if stretch.is_nan() || stretch <= 0.0 || stretch.is_infinite() {
+                        continue;
+                    }
+                    let clip_rect = clip_stack.last().map_or(clip_rect, |l| l.rect);
+                    if !can_cover(p, &transform, stroke_reach(&style), clip_rect) {
+                        skip_slot(&paint, &mut gradient);
                         continue;
                     }
                     outline.clear();
@@ -409,6 +419,14 @@ fn exact_bounds(path: &Path, m: &Affine) -> Option<Rect> {
 
 /// The raster paint for a display-list paint; gradients use the next table slot, rebuilt only
 /// when its stops differ from last time.
+/// Takes `paint`'s gradient table slot without drawing, so the slots of the drawings after it
+/// stay what they were last frame (each keeps its table unless its stops change).
+fn skip_slot(paint: &ScenePaint, next: &mut usize) {
+    if !matches!(paint, ScenePaint::Solid(_)) {
+        *next += 1;
+    }
+}
+
 fn prepare<'t>(
     list: &DisplayList,
     paint: &ScenePaint,
@@ -700,19 +718,38 @@ fn layer_bounds(list: &DisplayList, push: usize) -> Option<Rect> {
                 transform,
                 style,
                 ..
-            } => {
-                // Round joins and caps reach half the width; square caps √2 times that; miters
-                // up to the miter limit times it.
-                let reach = 0.5 * style.width * style.miter_limit.max(1.5);
-                list.path(*path)
-                    .and_then(|p| device_bounds(p, transform, reach))
-            }
+            } => list
+                .path(*path)
+                .and_then(|p| device_bounds(p, transform, stroke_reach(style))),
         };
         if let Some(b) = b {
             bounds = Some(bounds.map_or(b, |a| a.union(&b)));
         }
     }
     bounds
+}
+
+/// How far a stroke's outline reaches past its path, in path units: round joins and caps
+/// half the width, square caps √2 times that, miters up to the miter limit times it.
+fn stroke_reach(style: &StrokeStyle) -> f32 {
+    0.5 * style.width * style.miter_limit.max(1.5)
+}
+
+/// Whether drawing `path` (grown by `grow` in its own space) under `m` can change a pixel
+/// inside `clip`. It cannot when its surface bounds miss the clip, or when the parallelogram
+/// its bounds map to covers less than 1/1024 of a pixel: no pixel's coverage then reaches a
+/// quarter of a level, so compositing (rounded once) leaves every byte as it was. Skipping
+/// those saves outlining and flattening geometry that is off the surface or collapsed to a
+/// line, which repeaters with compounding scales make in bulk.
+fn can_cover(path: &Path, m: &Affine, grow: f32, clip: Rect) -> bool {
+    let Some(b) = path.bounds() else {
+        return false;
+    };
+    let area = (b.x1 - b.x0 + 2.0 * grow) * (b.y1 - b.y0 + 2.0 * grow) * m.determinant().abs();
+    if area.is_nan() || area < 1.0 / 1024.0 {
+        return false;
+    }
+    device_bounds(path, m, grow).is_some_and(|r| intersect(r, clip).is_some())
 }
 
 /// The bounds of `path` grown by `grow` in its own space, mapped by `m`, plus one pixel for

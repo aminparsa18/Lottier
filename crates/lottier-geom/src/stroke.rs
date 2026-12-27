@@ -70,6 +70,10 @@ impl Default for StrokeStyle {
 /// Most points one join or cap arc gets, however wide the line.
 const MAX_ARC_STEPS: u32 = 1024;
 
+/// The smallest tolerance [`Stroker::stroke`] uses, relative to the outline's magnitude:
+/// 2⁻²⁰, eight times the spacing of f32 values (2⁻²³ relative).
+const MIN_RELATIVE_TOLERANCE: f32 = 1.0 / 1_048_576.0;
+
 /// Strokes paths, keeping a scratch buffer between calls so that stroking every frame does not
 /// allocate once the buffer has grown to size.
 #[derive(Clone, Debug, Default)]
@@ -103,9 +107,27 @@ impl Stroker {
     /// units (curves are flattened, and arcs drawn, to within it). Stroke in the coordinate
     /// space the width belongs to, and transform the outline afterwards. Non-finite points are
     /// skipped; nothing is drawn for a width or tolerance that is not positive and finite.
+    ///
+    /// The tolerance used is at least 2⁻²⁰ times the outline's magnitude
+    /// (the path's largest coordinate plus half the width): f32 coordinates of that size are
+    /// not finer than that, so a smaller tolerance would only add points. This bounds the
+    /// outline: under a transform that stretches a path a trillion times, the caller's
+    /// tolerance in path units is far below what the coordinates can hold, and every point
+    /// flattening adds inside a curve would otherwise get a round join of up to 1024
+    /// points.
     pub fn stroke(&mut self, path: &Path, style: &StrokeStyle, tolerance: f32, out: &mut Path) {
         let hw = style.width * 0.5;
         if !hw.is_finite() || hw <= 0.0 || !tolerance.is_finite() || tolerance <= 0.0 {
+            return;
+        }
+        let tolerance = match path.bounds() {
+            Some(b) => {
+                let extent = b.x0.abs().max(b.x1.abs()).max(b.y0.abs()).max(b.y1.abs());
+                tolerance.max((extent + hw) * MIN_RELATIVE_TOLERANCE)
+            }
+            None => tolerance,
+        };
+        if !tolerance.is_finite() {
             return;
         }
         let pen = Pen {
@@ -598,6 +620,33 @@ mod tests {
         // A huge width relative to the tolerance stays bounded.
         let out = stroke(&path, &style(1e9, LineCap::Round, LineJoin::Round));
         assert!(out.len() < 3 * MAX_ARC_STEPS as usize);
+    }
+
+    #[test]
+    fn tolerance_is_floored_at_the_outline_precision() {
+        // A circle of radius 50 at (60, 60), so its largest coordinate is 110, stroked 10 wide:
+        // the outline's magnitude is 115 and the floor 115 · 2⁻²⁰ ≈ 1.1e-4.
+        let mut path = Path::new();
+        path.push_ellipse(p(60.0, 60.0), p(100.0, 100.0), crate::Direction::Clockwise);
+        let s = style(10.0, LineCap::Round, LineJoin::Round);
+        let floor = 115.0 * MIN_RELATIVE_TOLERANCE;
+        let stroke_at = |tol: f32| {
+            let mut out = Path::new();
+            Stroker::new().stroke(&path, &s, tol, &mut out);
+            out
+        };
+        // Any tolerance below the floor strokes exactly as the floor does (a trillion-times
+        // stretch made 3.7 million points out of this kind of path, in fuzzing)...
+        let at_floor = stroke_at(floor);
+        for tol in [floor * 0.5, 1e-12, f32::MIN_POSITIVE] {
+            let out = stroke_at(tol);
+            assert_eq!(out.points(), at_floor.points(), "tolerance {tol}");
+        }
+        // ...which stays bounded: per curve, 1024 flattened points and, on the outside, round
+        // inner joins stepping at least √(8 · 2⁻²⁰ · 115 / 5) ≈ 0.013 rad over a quarter turn.
+        assert!(at_floor.len() < 4 * 2 * (1024 + 200), "{}", at_floor.len());
+        // Above the floor the caller's tolerance is used.
+        assert_ne!(stroke_at(floor * 4.0).points(), at_floor.points());
     }
 
     #[test]

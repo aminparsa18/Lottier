@@ -92,6 +92,14 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - `lottier-format`: `WarningKind::InvalidUtf8`.
 
 ### Changed
+- `lottier-geom`: `Stroker::stroke` uses a tolerance of at least 2⁻²⁰ times the outline's
+  magnitude (the path's largest coordinate plus half the width), the precision of f32 at that
+  size. A smaller tolerance only added points: under a huge transform (a repeater compounding
+  its scale, found by fuzzing) one curve could become a million points. Outlines at ordinary
+  tolerances are unchanged.
+- `lottier`: `Player::render` skips fills and strokes that cannot change a pixel: those whose
+  bounds miss the clip, and those covering under 1/1024 of a pixel in all. The pixels are the
+  same; the time spent on such drawings (outlining, flattening) is saved.
 - `lottier`: `Player::render` draws repeaters and round corners (M5.7). Repeaters: copies of
   the items before them with each copy's step (rotation and scale around the anchor, then
   position), offset, composite order and start/end opacity as lottie-web, bounded by
