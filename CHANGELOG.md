@@ -7,6 +7,9 @@ All notable changes to Lottier's public API are recorded here. The format follow
 ## Unreleased
 
 ### Added
+- `lottier-format`: `Composition::exact_width` and `exact_height`, the canvas size as written.
+  The spec makes `w` and `h` integers, but some files hold fractions; `width` and `height` are
+  still the size rounded down.
 - `lottier-geom`: `CornerRounder::round(path, radius, out)`, which rounds a path's corners as
   Lottie's round corners modifier does (corners between straight segments, cut at most half a
   segment, handles of `LOTTIE_KAPPA` times the distance); its buffers are kept between calls.
@@ -92,6 +95,9 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - `lottier-format`: `WarningKind::InvalidUtf8`.
 
 ### Changed
+- `lottier`: `Player::render` fits the canvas size as written, fractions included (as
+  lottie-web's `viewBox`), instead of the size rounded down: a 100 x 58.84 animation is no
+  longer stretched by 1.4%.
 - `lottier-geom`: `Stroker::stroke` uses a tolerance of at least 2⁻²⁰ times the outline's
   magnitude (the path's largest coordinate plus half the width), the precision of f32 at that
   size. A smaller tolerance only added points: under a huge transform (a repeater compounding

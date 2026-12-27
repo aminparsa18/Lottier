@@ -953,6 +953,21 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   Chrome 100. Lottier keeps the correctly rounded result (D17's exact reference) and `gatin`
   stays failing (0.0265; its other differences lie along edges, with no single cause).
 
+- **D37. Three corner cases: a missing `st` is 0, a broken parent link drops only itself,
+  a fractional canvas size is used as written** (decided 2026-12-27, in M5.8, by the owner).
+  - A layer without `st` starts at 0, the spec's default. lottie-web computes `ip − st` with
+    `st` undefined, gets NaN and never shows the layer; the spec's own `metadata.json` samples
+    (3 files) are excluded with that reason.
+  - A layer whose `parent` names no layer loses only that link (it becomes a root, with a
+    `MissingParent` warning, as before). lottie-web's `buildElementParenting` then never calls
+    `setHierarchy` for a child below it, so the child loses its valid parents too;
+    `pr_1699` is excluded with that reason.
+  - `w`/`h` are integers in the spec; a file with a fraction (`issue_1460`, `h` 58.84, from an
+    SVG converter) is drawn at the size as written, as lottie-web's `viewBox` does:
+    `lottier_format::Composition` keeps `exact_width`/`exact_height` beside the rounded-down
+    `width`/`height`, and the viewport (D23) fits the exact size. Precomposition sizes stay
+    whole numbers (no corpus file has a fraction there).
+
 ## 8. Open decisions
 
 Each has a recommendation; confirm or change before the milestone that needs it.
@@ -1903,6 +1918,17 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
     `issue_1744`.
   - Performance: not tuned in M5. The inputs collected along the way, and the plan for M6,
     are in [planning-render.md](planning-render.md).
+  Landed, part 4 (corner cases, D37):
+  - The viewport fits the canvas size as written (`exact_width`/`exact_height`); the spec's
+    `metadata.json` samples (3) and `pr_1699` are excluded with their reasons.
+  - Tests: `a_fractional_canvas_size_is_kept_as_written` (lottier-format),
+    `fractional_sizes_are_fitted_as_written` (viewport, by hand), and
+    `a_fractional_canvas_size_is_fitted_as_written` (pixels: the 0.49 px margins of a
+    64 x 32.5 canvas at 64 x 32). Fitting the rounded size instead fails the pixel test.
+  - `issue_1460` now has the same extents as lottie-web (at 480 px both cover x 4-476) and
+    goes from 0.1795 to 0.0507; what is left is the small-size outline error of its thin
+    strokes (D35), so it still fails.
+  - **Corpus: 245 of 267 counted files pass (91.8%).**
 
 ### M6. Public API and performance
 - Performance work follows [planning-render.md](planning-render.md) (written at the end of M5):

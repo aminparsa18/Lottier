@@ -53,6 +53,8 @@ pub(crate) fn finish(mut cx: Ctx, root: RawRoot) -> Result<Composition, Error> {
         name: root.name,
         width: root.width.unwrap_or(0),
         height: root.height.unwrap_or(0),
+        exact_width: root.exact_width,
+        exact_height: root.exact_height,
         frame_rate: root.frame_rate.unwrap_or(1.0),
         in_point: root.in_point,
         out_point: root.out_point.unwrap_or(root.in_point),

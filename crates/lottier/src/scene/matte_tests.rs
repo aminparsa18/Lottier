@@ -32,7 +32,7 @@ fn comp(layers: &[String], assets: &str) -> Composition {
 
 fn list(c: &Composition, frame: f32) -> DisplayList {
     let program = Program::compile(c);
-    let viewport = Viewport::fit(c.width, c.height, c.width, c.height).unwrap();
+    let viewport = Viewport::fit(c.exact_width, c.exact_height, c.width, c.height).unwrap();
     let mut list = DisplayList::default();
     build(
         c,

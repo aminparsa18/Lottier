@@ -222,6 +222,27 @@ fn group_opacity_over_overlapping_fills_uses_a_layer() {
 }
 
 #[test]
+fn a_fractional_canvas_size_is_fitted_as_written() {
+    // A 64 x 32.5 canvas filled white edge to edge, into 64 x 32: scaled by 32 / 32.5 and
+    // centred, leaving (64 - 64 · 32/32.5) / 2 = 0.4923 px on each side (D37, lottie-web's
+    // viewBox). The first and last columns are 0.5077 covered by the fill, times the viewport
+    // clip's own 0.5077 there (D25). Coverage is held in 8 bits: 129 each, combined as
+    // 129 · 129 / 255 = 65.3, so alpha 65. Rounding the height down to 32 first would fill
+    // them.
+    let json = br#"{"v":"5.7.4","fr":30,"ip":0,"op":10,"w":64,"h":32.5,"layers":[{"ty":4,"ip":0,"op":10,"st":0,"ks":{},"shapes":[{"ty":"rc","d":1,"p":{"k":[32,16.25]},"s":{"k":[64,32.5]},"r":{"k":0}},{"ty":"fl","c":{"k":[1,1,1,1]},"o":{"k":100}}]}]}"#;
+    let c = Composition::from_slice(json).unwrap();
+    assert_eq!((c.width(), c.height()), (64, 32));
+    let got = render_fmt(&c, 64, 32, PixelFormat::Rgba8Premul);
+    let alpha = |x: usize, y: usize| got[(y * 64 + x) * 4 + 3];
+    for y in [0, 16, 31] {
+        assert_eq!(
+            (alpha(0, y), alpha(1, y), alpha(62, y), alpha(63, y)),
+            (65, 255, 255, 65)
+        );
+    }
+}
+
+#[test]
 fn margins_outside_the_composition_stay_empty() {
     // A 64x32 composition in a 64x64 surface: drawn in rows 16..48 only, even though the solid
     // layer is much larger than the composition.

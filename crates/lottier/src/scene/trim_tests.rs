@@ -69,7 +69,7 @@ fn comp(shapes: &[String]) -> Composition {
 fn list_at(shapes: &[String], frame: f32) -> DisplayList {
     let c = comp(shapes);
     let program = Program::compile(&c);
-    let viewport = Viewport::fit(c.width, c.height, c.width, c.height).unwrap();
+    let viewport = Viewport::fit(c.exact_width, c.exact_height, c.width, c.height).unwrap();
     let mut list = DisplayList::default();
     build(
         &c,
@@ -377,7 +377,7 @@ fn the_pool_is_reused_across_layers_and_frames() {
     );
     let c = lottier_format::parse_json(json.as_bytes(), &LoadOptions::default()).unwrap();
     let program = Program::compile(&c);
-    let viewport = Viewport::fit(c.width, c.height, c.width, c.height).unwrap();
+    let viewport = Viewport::fit(c.exact_width, c.exact_height, c.width, c.height).unwrap();
     let mut scratch = Scratch::default();
     let mut list = DisplayList::default();
     let options = LoadOptions::default();

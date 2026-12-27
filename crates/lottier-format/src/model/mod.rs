@@ -98,10 +98,16 @@ pub struct Composition {
     pub version: Option<String>,
     /// `nm`.
     pub name: Option<String>,
-    /// `w`.
+    /// `w`, rounded down to a whole number.
     pub width: u32,
-    /// `h`.
+    /// `h`, rounded down to a whole number.
     pub height: u32,
+    /// `w` as written. The spec makes it an integer, but some files hold a fraction (a height
+    /// of 58.84, say), which lottie-web uses as it is: rendering fits this size to the
+    /// surface (planning.md D37). Equal to `width` for a whole number.
+    pub exact_width: f32,
+    /// `h` as written; see [`Composition::exact_width`].
+    pub exact_height: f32,
     /// `fr`: frames per second; always finite and positive.
     pub frame_rate: f32,
     /// `ip`: first frame.

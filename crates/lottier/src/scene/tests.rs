@@ -64,7 +64,7 @@ fn comp(layers: &[String]) -> Composition {
 
 fn list_with(c: &Composition, options: &LoadOptions) -> DisplayList {
     let program = Program::compile(c);
-    let viewport = Viewport::fit(c.width, c.height, c.width, c.height).unwrap();
+    let viewport = Viewport::fit(c.exact_width, c.exact_height, c.width, c.height).unwrap();
     let mut list = DisplayList::default();
     build(
         c,
@@ -574,7 +574,7 @@ fn a_second_frame_reuses_path_buffers() {
         "",
     )]);
     let program = Program::compile(&c);
-    let viewport = Viewport::fit(100, 100, 100, 100).unwrap();
+    let viewport = Viewport::fit(100.0, 100.0, 100, 100).unwrap();
     let options = LoadOptions::default();
     let (mut scratch, mut list) = (Scratch::default(), DisplayList::default());
     build(
