@@ -219,6 +219,12 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
 - **D1.** Profile the corpus at 512 px and take the costs above 5% one by one: likely the
   stroker (joins inside curves), flattening, the rasterizer's accumulation and span output,
   gradient painting, and layer compositing (SIMD since M3, R7).
+  - **D1a. ✅ Done** (2026-12-27): `emit_row` pushes a run of empty cells as one span. A
+    profile with the rasterizer's parts kept out of line put `Band::emit_row` at 32.8% of a
+    typical frame and `Spans::push` at 16.8% (accumulation, `add_row` and `accumulate`, under
+    10%): every cell between a shape's edges was summed, cleared and pushed one pixel at a
+    time. Bit-identical (a test checks it against the old loop on 2,000 random rows). Fill
+    benches 1.8-4.8x faster; corpus steady frame 0.911 per file, first frame 0.774 (§6).
 - **D2.** The `parallel` feature (§3.7): bands of one frame in parallel, if A1 shows frames long
   enough to gain.
 
@@ -326,6 +332,16 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-27, D1a (runs of empty cells in `emit_row`): **kept**. `cargo bench -p lottier-raster
+  --bench raster -- fill_`, old/new fastest over 2 rounds: ellipse 64 px 9.76 / 5.41 µs,
+  256 px 104.7 / 33.3 µs, 512 px 390.8 / 100.5 µs, 1024 px 1.64 / 0.338 ms; star 512 px
+  293.9 / 112.5 µs, 1024 px 1.085 / 0.311 ms. `bench-compare --render --ab main`
+  (out/bench-compare/20261227-173754, load 2.5-3.3): steady per-file median **0.911**
+  (0.865-0.957, every round agrees), total 0.799 (172.9 → 138.1 ms); first frame per-file
+  median **0.774**, total 239.7 → 161.0 ms; precomps 0.808, masks 0.828, mattes 0.840, plain
+  shapes 0.953. 78 files slower in steady state, at most 19% (`TypeFace/Y.json`), with
+  bit-identical output and strictly less work: noise on files whose drawings come from the
+  coverage cache. Golden fixtures pass; lottier and lottier-raster tests pass.
 - 2026-12-27, B1's pool caching: not built; the A2 profile caps it at about 1.25% (RD7).
 - 2026-12-27, before this plan (M5.8): fills and strokes that cannot change a pixel are culled,
   and the stroker's tolerance is floored. Kept for robustness, not speed: a fuzz input went from

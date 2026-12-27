@@ -440,15 +440,39 @@ impl Band {
             return; // no segment touched this row
         }
         let mut sum = 0.0_f32;
-        let mut x = self.x0 + first;
-        for cell in row.iter_mut().take(last + 1).skip(first) {
-            sum += *cell;
-            *cell = 0.0;
-            if x < self.x_end {
-                out.push(x as u32, 1, coverage(sum, rule));
+        let cells = row.get_mut(first..=last).unwrap_or_default();
+        let mut i = 0;
+        while let Some(cell) = cells.get_mut(i) {
+            let x = self.x0 + first + i;
+            if x >= self.x_end {
+                break;
             }
-            x += 1;
+            if *cell != 0.0 {
+                sum += *cell;
+                *cell = 0.0;
+                out.push(x as u32, 1, coverage(sum, rule));
+                i += 1;
+                continue;
+            }
+            // No segment touched the cells up to the next written one, so the coverage holds:
+            // one span for all of them (pushing them one by one merges into the same span, at
+            // a call per pixel across a shape's inside).
+            let run = cells
+                .get(i..)
+                .unwrap_or_default()
+                .iter()
+                .position(|&c| c != 0.0)
+                .unwrap_or(cells.len() - i);
+            let len = run.min(self.x_end - x);
+            out.push(x as u32, len as u32, coverage(sum, rule));
+            i += run;
         }
+        // Cells past the surface's right edge still hold what segments left there.
+        if let Some(rest) = cells.get_mut(i..) {
+            rest.fill(0.0);
+        }
+        // Stopped at the surface's edge, `x` is past it and nothing more is pushed.
+        let x = self.x0 + first + i;
         // Right of the last written cell the winding stays as it is; it is non-zero only when a
         // part of the path right of the surface was dropped.
         if x < self.x_end {
@@ -475,6 +499,82 @@ fn coverage(sum: f32, rule: FillRule) -> u8 {
 mod tests {
     use super::*;
     use crate::spans::Span;
+
+    /// `emit_row` before runs of empty cells were pushed at once (M6), to check against.
+    fn emit_row_reference(
+        band: &Band,
+        row: &mut [f32],
+        range: (usize, usize),
+        rule: FillRule,
+        out: &mut Spans,
+    ) {
+        let (first, last) = range;
+        if first > last {
+            return;
+        }
+        let mut sum = 0.0_f32;
+        let mut x = band.x0 + first;
+        for cell in row.iter_mut().take(last + 1).skip(first) {
+            sum += *cell;
+            *cell = 0.0;
+            if x < band.x_end {
+                out.push(x as u32, 1, coverage(sum, rule));
+            }
+            x += 1;
+        }
+        if x < band.x_end {
+            out.push(x as u32, (band.x_end - x) as u32, coverage(sum, rule));
+        }
+    }
+
+    #[test]
+    fn emit_row_equals_the_cell_by_cell_loop() {
+        let mut seed = 7_u32;
+        let mut next = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed >> 8
+        };
+        for _ in 0..2000 {
+            let stride = 2 + (next() % 40) as usize;
+            let x0 = (next() % 20) as usize;
+            // Sometimes the surface ends inside the row, sometimes past it.
+            let x_end = x0 + (next() % (stride as u32 + 4)) as usize;
+            let band = Band { stride, x0, x_end };
+            let mut cells = alloc::vec![0.0_f32; stride];
+            for c in cells.iter_mut() {
+                if next() % 4 == 0 {
+                    *c = ((next() % 2001) as f32 - 1000.0) / 500.0;
+                }
+            }
+            let a = (next() as usize) % stride;
+            let b = a + (next() as usize) % (stride - a);
+            let rule = if next() % 2 == 0 {
+                FillRule::NonZero
+            } else {
+                FillRule::EvenOdd
+            };
+            let (mut r1, mut r2) = (cells.clone(), cells);
+            let (mut s1, mut s2) = (Spans::new(), Spans::new());
+            s1.begin(0);
+            s2.begin(0);
+            band.emit_row(&mut r1, (a, b), rule, &mut s1);
+            emit_row_reference(&band, &mut r2, (a, b), rule, &mut s2);
+            s1.end_row();
+            s2.end_row();
+            assert_eq!(
+                s1.row(0),
+                s2.row(0),
+                "stride {stride} x0 {x0} x_end {x_end} {a}..={b}"
+            );
+            // Both leave the row cleared for the next band.
+            assert!(
+                r1.iter()
+                    .zip(&r2)
+                    .all(|(p, q)| *p == 0.0 && *q == 0.0 || p == q)
+            );
+            assert!(r1.get(a..=b).unwrap().iter().all(|&c| c == 0.0));
+        }
+    }
 
     fn p(x: f32, y: f32) -> Point {
         Point::new(x, y)
