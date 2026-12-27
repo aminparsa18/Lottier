@@ -42,6 +42,16 @@ impl Spans {
         self.spans.clear();
     }
 
+    /// Makes `self` a copy of `other`, reusing `self`'s buffers: once they are large enough,
+    /// copying allocates nothing (`clone_from` would allocate every time).
+    pub fn copy_from(&mut self, other: &Spans) {
+        self.y_start = other.y_start;
+        self.rows.clear();
+        self.rows.extend_from_slice(&other.rows);
+        self.spans.clear();
+        self.spans.extend_from_slice(&other.spans);
+    }
+
     /// True when no pixel has coverage.
     pub fn is_empty(&self) -> bool {
         self.spans.is_empty()
@@ -132,6 +142,27 @@ impl Spans {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copy_from_makes_an_equal_copy() {
+        let mut a = Spans::new();
+        a.begin(5);
+        a.push(1, 2, 10);
+        a.end_row();
+        a.push(4, 3, 255);
+        a.end_row();
+        a.finish();
+        let mut b = Spans::new();
+        b.begin(0);
+        b.push(0, 9, 7);
+        b.end_row();
+        b.finish();
+        b.copy_from(&a);
+        assert_eq!((b.y_start(), b.y_end()), (a.y_start(), a.y_end()));
+        for y in 0..10 {
+            assert_eq!(b.row(y), a.row(y));
+        }
+    }
 
     #[test]
     fn push_merges_touching_equal_runs() {
