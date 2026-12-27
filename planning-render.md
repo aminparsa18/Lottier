@@ -5,8 +5,8 @@ This file is the source of truth for making rendering (`lottier`'s scene and bac
 [planning.md](planning.md) stays the source of truth for everything else; the parser has its
 own finished plan, [planning-parser.md](planning-parser.md), which this one is modelled on.
 
-Written at the end of M5 (2026-12-27). Nothing in it is started. The exit criteria (§1) and
-the task order (§4) are proposals until the owner settles them (§5 "Open decisions").
+Written at the end of M5 (2026-12-27); M6 started the same day with A1. The exit criteria (§1)
+and the task order (§4) are proposals until the owner settles them (§5 "Open decisions").
 
 Keep this file current in the same change as the work: mark a finished task "✅ Done" with its
 result (don't delete it), move a settled open decision to "Decisions" with its reason, and add
@@ -54,8 +54,27 @@ Intel Core i5-1038NG7 (8 threads), macOS. Only Lottier's own fixtures are timed 
 | gradient-fill-linear | 85.4 µs |
 | keyframes (2 / 1000 per track) | 35.2 / 41.0 µs |
 
-There is no corpus timing and no comparison with rlottie or tlottie yet: `bench-compare` times
-parsing only (its rendering half is task A1).
+**Corpus, first run of `bench-compare --render`** (A1, 2026-12-27, main at 89e93da, 3 rounds,
+load average 3-5 so noisy; out/bench-compare/20261227-123528). 286 files in scope, 271 render
+with all three (rlottie rejects 11, one by hanging; tlottie 8). Steady frame:
+
+| | total | median file | first frame total | first frame median |
+|---|---:|---:|---:|---:|
+| Lottier | 288.4 ms | 0.68 ms | 234.8 ms | 0.51 ms |
+| rlottie | 126.4 ms | 0.14 ms | 109.9 ms | 0.16 ms |
+| tlottie | 37.7 ms | 0.05 ms | 109.9 ms | 0.20 ms |
+
+- Per file, steady: Lottier/rlottie median **3.53** (95% 2.93-4.12), slower on 237 of 271;
+  Lottier/tlottie median **7.08** (5.88-8.29), slower on 269. First frame: 1.75 and 1.40.
+- By feature vs rlottie: plain shapes 4.34 (100 files), gradients 2.92 (35), masks 3.80 (40),
+  mattes 2.22 (31), trims 3.84 (62), repeaters 6.41 (8), precomps 3.25 (66).
+- Worst files are static or nearly static (`Nonanimating/Zoom` 59x tlottie, `DisableNodesTest`
+  36x rlottie, the `TypeFace/*` letters): rlottie skips work for a frame whose values did not
+  change and tlottie keeps a bitmap of a static composition, while Lottier redraws everything.
+  That points at Phase B (static work) before C (O3).
+- Drawing check (RD4): rlottie draws more than 10% differently on 14 files, tlottie on 6; the
+  times on those are not like for like.
+- Every §1 criterion fails; this is the baseline.
 
 What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
 - **Every masked or matted layer is an offscreen layer** (D31, D32): a layer buffer the size of
@@ -96,9 +115,11 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   before and after and compare the buffers.
 - **Allocation:** `tests/alloc.rs` (a second render, and a second pass of an animation,
   allocate nothing). Extend it for every new cache.
-- **Tools (to build, Phase A):** corpus render timing in `cargo xtask bench-compare` (first and
-  steady frame per file, three engines, the same statistics and report as parsing). Profiling as
-  in planning-parser.md §3: macOS `sample` on a loop binary built with LTO off.
+- **Corpus timing:** `cargo xtask bench-compare --render` (A1; tools/render-compare/README.md):
+  first and steady frame per file, three engines, the same statistics and report as parsing,
+  `--ab <rev>` against an older commit. Its drawing check compares how much each engine draws
+  (RD4). Profiling (to build, A2) as in planning-parser.md §3: macOS `sample` on a loop binary
+  built with LTO off.
 - **References:** Samsung rlottie and tlottie in `reference/` (CLAUDE.md), built by the xtask
   outside the workspace, never dependencies.
 
@@ -107,10 +128,14 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
 ## 4. Tasks (proposed)
 
 ### Phase A: tooling
-- **A1.** Rendering in `bench-compare`: render each common file at 512 px with all three engines
-  (rlottie through its C API, tlottie through its Rust API, Lottier through `Player`), first
-  frame and steady frames over a fixed set (D27's three frames), best of 3 rounds; the §2
-  numbers, buckets and §1 criteria in the report; `--ab` as for parsing.
+- **A1. ✅ Done** (2026-12-27). Rendering in `bench-compare`: render each common file at 512 px
+  with all three engines (rlottie through its C++ API, tlottie through its Rust API, Lottier
+  through `Player`), first frame and steady frames over a fixed set (D27's three frames), best
+  of 3 rounds; the §2 numbers, buckets and §1 criteria in the report; `--ab` as for parsing.
+  Result: `cargo xtask bench-compare --render [--ab <rev>]`, timers in `tools/render-compare/`.
+  Settled on the way: RD1-RD5. Feature buckets come from Lottier's `FeatureReport` (a file is
+  in each bucket whose features it uses; "plain shapes" when none). rlottie hangs on
+  `repro_infinite_loop.json`, so a timer silent for 60 s is restarted after its file (RD5).
 - **A2.** A corpus loop binary for profiling (one file or all, N frames), and allocation counts
   per frame for the first frame.
 - **A3.** Record the starting numbers in §2 and §6 and settle §1 with the owner.
@@ -147,7 +172,28 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
 
 ## 5. Decisions
 
-None yet.
+- **RD1. rlottie is timed single-threaded** (decided by the owner 2026-12-27, A1). Our rlottie
+  build has `LOTTIE_THREAD=ON`, with which even `renderSync` rasterizes on a pool of one thread
+  per core. Lottier and tlottie use the caller's thread (Lottier's `parallel` feature is D2), so
+  render timing builds a second rlottie with `LOTTIE_THREAD=OFF` (`build-release-st/`): the
+  criteria compare per-core speed. Parse timing keeps the threaded build (parsing is not
+  threaded either way).
+- **RD2. Each engine renders with its defaults** (decided by the owner 2026-12-27, A1): what a
+  caller gets out of the box. tlottie's curve tolerance is 0.125 px, Lottier's 0.25 px (D25,
+  D35); the report says so.
+- **RD3. Files render at their aspect ratio, longer side 512 px** (decided by the owner
+  2026-12-27, A1). tlottie stretches the composition to the buffer while Lottier and rlottie fit
+  and centre it; at the composition's own aspect ratio all three draw the same pixels, with no
+  margins. D27 only scales down; here small files are scaled up too, so every file is measured
+  at about the same pixel count.
+- **RD4. The drawing check** (2026-12-27, A1): each timer reports the sum of the first frame's
+  alpha, outside the timing; the report lists files where an engine's sum is more than 10% away
+  from Lottier's. That is how "the files tlottie renders fully" (§1) is told apart without
+  reading tlottie's feature list. Listed, not dropped: A3 decides whether those files leave the
+  comparison.
+- **RD5. A timer silent for 60 s is restarted after its file** (2026-12-27, A1). rlottie loops in
+  its rasterizer (`gray_cubic_to`) on `repro_infinite_loop.json`; the file counts as failed for
+  that engine, is named in the report, and the run goes on.
 
 ## Open decisions
 
@@ -164,6 +210,7 @@ None yet.
 
 Every attempted change, kept or not: what, the numbers (fastest per case, old/new), the verdict.
 
+- 2026-12-27, A1: the baseline above (no change to rendering).
 - 2026-12-27, before this plan (M5.8): fills and strokes that cannot change a pixel are culled,
   and the stroker's tolerance is floored. Kept for robustness, not speed: a fuzz input went from
   3.6 s to 18 ms for five frames; golden scores identical; fixtures unchanged (no fixture has

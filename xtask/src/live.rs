@@ -94,6 +94,19 @@ pub struct State {
     pub per_round: Vec<Vec<BTreeMap<String, u64>>>,
     /// `[col]`: heap use per file it loaded; empty where it was not counted.
     pub memory: Vec<BTreeMap<String, Memory>>,
+    /// What is timed: "parse" or "render".
+    pub what: &'static str,
+    /// Rendering only: `[col]`, the first-frame time per file (`best` holds the steady frame).
+    pub first: Vec<BTreeMap<String, Sample>>,
+    /// Rendering only: `[col]`, the sum of the first frame's alpha per file it rendered.
+    pub drawn: Vec<BTreeMap<String, u64>>,
+    /// `[col]`: files its timer hung on (no output for a minute), skipped.
+    pub timed_out: Vec<std::collections::BTreeSet<String>>,
+    /// The groups files are compared in: by size for parsing ([`BUCKETS`]), by feature for
+    /// rendering (`bucket_of`).
+    pub buckets: Vec<String>,
+    /// Rendering only: the buckets of each file, one bit per entry of `buckets`.
+    pub bucket_of: BTreeMap<String, u32>,
     pub current: Option<Current>,
     pub log: Vec<String>,
     pub started: Instant,
@@ -119,6 +132,12 @@ impl State {
             best: vec![BTreeMap::new(); n],
             per_round: vec![vec![BTreeMap::new(); n]; rounds],
             memory: vec![BTreeMap::new(); n],
+            what: "parse",
+            first: vec![BTreeMap::new(); n],
+            drawn: vec![BTreeMap::new(); n],
+            timed_out: vec![Default::default(); n],
+            buckets: BUCKETS.iter().map(|b| b.0.to_string()).collect(),
+            bucket_of: BTreeMap::new(),
             current: None,
             log: Vec::new(),
             started: Instant::now(),
@@ -127,9 +146,25 @@ impl State {
         }
     }
 
+    /// Whether a file of `bytes` bytes at `path` is in bucket `b`.
+    pub fn in_bucket(&self, b: usize, path: &str, bytes: u64) -> bool {
+        if self.bucket_of.is_empty() {
+            BUCKETS
+                .get(b)
+                .is_some_and(|&(_, lo, hi)| (lo..hi).contains(&bytes))
+        } else {
+            self.bucket_of
+                .get(path)
+                .is_some_and(|m| b < 32 && m & (1 << b) != 0)
+        }
+    }
+
     /// Shortens a corpus path for display.
     pub fn short<'a>(&self, path: &'a str) -> &'a str {
-        let p = path.strip_prefix(&self.corpus_root).unwrap_or(path);
+        let p = path
+            .strip_prefix(&self.corpus_root)
+            .or_else(|| path.strip_prefix("corpus/"))
+            .unwrap_or(path);
         p.strip_prefix("cache/")
             .or_else(|| p.strip_prefix("files/"))
             .unwrap_or(p)
@@ -216,6 +251,15 @@ pub fn memory_median(
         .collect();
     v.sort_by(f64::total_cmp);
     median(&v)
+}
+
+/// Rendering: the sum of an engine's first-frame times over `files`, if it has them all.
+pub fn first_total(state: &State, col: usize, files: &[String]) -> Option<u64> {
+    let first = state.first.get(col)?;
+    files
+        .iter()
+        .map(|p| first.get(p).filter(|x| x.ok).map(|x| x.ns))
+        .sum()
 }
 
 /// The sum of `f` over the files in `files`, for column `col`; `None` if it was not counted.
@@ -324,12 +368,11 @@ pub fn summarize(state: &State, with_ci: bool) -> Summary {
                 stats::combine(total, t, &round_totals),
             )
         });
-        let buckets = BUCKETS
-            .iter()
-            .map(|&(_, lo, hi)| {
+        let buckets = (0..state.buckets.len())
+            .map(|k| {
                 let mut b: Vec<f64> = pairs
                     .iter()
-                    .filter(|x| x.1 >= lo && x.1 < hi)
+                    .filter(|x| state.in_bucket(k, &x.0, x.1))
                     .map(|x| x.2)
                     .collect();
                 b.sort_by(f64::total_cmp);
@@ -391,7 +434,13 @@ const YELLOW: &str = "\x1b[33m";
 const CYAN: &str = "\x1b[36m";
 
 pub fn ms(ns: u64) -> String {
-    format!("{:.1} ms", ns as f64 / 1e6)
+    let ms = ns as f64 / 1e6;
+    // Two decimals below 10 ms (single frames), one above (totals).
+    if ms < 10.0 {
+        format!("{ms:.2} ms")
+    } else {
+        format!("{ms:.1} ms")
+    }
 }
 
 pub fn clock(d: Duration) -> String {
@@ -541,8 +590,8 @@ pub fn render(state: &State) -> String {
     let _ = writeln!(f, "#status {status}");
     let _ = writeln!(
         f,
-        " {BOLD}Lottier parse benchmark{RESET} · {}   {badge}",
-        state.title
+        " {BOLD}Lottier {} benchmark{RESET} · {}   {badge}",
+        state.what, state.title
     );
     for line in &state.info {
         let _ = writeln!(f, " {DIM}{line}{RESET}");
@@ -662,7 +711,7 @@ pub fn render(state: &State) -> String {
             let _ = write!(f, "{:>12}", format!("{}/{}", v.slower, v.n));
         }
         let _ = writeln!(f);
-        for (b, (name, _, _)) in BUCKETS.iter().enumerate() {
+        for (b, name) in state.buckets.iter().enumerate() {
             let n = s
                 .versus
                 .first()

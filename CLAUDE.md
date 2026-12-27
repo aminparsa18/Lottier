@@ -94,7 +94,7 @@ crates/lottier          public facade: Composition, Player, Error (first API, M4
                         allocate nothing), benches/render.rs (per fixture; keyframe lookup cost);
                         src/math.rs (float functions: std or libm, D28)
 xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed
-                        and memory for now; src/bench.rs) with a live dashboard (src/live.rs), statistics
+                        and memory, or render speed with --render; src/bench.rs) with a live dashboard (src/live.rs), statistics
                         (src/stats.rs) and an SVG summary card (src/svg.rs); golden (src/golden.rs:
                         manifest tests/golden/manifest.toml, refs tests/golden/refs/, HTML report in
                         out/golden/; --corpus in src/golden_corpus.rs: D27's exit over the corpus,
@@ -105,6 +105,9 @@ tools/golden/           Node + Playwright + lottie-web 5.13.0 (render.mjs) for `
 tools/parse-compare/    timing programs for bench-compare (Lottier, rlottie, tlottie) and the heap
                         allocation counter (alloc-count.c, macOS), built by the xtask outside the
                         workspace into target/bench-compare/
+tools/render-compare/   render timing programs for bench-compare --render (Lottier, rlottie built
+                        with LOTTIE_THREAD=OFF, tlottie): first and steady frame per file, and
+                        an alpha sum for the report's drawing check
 tests/fixtures/         hand-written one-feature Lottie files (our own; no licence questions); scene-*.json
                         are the golden-image fixtures, written by tests/golden/make_fixtures.py
 tests/golden/           manifest.toml (cases, thresholds), refs/ (lottie-web PNGs, committed) and
@@ -153,6 +156,8 @@ cargo run -p lottier-cli -- render anim.json -o out.png [--frame N] [--size WxH]
 cargo xtask bench-compare                  # parse speed and memory vs rlottie and tlottie (~5 min);
                                            # report.md + summary.svg in out/bench-compare/<time>/
 cargo xtask bench-compare --ab main        # working tree vs a commit: keep a change only if it measures
+cargo xtask bench-compare --render [--ab main]  # render speed (planning-render.md §3): first and
+                                           # steady frame per file at 512 px, the §1 criteria
 cargo xtask bench-watch                    # follow a running bench-compare live, in another terminal
 cargo xtask golden [names…]                # Lottier vs lottie-web references (FLIP); report in out/golden/
 cargo xtask golden --update [names…]       # re-render references (Node: tools/golden/README.md)
@@ -163,7 +168,7 @@ cargo xtask golden --corpus --update       # render missing corpus references in
 
 When running bench-compare in the background, tell the user to run `cargo xtask bench-watch` in a
 terminal of their own to follow it; read `out/bench-compare/live.txt` for progress yourself.
-Rendering is added to bench-compare in M6. It needs `reference/rlottie` and `reference/tlottie`
+Both modes need `reference/rlottie` and `reference/tlottie`
 (it builds them; `--engines lottier,tlottie` skips one) and the corpus cache.
 ```
 
