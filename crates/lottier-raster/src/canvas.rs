@@ -340,54 +340,201 @@ fn composite_layer(
 
 /// Scales every pixel of `dst` by the matte's value at the same place.
 fn apply_matte(dst: &mut Pixels<'_>, matte: &LayerView<'_>, kind: MatteKind, format: PixelFormat) {
-    let (ri, bi) = match format {
-        PixelFormat::Rgba8Premul => (0, 2),
-        PixelFormat::Bgra8Premul => (2, 0),
+    let bgra = format == PixelFormat::Bgra8Premul;
+    let luma = move |&[c0, g, c2, _]: &[u8; 4]| {
+        let (r, b) = if bgra { (c2, c0) } else { (c0, c2) };
+        composite::luma(r, g, b)
     };
-    let value = |m: [u8; 4]| -> u8 {
-        let l = || {
-            composite::luma(
-                m.get(ri).copied().unwrap_or(0),
-                m[1],
-                m.get(bi).copied().unwrap_or(0),
-            )
-        };
-        match kind {
-            MatteKind::Alpha => m[3],
-            MatteKind::InvertedAlpha => 255 - m[3],
-            MatteKind::Luma => l(),
-            MatteKind::InvertedLuma => 255 - l(),
-        }
-    };
-    let outside = value([0; 4]);
-    let (mx0, mw) = (matte.frame.x0, matte.frame.width);
-    let dx0 = dst.x0;
+    // One loop per kind, so the kind is not tested per pixel.
+    match kind {
+        MatteKind::Alpha => matte_rows(dst, matte, 0, |m| m[3]),
+        MatteKind::InvertedAlpha => matte_rows(dst, matte, 255, |m| 255 - m[3]),
+        MatteKind::Luma => matte_rows(dst, matte, 0, luma),
+        MatteKind::InvertedLuma => matte_rows(dst, matte, 255, move |m| 255 - luma(m)),
+    }
+}
+
+/// Scales every pixel of `dst` by `value` of the matte pixel over it, or by `outside` where the
+/// matte has none (an empty matte pixel's value). Each row is split once into the part the
+/// matte covers and the parts it does not.
+#[inline(always)]
+fn matte_rows(
+    dst: &mut Pixels<'_>,
+    matte: &LayerView<'_>,
+    outside: u8,
+    value: impl Fn(&[u8; 4]) -> u8,
+) {
+    let (mx0, mw) = (matte.frame.x0 as usize, matte.frame.width as usize);
+    let dx0 = dst.x0 as usize;
     for y in dst.rows() {
         let m_row = matte.row(y).map(|r| r.as_chunks::<4>().0);
         let Some(d_row) = dst.row_mut(y) else {
             continue;
         };
-        for (x, d) in (dx0..).zip(d_row.as_chunks_mut::<4>().0.iter_mut()) {
-            let g = match (m_row, x.checked_sub(mx0)) {
-                (Some(m), Some(i)) if i < mw => m.get(i as usize).map_or(outside, |&p| value(p)),
-                _ => outside,
-            };
-            match g {
-                255 => {}
-                0 => *d = [0; 4],
-                g => {
-                    for c in d.iter_mut() {
-                        *c = div255(*c as u32 * g as u32) as u8;
-                    }
-                }
+        let d_row = d_row.as_chunks_mut::<4>().0;
+        let Some(m_row) = m_row else {
+            scale_all(d_row, outside);
+            continue;
+        };
+        // The matte's columns within this row: d_row[a..b] lies over m_row[a + dx0 - mx0..].
+        let n = d_row.len();
+        let a = mx0.saturating_sub(dx0).min(n);
+        let b = (mx0 + mw).saturating_sub(dx0).clamp(a, n);
+        let from = (dx0 + a).saturating_sub(mx0);
+        let (head, rest) = d_row.split_at_mut(a);
+        let (mid, tail) = rest.split_at_mut(b - a);
+        scale_all(head, outside);
+        scale_all(tail, outside);
+        let m = m_row.get(from..).unwrap_or(&[]);
+        for (d, p) in mid.iter_mut().zip(m) {
+            scale(d, value(p));
+        }
+        // A matte row shorter than its frame (it never is) would leave the rest unscaled.
+        if let Some(left) = mid.get_mut(m.len()..) {
+            scale_all(left, outside);
+        }
+    }
+}
+
+/// Scales a premultiplied pixel by `g` / 255.
+#[inline(always)]
+fn scale(d: &mut [u8; 4], g: u8) {
+    match g {
+        255 => {}
+        0 => *d = [0; 4],
+        g => {
+            for c in d.iter_mut() {
+                *c = div255(*c as u32 * g as u32) as u8;
             }
         }
+    }
+}
+
+fn scale_all(d: &mut [[u8; 4]], g: u8) {
+    match g {
+        255 => {}
+        0 => d.fill([0; 4]),
+        g => d.iter_mut().for_each(|p| scale(p, g)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The loop before rows were split (M6), kept to check the faster one against.
+    fn apply_matte_reference(
+        dst: &mut Pixels<'_>,
+        matte: &LayerView<'_>,
+        kind: MatteKind,
+        format: PixelFormat,
+    ) {
+        let (ri, bi) = match format {
+            PixelFormat::Rgba8Premul => (0, 2),
+            PixelFormat::Bgra8Premul => (2, 0),
+        };
+        let value = |m: [u8; 4]| -> u8 {
+            let l = || {
+                composite::luma(
+                    m.get(ri).copied().unwrap_or(0),
+                    m[1],
+                    m.get(bi).copied().unwrap_or(0),
+                )
+            };
+            match kind {
+                MatteKind::Alpha => m[3],
+                MatteKind::InvertedAlpha => 255 - m[3],
+                MatteKind::Luma => l(),
+                MatteKind::InvertedLuma => 255 - l(),
+            }
+        };
+        let outside = value([0; 4]);
+        let (mx0, mw) = (matte.frame.x0, matte.frame.width);
+        let dx0 = dst.x0;
+        for y in dst.rows() {
+            let m_row = matte.row(y).map(|r| r.as_chunks::<4>().0);
+            let Some(d_row) = dst.row_mut(y) else {
+                continue;
+            };
+            for (x, d) in (dx0..).zip(d_row.as_chunks_mut::<4>().0.iter_mut()) {
+                let g = match (m_row, x.checked_sub(mx0)) {
+                    (Some(m), Some(i)) if i < mw => {
+                        m.get(i as usize).map_or(outside, |&p| value(p))
+                    }
+                    _ => outside,
+                };
+                match g {
+                    255 => {}
+                    0 => *d = [0; 4],
+                    g => {
+                        for c in d.iter_mut() {
+                            *c = div255(*c as u32 * g as u32) as u8;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn apply_matte_equals_the_pixel_by_pixel_loop() {
+        // Frames that overlap in every way: inside, across each edge, apart.
+        let frames = [
+            frame(2, 3, 9, 7),
+            frame(0, 0, 4, 4),
+            frame(6, 1, 12, 3),
+            frame(1, 6, 5, 9),
+            frame(20, 20, 3, 3),
+            frame(4, 4, 0, 0),
+        ];
+        let dst_frame = frame(3, 2, 10, 8);
+        let mut seed = 1_u32;
+        let mut byte = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            // Mostly 0 and 255, as mattes are, with values between.
+            match seed >> 29 {
+                0 | 1 => 0,
+                2 | 3 => 255,
+                _ => (seed >> 16) as u8,
+            }
+        };
+        let kinds = [
+            MatteKind::Alpha,
+            MatteKind::InvertedAlpha,
+            MatteKind::Luma,
+            MatteKind::InvertedLuma,
+        ];
+        for format in [PixelFormat::Rgba8Premul, PixelFormat::Bgra8Premul] {
+            for mf in frames {
+                for kind in kinds {
+                    let m: Vec<u8> = (0..mf.width * mf.height * 4).map(|_| byte()).collect();
+                    let d: Vec<u8> = (0..dst_frame.width * dst_frame.height * 4)
+                        .map(|_| byte())
+                        .collect();
+                    let matte = LayerView { buf: &m, frame: mf };
+                    let (mut a, mut b) = (d.clone(), d);
+                    apply_matte(
+                        &mut pixels_of(&mut a, dst_frame, format),
+                        &matte,
+                        kind,
+                        format,
+                    );
+                    apply_matte_reference(
+                        &mut pixels_of(&mut b, dst_frame, format),
+                        &matte,
+                        kind,
+                        format,
+                    );
+                    assert_eq!(
+                        a,
+                        b,
+                        "{kind:?} {format:?} matte {:?}",
+                        (mf.x0, mf.y0, mf.width, mf.height)
+                    );
+                }
+            }
+        }
+    }
 
     fn frame(x0: u32, y0: u32, width: u32, height: u32) -> Frame {
         Frame {
