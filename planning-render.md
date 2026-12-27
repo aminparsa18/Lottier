@@ -99,7 +99,8 @@ once) saves little by itself; what pays is not rasterizing static content again 
 first frames. One file allocates in steady state: `IconTransitions.json`, once in the second
 pass and never in the third, a buffer that reaches its size only when the frames come in a new
 order (last frame, then the first again). `tests/alloc.rs` would catch it on a fixture that
-does this; fix with B1.
+does this; B1 was not built, so it stays open (not in the way of any criterion: steady state
+on every other file allocates nothing).
 
 What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
 - **Every masked or matted layer is an offscreen layer** (D31, D32): a layer buffer the size of
@@ -179,10 +180,19 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
 - **A3.** Record the starting numbers in §2 and §6 and settle §1 with the owner.
 
 ### Phase B: work not done twice
-- **B1.** Static flags at compile time (§3.4): which layers, groups and shapes have no keyframes
-  in range. Build their pool entries once per player, not per frame.
+- **B1. Not built** (closed 2026-12-27, RD7). Static flags at compile time (§3.4): which layers,
+  groups and shapes have no keyframes in range. Build their pool entries once per player, not
+  per frame. The A2 profile caps the pool half at about 1.25% of a typical frame (scene
+  evaluation 1.0%, path building 0.25%), under the 2% stop rule; and B2 turned out not to need
+  the flags (RD7).
 - **B2.** Cached coverage for static subtrees (§3.4): keep a static layer's spans until the
-  output size changes; skip its scene work and rasterization entirely.
+  output size changes; skip its scene work and rasterization entirely. Built as a cache of
+  each drawing's coverage, checked by equality (RD7; `crates/lottier/src/backend/cache.rs`):
+  scene work still runs (about 1%), rasterizing and stroking an unchanged drawing do not.
+  **✅ Done** (2026-12-27): steady frame per-file median new/old **0.847** (95% 0.756-0.938,
+  every round agrees), total 0.782; plain shapes 0.647, gradients 0.742, repeaters 0.841,
+  trims 0.885, masks 0.892, mattes and precomps 0.918. First frame 1.019 (the path copy on a
+  miss). Masks, clips and matte sources' own rasterizing are not cached yet.
 - **B3.** Repeater copies share their first copy's path with a transform per copy, instead of a
   transformed path copy each.
 - **B4.** Individual trims: measure each shape once per frame (keep the lengths from the total
@@ -235,6 +245,16 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
 - **RD6. Phase B before Phase C** (decided by the owner 2026-12-27, closes O3). A1's worst files
   are static or nearly static ones, which rlottie and tlottie do not redraw; masked and matted
   files (Phase C) are no further behind than plain shapes (§2).
+- **RD7. Coverage is kept per drawing, checked by equality; no static flags** (decided by the
+  owner 2026-12-27, B1-B2). The `n`-th fill or stroke command of a frame keeps its coverage
+  with its path, transform, rule or style and surface size; the next frame's `n`-th reuses it
+  when all of those are equal (`==`), so a reused coverage is always what rasterizing gives.
+  That needs no static analysis, and also catches animated properties holding still between
+  keyframes. Slots by position, not by matching drawings across frames: a first version
+  matched them with a cursor and a free list, and buffers moved between drawings of different
+  sizes, so a second pass of an animation allocated (tests/alloc.rs). By position, each slot's
+  buffers grow to the largest drawing it sees; a layer coming or going costs the drawings
+  after it one frame. Kept coverage is capped at 8 MiB per player.
 
 ## Open decisions
 
@@ -251,6 +271,16 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
 
 - 2026-12-27, A1: the baseline above (no change to rendering).
 - 2026-12-27, A2: the profile and allocation counts above (no change to rendering).
+- 2026-12-27, B2: coverage kept per drawing (RD7). `bench-compare --render --ab main`
+  (out/bench-compare/20261227-163743, load 2.4-3.6): steady per-file median **0.847**
+  (0.756-0.938), total 0.782 (302.8 → 236.7 ms), 10th percentile 0.150 (static files up to
+  12x faster). 45 of 286 files slower, by 4% on average and 15% at most (`pr_1763`,
+  `issue_1854`: small, every drawing animated, so each frame pays the path copy and finds
+  nothing). First frame median 1.019. Kept. Pixels: golden fixtures pass, corpus scores
+  identical to 4 decimals (245 of 267); tests/alloc.rs passes; render fuzz 60 s clean. First
+  frames allocate more (corpus: 60,247 allocations, 92.1 MB, from 33,361 and 61.8 MB): each
+  slot's path copy and coverage.
+- 2026-12-27, B1's pool caching: not built; the A2 profile caps it at about 1.25% (RD7).
 - 2026-12-27, before this plan (M5.8): fills and strokes that cannot change a pixel are culled,
   and the stroker's tolerance is floored. Kept for robustness, not speed: a fuzz input went from
   3.6 s to 18 ms for five frames; golden scores identical; fixtures unchanged (no fixture has
