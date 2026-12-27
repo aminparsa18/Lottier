@@ -98,7 +98,8 @@ xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compar
                         out/golden/; --corpus in src/golden_corpus.rs: D27's exit over the corpus,
                         exceptions in tests/golden/corpus.toml, refs in corpus/cache/golden/) with our own FLIP (src/flip.rs, checked against NVIDIA's values
                         on xtask/tests/flip/)
-tools/golden/           Node + Playwright + lottie-web 5.13.0 (render.mjs) for `golden --update` only
+tools/golden/           Node + Playwright + lottie-web 5.13.0 (render.mjs) for `golden --update` only;
+                        records lottie-web's errors, including those it catches itself while rendering (D35)
 tools/parse-compare/    timing programs for bench-compare (Lottier, rlottie, tlottie) and the heap
                         allocation counter (alloc-count.c, macOS), built by the xtask outside the
                         workspace into target/bench-compare/
