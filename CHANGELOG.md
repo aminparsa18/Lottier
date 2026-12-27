@@ -7,6 +7,8 @@ All notable changes to Lottier's public API are recorded here. The format follow
 ## Unreleased
 
 ### Added
+- `lottier-raster`: `Spans::copy_from(other)`, a copy that reuses the buffers it has (no
+  allocation once they are large enough).
 - `lottier-format`: `Composition::exact_width` and `exact_height`, the canvas size as written.
   The spec makes `w` and `h` integers, but some files hold fractions; `width` and `height` are
   still the size rounded down.

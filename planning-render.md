@@ -192,7 +192,8 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   **✅ Done** (2026-12-27): steady frame per-file median new/old **0.847** (95% 0.756-0.938,
   every round agrees), total 0.782; plain shapes 0.647, gradients 0.742, repeaters 0.841,
   trims 0.885, masks 0.892, mattes and precomps 0.918. First frame 1.019 (the path copy on a
-  miss). Masks, clips and matte sources' own rasterizing are not cached yet.
+  miss). Extended to masks and clips (RD8): masked files 0.737, precomps 0.869, total 0.749.
+  Matte sources were drawings already.
 - **B3.** Repeater copies share their first copy's path with a transform per copy, instead of a
   transformed path copy each.
 - **B4.** Individual trims: measure each shape once per frame (keep the lengths from the total
@@ -255,6 +256,15 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   sizes, so a second pass of an animation allocated (tests/alloc.rs). By position, each slot's
   buffers grow to the largest drawing it sees; a layer coming or going costs the drawings
   after it one frame. Kept coverage is capped at 8 MiB per player.
+- **RD8. Masks and clips are kept too, clips by stamp** (decided by the owner 2026-12-27). The
+  `n`-th masked layer keeps its combined mask coverage, keyed by every mask's fields and path
+  and the size. The `n`-th clip (the viewport's first) keeps its coverage after the clip around
+  it, keyed by path, transform, size and that clip's **stamp**; every clip has a stamp that
+  changes whenever its coverage does, so what depends on a clip compares a number, not
+  coverage. A kept drawing also keeps its coverage cut by its clip, with the clip's stamp,
+  saving the `Spans::combine` per clipped drawing. One 8 MiB budget over all three. Clips stay
+  in their per-depth buffers and the cache copies coverage in and out (`Spans::copy_from`), so
+  every entry can give its memory back past the cap.
 
 ## Open decisions
 
@@ -280,6 +290,15 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   identical to 4 decimals (245 of 267); tests/alloc.rs passes; render fuzz 60 s clean. First
   frames allocate more (corpus: 60,247 allocations, 92.1 MB, from 33,361 and 61.8 MB): each
   slot's path copy and coverage.
+- 2026-12-27, B2 for masks and clips (RD8). `bench-compare --render --ab main`
+  (out/bench-compare/20261227-170110, load 2.5-2.9): total **0.749** (0.661-0.838; 236.6 →
+  177.3 ms), per-file median 0.985 (0.931-1.040, within noise: most files have neither); by
+  feature masks 0.737, precomps 0.869, trims 0.936, the rest 0.99-1.0. 94 files slower in that
+  run (at most 16%); the 20 worst measured again, 5 rounds: median 0.999 (0.973-1.026), so
+  noise, except `issue_1687`, `issue_1523` and `issue_2066` (2 ms), 10-14% slower in both runs,
+  not looked into yet. Kept: the slower files add 2.7 ms over the corpus, the faster save
+  62 ms. Pixels: golden fixtures pass, corpus scores identical; tests/alloc.rs passes; render
+  fuzz 60 s clean. First frames: 67,354 allocations, 101.4 MB (from 60,247, 92.1 MB).
 - 2026-12-27, B1's pool caching: not built; the A2 profile caps it at about 1.25% (RD7).
 - 2026-12-27, before this plan (M5.8): fills and strokes that cannot change a pixel are culled,
   and the stroker's tolerance is floored. Kept for robustness, not speed: a fuzz input went from

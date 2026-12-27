@@ -20,9 +20,9 @@
 //!   the layer it mattes;
 //! - blend modes other than normal, multiply and screen draw as normal (§4: the others are
 //!   after v1; the `FeatureReport` lists them);
-//! - the `n`-th fill or stroke keeps its coverage for the next frame's `n`-th, which reuses it
-//!   when it is exactly the same path, transform and rule or style (`cache`, planning-render.md
-//!   RD7).
+//! - the `n`-th fill or stroke, clip and masked layer keep their coverage (a drawing also its
+//!   clipped coverage) for the next frame's `n`-th, which reuses it when made from exactly the
+//!   same (`cache`, planning-render.md RD7, RD8).
 
 mod cache;
 
@@ -36,7 +36,7 @@ use lottier_raster::{
     Spans, Surface,
 };
 
-use cache::{CoverageCache, Kind, Lookup};
+use cache::{Budget, Clip, Clips, Draws, Kind, MaskKey, Masks};
 
 use crate::scene::display::{
     Command, DisplayList, GradientStops, LayerMask, Mask, MaskMode as SceneMaskMode,
@@ -60,6 +60,8 @@ struct ClipLevel {
     spans: Option<usize>,
     /// Bounds of what it lets through, in surface pixels.
     rect: Rect,
+    /// Changes whenever its coverage does (`cache`); 0 when nothing is clipped.
+    stamp: u64,
 }
 
 /// Buffers for building a layer's mask coverage.
@@ -93,8 +95,6 @@ pub(crate) struct RasterBackend {
     clip_tmp: Spans,
     /// The viewport's clip rectangle as a path.
     clip_path: Path,
-    /// A drawing's coverage times the clip.
-    clipped: Spans,
     stroker: Stroker,
     /// A stroke's outline.
     outline: Path,
@@ -106,8 +106,11 @@ pub(crate) struct RasterBackend {
     color_stops: Vec<ColorStop>,
     opacity_stops: Vec<OpacityStop>,
     masks: MaskBuffers,
-    /// Coverage kept from the last frame.
-    cache: CoverageCache,
+    /// Coverage kept from the last frame: drawings, clips and masks, under one budget.
+    draws: Draws,
+    clip_cache: Clips,
+    mask_cache: Masks,
+    budget: Budget,
 }
 
 impl RasterBackend {
@@ -121,7 +124,6 @@ impl RasterBackend {
             clip_stack,
             clip_tmp,
             clip_path,
-            clipped,
             stroker,
             outline,
             layers,
@@ -130,7 +132,10 @@ impl RasterBackend {
             color_stops,
             opacity_stops,
             masks,
-            cache,
+            draws,
+            clip_cache,
+            mask_cache,
+            budget,
         } = self;
         raster.set_tolerance(DEFAULT_TOLERANCE);
         let surface_rect = Rect::new(0.0, 0.0, w as f32, h as f32);
@@ -144,6 +149,7 @@ impl RasterBackend {
             clip_stack.push(ClipLevel {
                 spans: None,
                 rect: clip_rect,
+                stamp: 0,
             });
         } else {
             if clips.is_empty() {
@@ -151,20 +157,27 @@ impl RasterBackend {
             }
             clip_path.clear();
             rect_path(clip_path, clip_rect);
+            let mut stamp = 0;
             if let Some(c) = clips.first_mut() {
-                raster.fill(clip_path, &Affine::IDENTITY, FillRule::NonZero, w, h, c);
+                // Clip slot 0 is the viewport's.
+                let id = Affine::IDENTITY;
+                stamp = clip_cache.clip(budget, 0, clip_path, &id, w, h, 0, c, |c| {
+                    raster.fill(clip_path, &id, FillRule::NonZero, w, h, c);
+                });
             }
             clip_stack.push(ClipLevel {
                 spans: Some(0),
                 rect: clip_rect,
+                stamp,
             });
         }
 
         let mut canvas = Canvas::new(surface, layers);
         pushed.clear();
         let mut gradient = 0_usize;
-        // The cache slot of the next fill or stroke.
-        let mut slot = 0_usize;
+        // The cache slots of the next fill or stroke, clip (after the viewport's) and masked
+        // layer.
+        let (mut slot, mut clip_slot, mut mask_slot) = (0_usize, 1_usize, 0_usize);
         for (i, command) in list.commands.iter().enumerate() {
             match *command {
                 Command::Fill {
@@ -197,22 +210,13 @@ impl RasterBackend {
                     ) else {
                         continue;
                     };
-                    let kind = Kind::Fill(rule);
-                    let (cov, miss) = match cache.get(this, kind, &transform, w, h, p) {
-                        Lookup::Hit(s) => (s, false),
-                        Lookup::Miss(s) => {
-                            raster.fill(p, &transform, rule, w, h, s);
-                            (&*s, true)
-                        }
-                    };
-                    let clip = clip_stack
-                        .last()
-                        .and_then(|l| l.spans)
-                        .and_then(|k| clips.get(k));
-                    paint_spans(&mut canvas, cov, clip, clipped, &paint, opacity, w, h);
-                    if miss {
-                        cache.done(this);
-                    }
+                    let clip = current_clip(clip_stack, clips);
+                    let cov =
+                        draws.coverage(this, Kind::Fill(rule), &transform, w, h, p, clip, |s| {
+                            raster.fill(p, &transform, rule, w, h, s)
+                        });
+                    canvas.fill(cov, &paint, opacity);
+                    draws.done(this, budget);
                 }
                 Command::Stroke {
                     path,
@@ -251,34 +255,28 @@ impl RasterBackend {
                         continue;
                     };
                     // The tolerance comes from the transform, which is part of the key.
-                    let kind = Kind::Stroke(style);
-                    let (cov, miss) = match cache.get(this, kind, &transform, w, h, p) {
-                        Lookup::Hit(s) => (s, false),
-                        Lookup::Miss(s) => {
+                    let clip = current_clip(clip_stack, clips);
+                    let cov =
+                        draws.coverage(this, Kind::Stroke(style), &transform, w, h, p, clip, |s| {
                             outline.clear();
                             stroker.stroke(p, &style, DEFAULT_TOLERANCE / stretch, outline);
                             raster.fill(outline, &transform, FillRule::NonZero, w, h, s);
-                            (&*s, true)
-                        }
-                    };
-                    let clip = clip_stack
-                        .last()
-                        .and_then(|l| l.spans)
-                        .and_then(|k| clips.get(k));
-                    paint_spans(&mut canvas, cov, clip, clipped, &paint, opacity, w, h);
-                    if miss {
-                        cache.done(this);
-                    }
+                        });
+                    canvas.fill(cov, &paint, opacity);
+                    draws.done(this, budget);
                 }
                 Command::PushClip { path, transform } => {
                     let Some(&top) = clip_stack.last() else {
                         continue;
                     };
+                    let this = clip_slot;
+                    clip_slot += 1;
                     let Some(p) = list.path(path) else { continue };
                     let level = push_clip(
                         raster,
                         clips,
                         clip_tmp,
+                        (clip_cache, budget, this),
                         top,
                         clip_stack.len(),
                         p,
@@ -334,8 +332,31 @@ impl RasterBackend {
                         }) => (opacity, blend, mask),
                         _ => (1.0, LottieBlend::Normal, None),
                     };
-                    let mask =
-                        mask.map(|m| build_mask(list, m, raster, stroker, outline, masks, w, h));
+                    let paths = |k: u32| list.path(k);
+                    let key = mask.map(|m| {
+                        let this = mask_slot;
+                        mask_slot += 1;
+                        let key = MaskKey {
+                            full: m.full,
+                            masks: list.layer_masks(m),
+                            path: &paths,
+                            width: w,
+                            height: h,
+                        };
+                        (m, this, key)
+                    });
+                    let kept = key.is_some_and(|(m, this, key)| {
+                        mask_cache.get(this, key).is_some() || {
+                            let made = build_mask(list, m, raster, stroker, outline, masks, w, h);
+                            mask_cache.store(budget, this, key, made)
+                        }
+                    });
+                    let mask = match key {
+                        Some((_, this, _)) if kept => mask_cache.spans(this),
+                        // Past the cap: the coverage just built, in `masks`.
+                        Some((m, _, _)) => Some(built_mask(masks, list.layer_masks(m).len())),
+                        None => None,
+                    };
                     // Cannot fail: a layer is open.
                     let _ = canvas.pop_layer(opacity, blend_mode(blend), mask);
                 }
@@ -345,25 +366,14 @@ impl RasterBackend {
     }
 }
 
-/// Paints `spans` (times the clip when there is one) with `paint`.
-#[allow(clippy::too_many_arguments)]
-fn paint_spans(
-    canvas: &mut Canvas<'_, '_>,
-    spans: &Spans,
-    clip: Option<&Spans>,
-    clipped: &mut Spans,
-    paint: &Paint<'_>,
-    opacity: f32,
-    w: u32,
-    h: u32,
-) {
-    match clip {
-        Some(clip) => {
-            spans.combine(clip, MaskOp::new(MaskMode::Intersect), w, h, clipped);
-            canvas.fill(clipped, paint, opacity);
-        }
-        None => canvas.fill(spans, paint, opacity),
-    }
+/// The innermost clip, when it clips anything.
+fn current_clip<'c>(stack: &[ClipLevel], clips: &'c [Spans]) -> Option<Clip<'c>> {
+    let level = stack.last()?;
+    let spans = clips.get(level.spans?)?;
+    Some(Clip {
+        spans,
+        stamp: level.stamp,
+    })
 }
 
 /// The clip level for `path` mapped by `m` inside `top`, which is at stack position `k - 1`.
@@ -376,6 +386,7 @@ fn push_clip(
     raster: &mut Rasterizer,
     clips: &mut Vec<Spans>,
     tmp: &mut Spans,
+    (cache, budget, slot): (&mut Clips, &mut Budget, usize),
     top: ClipLevel,
     k: usize,
     path: &Path,
@@ -409,16 +420,29 @@ fn push_clip(
     let Some(out) = upper.first_mut() else {
         return top;
     };
-    match top.spans.and_then(|j| lower.get(j)) {
-        None => raster.fill(path, &m, FillRule::NonZero, w, h, out),
-        Some(parent) => {
-            raster.fill(path, &m, FillRule::NonZero, w, h, tmp);
-            tmp.combine(parent, MaskOp::new(MaskMode::Intersect), w, h, out);
-        }
-    }
+    let parent = top.spans.and_then(|j| lower.get(j));
+    let parent_stamp = if parent.is_some() { top.stamp } else { 0 };
+    let stamp = cache.clip(
+        budget,
+        slot,
+        path,
+        &m,
+        w,
+        h,
+        parent_stamp,
+        out,
+        |out| match parent {
+            None => raster.fill(path, &m, FillRule::NonZero, w, h, out),
+            Some(parent) => {
+                raster.fill(path, &m, FillRule::NonZero, w, h, tmp);
+                tmp.combine(parent, MaskOp::new(MaskMode::Intersect), w, h, out);
+            }
+        },
+    );
     ClipLevel {
         spans: Some(k),
         rect,
+        stamp,
     }
 }
 
@@ -695,6 +719,12 @@ fn build_mask<'b>(
     } else {
         a1
     }
+}
+
+/// The coverage [`build_mask`] last built over `items` masks.
+fn built_mask(bufs: &MaskBuffers, items: usize) -> &Spans {
+    let [a0, a1] = &bufs.acc;
+    if items.is_multiple_of(2) { a0 } else { a1 }
 }
 
 /// The `PushLayer` that the `PopLayer` at `pop` closes.
