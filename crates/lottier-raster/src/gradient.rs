@@ -110,6 +110,16 @@ pub(crate) fn table_index(t: f32) -> usize {
     }
 }
 
+/// [`table_index`] without a branch: clamped as a float, then truncated (NaN, which `clamp`
+/// keeps, `as` turns into 0), so a loop computing it for many pixels vectorizes. The same index
+/// for every `t`; slower where the branch is well predicted (most pixels on one side of the
+/// gradient), so only used where the vectorized work is heavy (radial: a square root a pixel).
+#[inline]
+pub(crate) fn table_index_branchless(t: f32) -> usize {
+    let max = (TABLE_SIZE - 1) as f32;
+    (t * max + 0.5).clamp(0.0, max) as usize
+}
+
 /// `v` clamped to [0, 1], NaN as 0.
 fn unit(v: f32) -> f32 {
     if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) }
@@ -341,6 +351,42 @@ fn finite(p: Point) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_index_branchless_equals_table_index() {
+        let old = table_index;
+        let table_index = table_index_branchless;
+        let special = [
+            f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            0.0,
+            -0.0,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            1.0,
+            f32::MAX,
+            f32::MIN,
+        ];
+        for t in special {
+            assert_eq!(table_index(t), old(t), "{t}");
+        }
+        // Every float from -2 to 2 in steps finer than an entry, and around each boundary.
+        for i in -2_000_000..=2_000_000 {
+            let t = i as f32 / 1_000_000.0;
+            assert_eq!(table_index(t), old(t), "{t}");
+        }
+        for k in 0..TABLE_SIZE {
+            let edge = (k as f32 + 0.5) / (TABLE_SIZE - 1) as f32;
+            for t in [
+                edge,
+                f32::from_bits(edge.to_bits() - 1),
+                f32::from_bits(edge.to_bits() + 1),
+            ] {
+                assert_eq!(table_index(t), old(t), "{t}");
+            }
+        }
+    }
 
     fn cs(offset: f32, r: f32, g: f32, b: f32) -> ColorStop {
         ColorStop {

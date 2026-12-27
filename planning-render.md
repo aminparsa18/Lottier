@@ -244,6 +244,15 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
     10%): every cell between a shape's edges was summed, cleared and pushed one pixel at a
     time. Bit-identical (a test checks it against the old loop on 2,000 random rows). Fill
     benches 1.8-4.8x faster; corpus steady frame 0.911 per file, first frame 0.774 (§6).
+  - **D1b. ✅ Done** (2026-12-27): gradient painting (`fill_table_row`), the weakest bucket in
+    the three-way comparison (1.63x rlottie). Translucent full-coverage spans look their colours
+    up 64 at a time and blend them with the SIMD source-over (`simd::blend_over_full`);
+    radial ones compute their positions in a loop the compiler vectorizes (square roots
+    included) with a branch-free `table_index`; on linear and constant gradients, a span whose
+    table entries are all transparent (checked from a prefix count, exact because the position
+    is monotonic along a row) is skipped. Opaque linear gradients keep the per-pixel loop: the
+    branch-free index and the chunks made them slower. Bit-identical (a test against the old
+    loop). Translucent 2.2x, radial 1.25x; gradient files total 0.756 (§6).
 - **D2.** The `parallel` feature (§3.7): bands of one frame in parallel, if A1 shows frames long
   enough to gain.
 
@@ -351,6 +360,18 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-27, D1b (gradient painting): **kept**. Divan, fastest of 2 rounds, old/new at
+  256 / 512 px: opaque linear 161.4 / 621 µs and 163.6 / 626.5 µs (level); translucent linear
+  340.4 / 1341 µs and 156 / 597.5 µs (new bench `paint_linear_gradient_translucent`); radial
+  338.3 / 1321 µs and 272 / 1047 µs. Tried on the way: a branch-free `table_index` everywhere
+  and chunks for every full-coverage span made `issue_1895` 1.9x slower (its gradient is drawn
+  but transparent on screen: the old branch returned index 0 at once, and the chunks did the
+  work to throw it away) and opaque linear 4-8% slower; kept only where they win, and the
+  transparent-span skip added, which makes `issue_1895` 2.1x faster instead. `bench-compare
+  --render --ab main` on the 35 gradient files (5 rounds, load 5.7-6.4): total **0.756**
+  (0.668-0.844), per-file median 1.006 (within noise: most paint small gradients);
+  `issue_1895` 0.470, `issue_1887` 0.473, `issue_1854` 0.514, `skottie-gradient-opacity`
+  0.522; at most `ripple_loading_animation` 1.138. Golden fixtures and corpus identical.
 - 2026-12-27, three-way after B2, C4 and D1a: §2 (no change to rendering).
 - 2026-12-27, D1a (runs of empty cells in `emit_row`): **kept**. `cargo bench -p lottier-raster
   --bench raster -- fill_`, old/new fastest over 2 rounds: ellipse 64 px 9.76 / 5.41 µs,
