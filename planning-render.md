@@ -253,6 +253,13 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
     is monotonic along a row) is skipped. Opaque linear gradients keep the per-pixel loop: the
     branch-free index and the chunks made them slower. Bit-identical (a test against the old
     loop). Translucent 2.2x, radial 1.25x; gradient files total 0.756 (§6).
+  - **D1c. ✅ Done** (2026-12-27): solid painting looked at, nothing to gain cheaply; clearing
+    skipped under a full opaque first drawing. Of solid painting's pixels 92% are opaque fills
+    (already a memory fill); the rest of its 9.9% is per-span overhead on single-pixel edge
+    spans (§6). Clearing a 512 px surface costs 26 µs, near memory speed; a frame whose first
+    drawing is a solid rectangle at full opacity over every pixel (after clips that hold the
+    surface) now skips it: about 11% of corpus frames, up to 1.6x on those files, within
+    noise over the corpus (§6).
 - **D2.** The `parallel` feature (§3.7): bands of one frame in parallel, if A1 shows frames long
   enough to gain.
 
@@ -360,6 +367,22 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-27, D1c, solid painting: **nothing kept**. One pass over the typical files: opaque
+  full-coverage spans 1.25 M (124 M pixels, average 99), partial-coverage spans 4.64 M (5.2 M
+  pixels, 99.5% one pixel long), translucent full-coverage 0.10 M (11 M pixels). Working out
+  the colour-and-coverage terms once per span (so a loop over a long partial span could
+  vectorize) measured no change on `paint_opaque` / `paint_translucent` and cannot help spans
+  of one pixel: reverted. Left: per-span overhead of edge pixels (a different span layout, or
+  overdraw culling for the opaque fills; neither started).
+- 2026-12-27, D1c, clearing skipped under a full opaque first drawing: **kept** (the owner's
+  call: exact and simple, a clear gain where it applies). New bench `clear_surface`: 512 px
+  26.4 µs, 1024 px 110.8 µs. About 11% of corpus frames (307 of ~2,700) start with such a
+  fill. `bench-compare --render --ab main` (out/bench-compare/20261227-185403, load 5.9-8.0):
+  per-file median 0.995 (0.984-1.006), total 0.977, within noise; on the files it applies to,
+  13 below 0.9: `loading_dots_2` 0.614, `skottie-phonehub-generic-error` 0.779,
+  `vcTransition2` 0.787, `skottie-auto-orient-2` 0.818. Pixel test: a frame rendered over
+  garbage equals one over zeros, and a background a pixel short still clears the rest.
+  Golden fixtures and corpus identical.
 - 2026-12-27, D1b (gradient painting): **kept**. Divan, fastest of 2 rounds, old/new at
   256 / 512 px: opaque linear 161.4 / 621 µs and 163.6 / 626.5 µs (level); translucent linear
   340.4 / 1341 µs and 156 / 597.5 µs (new bench `paint_linear_gradient_translucent`); radial

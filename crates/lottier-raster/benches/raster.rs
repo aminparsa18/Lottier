@@ -122,6 +122,20 @@ fn bench_paint_with(bencher: Bencher, size: u32, paint: &Paint<'_>) {
         });
 }
 
+/// Clearing a whole surface to transparent, as every frame starts (planning-render.md D1).
+#[divan::bench(args = SIZES)]
+fn clear_surface(bencher: Bencher, size: u32) {
+    let stride = size as usize * 4;
+    let mut buf = vec![7_u8; stride * size as usize];
+    bencher
+        .counter(ItemsCount::new(size as usize * size as usize))
+        .bench_local(|| {
+            let mut surface =
+                Surface::new(&mut buf, size, size, stride, PixelFormat::Rgba8Premul).unwrap();
+            surface.clear(divan::black_box(Color::TRANSPARENT));
+        });
+}
+
 #[divan::bench(args = SIZES)]
 fn paint_opaque(bencher: Bencher, size: u32) {
     bench_paint(bencher, size, Color::new(0.9, 0.3, 0.2, 1.0));
