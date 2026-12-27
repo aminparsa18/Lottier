@@ -9,7 +9,7 @@
 //!
 //! The channel order does not matter here: the paint colour is given in the surface's order.
 
-use crate::gradient::{self, Shader, TABLE_SIZE, table_index};
+use crate::gradient::{self, Shader, TABLE_SIZE, table_index, table_index_branchless};
 use crate::paint::Premul;
 use crate::simd;
 use crate::spans::Span;
@@ -103,7 +103,9 @@ pub(crate) fn blend_layer_run(dst: &mut [[u8; 4]], src: &[[u8; 4]], f: u8, mode:
 }
 
 /// Paints through `spans` (one row, `y`) into `row`, each pixel's colour looked up in `table`
-/// (premultiplied, in the surface's order) at the position `shader` gives.
+/// (premultiplied, in the surface's order) at the position `shader` gives. `opaque`: every entry
+/// of `table` has alpha 255.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn fill_table_row(
     row: &mut [u8],
     x0: u32,
@@ -111,13 +113,41 @@ pub(crate) fn fill_table_row(
     y: u32,
     shader: &Shader,
     table: &[[u8; 4]; TABLE_SIZE],
+    opaque: bool,
+    chunk: &mut GradientChunk,
 ) {
-    // One loop per kind of shader, so the choice is made once per row, not per pixel.
+    // One loop per kind of shader, so the choice is made once per row, not per pixel. Opaque
+    // linear gradients stay pixel by pixel (their position costs a multiply-add, and
+    // `table_index`'s branch is mostly predicted right); radial ones are worked a chunk at a
+    // time, their positions in a loop the compiler vectorizes.
     match *shader {
-        Shader::Constant(t) => fill_table_row_with(row, x0, spans, table, |_| t),
+        Shader::Constant(t) => {
+            fill_table_row_with(
+                row,
+                x0,
+                spans,
+                table,
+                opaque,
+                false,
+                chunk,
+                |_| t,
+                table_index,
+            );
+        }
         Shader::Linear { ax, ay, c } => {
             let row_c = ay * (y as f32 + 0.5) + c;
-            fill_table_row_with(row, x0, spans, table, |x| ax * (x as f32 + 0.5) + row_c);
+            let t_at = |x: u32| ax * (x as f32 + 0.5) + row_c;
+            fill_table_row_with(
+                row,
+                x0,
+                spans,
+                table,
+                opaque,
+                false,
+                chunk,
+                t_at,
+                table_index,
+            );
         }
         Shader::Radial {
             inv,
@@ -127,31 +157,139 @@ pub(crate) fn fill_table_row(
             k,
         } => {
             let py = y as f32 + 0.5;
-            fill_table_row_with(row, x0, spans, table, |x| {
-                gradient::radial_t(inv, focal, f, c, k, x as f32 + 0.5, py)
-            });
+            let t_at = |x: u32| gradient::radial_t(inv, focal, f, c, k, x as f32 + 0.5, py);
+            let index = table_index_branchless;
+            fill_table_row_with(row, x0, spans, table, opaque, true, chunk, t_at, index);
         }
     }
 }
 
+/// Pixels whose colours are looked up at once before they are blended together.
+const CHUNK: usize = 64;
+
+/// What a gradient fill works with besides the pixels, made once per fill: buffers for a chunk
+/// of pixels (zeroing them per row would cost more than a short row's pixels), and how many of
+/// the table's entries before each index are transparent.
+pub(crate) struct GradientChunk {
+    index: [u32; CHUNK],
+    colors: [[u8; 4]; CHUNK],
+    /// `clear[i]`: transparent entries among the first `i`.
+    clear: [u16; TABLE_SIZE + 1],
+}
+
+impl GradientChunk {
+    pub(crate) fn new(table: &[[u8; 4]; TABLE_SIZE]) -> Self {
+        let mut clear = [0_u16; TABLE_SIZE + 1];
+        let mut n = 0;
+        for (c, e) in clear.iter_mut().skip(1).zip(table) {
+            n += u16::from(e[3] == 0);
+            *c = n;
+        }
+        Self {
+            index: [0; CHUNK],
+            colors: [[0; 4]; CHUNK],
+            clear,
+        }
+    }
+
+    /// Whether every entry from `a` to `b` (inclusive, either order) is transparent.
+    fn all_clear(&self, a: usize, b: usize) -> bool {
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        match (self.clear.get(lo), self.clear.get(hi + 1)) {
+            (Some(&x), Some(&y)) => usize::from(y - x) == hi + 1 - lo,
+            _ => false,
+        }
+    }
+}
+
+/// Full-coverage spans shorter than this are painted pixel by pixel: chunking them costs more
+/// than it saves.
+const SHORT: usize = 16;
+
 #[inline(always)]
+#[allow(clippy::too_many_arguments)]
 fn fill_table_row_with(
     row: &mut [u8],
     x0: u32,
     spans: &[Span],
     table: &[[u8; 4]; TABLE_SIZE],
+    opaque: bool,
+    vectorize: bool,
+    scratch: &mut GradientChunk,
     t_at: impl Fn(u32) -> f32,
+    table_index: impl Fn(f32) -> usize,
 ) {
+    let color = |x: u32| table.get(table_index(t_at(x))).copied().unwrap_or_default();
+    // Linear and constant positions move one way along a row (`vectorize` is for radial ones,
+    // which do not), and rounding keeps `t_at` monotonic in x: a span's pixels use only the
+    // table entries between those of its two ends. When all of those are transparent the span
+    // changes nothing. Not checked for a table with no transparent entry.
+    let monotone = !vectorize && scratch.clear.last().is_some_and(|&n| n > 0);
+    let clear_span = |chunk: &GradientChunk, first: u32, len: usize| {
+        let last = first + len.saturating_sub(1) as u32;
+        monotone && chunk.all_clear(table_index(t_at(first)), table_index(t_at(last)))
+    };
     for span in spans {
         let Some((first, px)) = span_pixels(row, x0, span) else {
             continue;
         };
-        for (x, p) in (first..).zip(px) {
-            let color = table.get(table_index(t_at(x))).copied().unwrap_or_default();
-            if span.coverage == 255 && color[3] == 255 {
-                *p = color;
-            } else if color[3] != 0 {
-                blend_pixel(p, Premul(color), span.coverage);
+        if clear_span(scratch, first, px.len()) {
+            continue;
+        }
+        let GradientChunk {
+            index, colors: buf, ..
+        } = &mut *scratch;
+        if span.coverage != 255 || px.len() < SHORT || (opaque && !vectorize) {
+            for (x, p) in (first..).zip(px) {
+                let c = color(x);
+                if span.coverage == 255 && c[3] == 255 {
+                    *p = c;
+                } else if c[3] != 0 {
+                    blend_pixel(p, Premul(c), span.coverage);
+                }
+            }
+            continue;
+        }
+        // Full coverage, a chunk at a time: the table positions first (a loop over the chunk
+        // with no lookup in it, which the compiler can vectorize, square roots included), then
+        // the colours, then a copy when every colour is opaque, or else the SIMD source-over
+        // (equal to `blend_pixel` at full coverage, which also leaves a pixel under a
+        // transparent colour as it was).
+        let mut x = first;
+        for chunk in px.chunks_mut(CHUNK) {
+            let n = chunk.len();
+            let src = buf.get_mut(..n).unwrap_or_default();
+            if vectorize {
+                // The positions first, in a loop the compiler vectorizes, then the colours.
+                let idx = index.get_mut(..n).unwrap_or_default();
+                for (k, i) in idx.iter_mut().enumerate() {
+                    *i = table_index(t_at(x + k as u32)) as u32;
+                }
+                for (c, &i) in src.iter_mut().zip(idx.iter()) {
+                    *c = table.get(i as usize).copied().unwrap_or_default();
+                }
+            } else {
+                for (k, c) in src.iter_mut().enumerate() {
+                    *c = color(x + k as u32);
+                }
+            }
+            x += n as u32;
+            if opaque {
+                chunk.copy_from_slice(src);
+                continue;
+            }
+            // Whether any colour shows, and whether all are opaque: a chunk inside a
+            // transparent part of the gradient (a highlight's surroundings) changes nothing.
+            let (any, all) = src
+                .iter()
+                .fold((0_u8, 255_u8), |(any, all), c| (any | c[3], all & c[3]));
+            if any == 0 {
+                continue;
+            }
+            if all == 255 {
+                chunk.copy_from_slice(src);
+            } else {
+                simd::blend_over_full(chunk, src);
             }
         }
     }
@@ -211,6 +349,119 @@ pub(crate) fn luma(r: u8, g: u8, b: u8) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `fill_table_row` before colours were looked up and blended a chunk at a time (M6),
+    /// to check against.
+    fn fill_table_row_reference(
+        row: &mut [u8],
+        x0: u32,
+        spans: &[Span],
+        y: u32,
+        shader: &Shader,
+        table: &[[u8; 4]; TABLE_SIZE],
+    ) {
+        let t_at = |x: u32| match *shader {
+            Shader::Constant(t) => t,
+            Shader::Linear { ax, ay, c } => ax * (x as f32 + 0.5) + (ay * (y as f32 + 0.5) + c),
+            Shader::Radial {
+                inv,
+                focal,
+                f,
+                c,
+                k,
+            } => gradient::radial_t(inv, focal, f, c, k, x as f32 + 0.5, y as f32 + 0.5),
+        };
+        for span in spans {
+            let Some((first, px)) = span_pixels(row, x0, span) else {
+                continue;
+            };
+            for (x, p) in (first..).zip(px) {
+                let color = table.get(table_index(t_at(x))).copied().unwrap_or_default();
+                if span.coverage == 255 && color[3] == 255 {
+                    *p = color;
+                } else if color[3] != 0 {
+                    blend_pixel(p, Premul(color), span.coverage);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fill_table_row_equals_the_pixel_by_pixel_loop() {
+        let mut seed = 11_u32;
+        let mut next = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed >> 8
+        };
+        let shaders = [
+            Shader::Constant(0.4),
+            Shader::Linear {
+                ax: 0.013,
+                ay: -0.004,
+                c: 0.1,
+            },
+            // Right to left, across the table's ends.
+            Shader::Linear {
+                ax: -0.021,
+                ay: 0.002,
+                c: 1.4,
+            },
+            Shader::Radial {
+                inv: lottier_geom::Affine::translate(-60.0, -3.0),
+                focal: lottier_geom::Point::new(4.0, 1.0),
+                f: lottier_geom::Point::new(4.0, 1.0),
+                c: 17.0 - 3600.0,
+                k: 1.0 / (3600.0 - 17.0),
+            },
+        ];
+        for round in 0..300 {
+            // Opaque, translucent, with transparent entries here and there, and transparent
+            // over a whole stretch (a highlight).
+            let table: [[u8; 4]; TABLE_SIZE] = core::array::from_fn(|i| {
+                let a = match round % 4 {
+                    0 => 255,
+                    1 => 40 + (i % 200) as u8,
+                    2 => [0, 255, 128][i % 3],
+                    _ if (100..160).contains(&i) => 60 + (i % 190) as u8,
+                    _ => 0,
+                };
+                let c = |v: u32| (v % 256).min(a as u32) as u8;
+                [c(next()), c(next()), c(next()), a]
+            });
+            let opaque = table.iter().all(|c| c[3] == 255);
+            let x0 = next() % 30;
+            let width = 1 + next() % 200;
+            let mut spans = alloc::vec::Vec::new();
+            let mut x = next() % 40;
+            while x < x0 + width + 20 {
+                let len = 1 + next() % 90;
+                let coverage = if next() % 3 == 0 {
+                    (next() % 255) as u8 + 1
+                } else {
+                    255
+                };
+                spans.push(Span { x, len, coverage });
+                x += len + next() % 5;
+            }
+            let row: alloc::vec::Vec<u8> = (0..width * 4).map(|_| next() as u8).collect();
+            for shader in &shaders {
+                let y = next() % 100;
+                let (mut a, mut b) = (row.clone(), row.clone());
+                fill_table_row(
+                    &mut a,
+                    x0,
+                    &spans,
+                    y,
+                    shader,
+                    &table,
+                    opaque,
+                    &mut GradientChunk::new(&table),
+                );
+                fill_table_row_reference(&mut b, x0, &spans, y, shader, &table);
+                assert_eq!(a, b, "round {round}");
+            }
+        }
+    }
 
     #[test]
     fn layer_blends_equal_rounded_f64_formulas() {

@@ -14,7 +14,7 @@ use lottier_geom::{
 };
 use lottier_raster::{
     BlendMode, Canvas, Color, ColorStop, ColorTable, FillRule, Layers, LinearGradient, MaskMode,
-    MaskOp, MatteKind, Paint, PixelFormat, RadialGradient, Rasterizer, Spans, Surface,
+    MaskOp, MatteKind, OpacityStop, Paint, PixelFormat, RadialGradient, Rasterizer, Spans, Surface,
 };
 
 const SIZES: &[u32] = &[64, 256, 512, 1024];
@@ -159,6 +159,33 @@ fn paint_linear_gradient(bencher: Bencher, size: u32) {
 }
 
 /// A radial gradient with a highlight (R3): a square root per pixel.
+/// A linear gradient whose opacity runs from 100% to 30%: every pixel is blended.
+#[divan::bench(args = SIZES)]
+fn paint_linear_gradient_translucent(bencher: Bencher, size: u32) {
+    let stop = |offset, color| ColorStop { offset, color };
+    let table = ColorTable::new(
+        &[stop(0.0, [0.9, 0.1, 0.3]), stop(1.0, [0.4, 0.95, 0.0])],
+        &[
+            OpacityStop {
+                offset: 0.0,
+                opacity: 1.0,
+            },
+            OpacityStop {
+                offset: 1.0,
+                opacity: 0.3,
+            },
+        ],
+    );
+    let s = size as f32;
+    let paint = Paint::LinearGradient(LinearGradient {
+        table: &table,
+        start: Point::new(0.1 * s, 0.2 * s),
+        end: Point::new(0.9 * s, 0.7 * s),
+        transform: Affine::IDENTITY,
+    });
+    bench_paint_with(bencher, size, &paint);
+}
+
 #[divan::bench(args = SIZES)]
 fn paint_radial_gradient(bencher: Bencher, size: u32) {
     let table = table();
