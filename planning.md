@@ -1813,6 +1813,33 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
 - **M5.8. Fuzzing and the exit.** The parse-plus-render fuzz target (§5: a few frames of each
   input at a small size). Close the gaps the corpus report shows; each difference from lottie-web
   becomes a fix or a decision. Exit per D27; mark M5 done.
+  Landed, part 1 (the fuzz target):
+  - `fuzz/fuzz_targets/render.rs`: inputs as in `parse` (raw, or generated when the first
+    byte is ≥ 0x80), loaded with lower render-time limits (`render_options`: 500 repeater
+    copies, 5 000 precomposition instances, 1 000 star points, 5 000 dashes) and rendered at the
+    in-point, the middle, 3/4, half a frame before and past the end, at 40x32. Checks: every
+    pixel is valid premultiplied colour, and the first frame rendered again after the others
+    gives the same bytes. CI runs it for 60 s with the other two.
+  - Three 5-minute runs (about 600 inputs a second). The second found a timeout: a repeater of
+    87 copies whose scale compounds to about 10¹² under a 53-wide round-joined stroke, 3.6 s
+    for five frames. The backend outlines strokes in path space at `0.25 / stretch` (D25),
+    here 10⁻¹³, far below what f32 can hold at the path's coordinates; flattening caps each
+    curve at 1024 points, but each of those inner points got a round join of up to 1024 arc
+    points, 3.7 million points per outline. Fixes:
+    - `Stroker::stroke` uses at least 2⁻²⁰ times the outline's magnitude (largest coordinate
+      plus half the width) as its tolerance, which bounds a curve's inner joins to about 2 300
+      points. Ordinary strokes are far above it; golden scores are identical.
+    - The backend skips fills and strokes whose bounds miss the clip, or whose bounding
+      parallelogram covers under 1/1024 px² (no pixel can move a quarter of a level, so the
+      bytes are unchanged); a skipped gradient keeps its table slot.
+    The input now takes 18 ms; the third run (136 000 inputs, this one among them) was clean.
+  - Tests: `tolerance_is_floored_at_the_outline_precision` (lottier-geom: any tolerance below
+    the floor strokes as the floor does, bounded); `drawings_too_small_to_change_a_byte_…` and
+    `a_stroke_stretched_a_trillion_times_…` (`tests/render.rs`). Deliberate breaks fail them:
+    no floor; the area bound at a whole pixel; strokes culled without their reach. The
+    stretched-stroke test takes 0.5 s instead of 0 s without the floor, the same pixels: the
+    geometry test is the one that catches it. The case is also a seed
+    (`fuzz/seeds/render-stretched-stroke.json`).
 
 ### M6. Public API and performance
 - Final `Composition` / `Player` / `Surface` API, dynamic properties, dirty rectangles.

@@ -139,6 +139,73 @@ fn a_stroke_is_outlined_in_its_groups_space() {
     assert_eq!((alpha(32, 16), alpha(32, 17), alpha(32, 19)), (255, 255, 0));
 }
 
+/// A white rectangle of `w` x `h` centred at (`x`, `y`), filled or stroked `stroke` wide.
+fn small_rect(x: f32, y: f32, w: f32, h: f32, stroke: Option<f32>) -> String {
+    let paint = match stroke {
+        Some(sw) => format!(
+            r#"{{"ty":"st","c":{{"k":[1,1,1,1]}},"o":{{"k":100}},"w":{{"k":{sw}}},"lc":2,"lj":2}}"#
+        ),
+        None => r#"{"ty":"fl","c":{"k":[1,1,1,1]},"o":{"k":100}}"#.to_string(),
+    };
+    format!(
+        r#"{{"ty":"gr","it":[{{"ty":"rc","d":1,"p":{{"k":[{x},{y}]}},"s":{{"k":[{w},{h}]}},"r":{{"k":0}}}},{paint},{{"ty":"tr"}}]}}"#
+    )
+}
+
+#[test]
+fn drawings_too_small_to_change_a_byte_are_skipped_and_others_drawn() {
+    // A 0.1 x 0.1 px square inside pixel (10, 10) covers 1% of it: 2.55 levels, drawn as 3.
+    let tiny = comp(
+        64,
+        64,
+        &[shape_layer(&small_rect(10.5, 10.5, 0.1, 0.1, None), "")],
+    );
+    let got = render(&tiny);
+    assert_eq!(&got[(10 * N + 10) * 4..][..4], &[3, 3, 3, 3]);
+    assert_eq!(got.iter().filter(|&&b| b != 0).count(), 4);
+    // Below 1/1024 px² (here 0.02 x 0.02, 0.1 of a level) the backend skips the drawing, which
+    // is what rounding would have made of it: the bytes are those of an empty frame. So are
+    // those of drawings off the surface, filled or stroked (their outline's reach included).
+    let empty = render(&comp(64, 64, &[]));
+    for skipped in [
+        small_rect(20.5, 20.5, 0.02, 0.02, None),
+        small_rect(20.5, 20.5, 0.001, 30.0, None),
+        small_rect(-20.0, 30.0, 30.0, 30.0, None),
+        small_rect(-20.0, 30.0, 30.0, 30.0, Some(9.0)),
+        small_rect(20.0, 30.0, 1e8, 1e-9, Some(1e-9)),
+    ] {
+        let c = comp(64, 64, &[shape_layer(&skipped, "")]);
+        assert_eq!(render(&c), empty, "{skipped}");
+    }
+    // A stroke whose path is off the surface but whose outline reaches into it is drawn: a
+    // square ending at x = -1, 6 px wide, reaches x = 2.
+    let reaching = comp(
+        64,
+        64,
+        &[shape_layer(
+            &small_rect(-11.0, 30.0, 20.0, 20.0, Some(6.0)),
+            "",
+        )],
+    );
+    let got = render(&reaching);
+    assert_eq!(got[(30 * N + 1) * 4 + 3], 255);
+}
+
+#[test]
+fn a_stroke_stretched_a_trillion_times_has_a_bounded_outline() {
+    // Found by the `render` fuzz target (a repeater compounding its scale): a round-joined
+    // circle of radius 10, 53 wide, scaled 10¹² times. In path units the backend's tolerance
+    // is 0.25 / (2 · 10¹²), far below what the coordinates can hold; without the stroker's
+    // floor (2⁻²⁰ of the outline's size) each of the 1024 points flattening puts on each
+    // quarter of the circle got a 1024-point round join: 8 million points a frame. The circle's
+    // left edge is near x = 0 (to within f32's spacing at 10¹³) and its stroke 5 · 10¹³ px
+    // wide, so the surface is inside the stroke.
+    let circle = r#"{"ty":"gr","it":[{"ty":"el","d":1,"p":{"k":[0,0]},"s":{"k":[20,20]}},{"ty":"st","c":{"k":[1,1,1,1]},"o":{"k":100},"w":{"k":53},"lc":2,"lj":2},{"ty":"tr","p":{"k":[1.0e13,32]},"s":{"k":[1.0e14,1.0e14]}}]}"#;
+    let c = comp(64, 64, &[shape_layer(circle, "")]);
+    let got = render(&c);
+    assert!(got.as_chunks::<4>().0.iter().all(|p| *p == [255; 4]));
+}
+
 #[test]
 fn group_opacity_over_overlapping_fills_uses_a_layer() {
     // Red and blue squares overlapping in a group at 50%: the overlap shows blue at 50%, not

@@ -109,8 +109,10 @@ tests/golden/           manifest.toml (cases, thresholds), refs/ (lottie-web PNG
 corpus/manifest.toml    public animations pinned by commit + SHA-256; corpus/files/ committed (spec
                         samples), everything else downloaded into corpus/cache/ (gitignored)
 fuzz/                   cargo-fuzz targets parse (raw bytes, or a generated Lottie document when the
-                        first byte is >= 0x80: src/lottie_gen.rs) and parse_json (own workspace,
-                        nightly); seeds in fuzz/seeds; CI runs each for 60 s
+                        first byte is >= 0x80: src/lottie_gen.rs), parse_json, and render (parse,
+                        then five frames at 40x32: valid premultiplied pixels, a frame rendered again
+                        gives the same bytes; src/lib.rs render_and_check) (own workspace, nightly);
+                        seeds in fuzz/seeds; CI runs each for 60 s
 docs/benchmarks.md      parse speed and memory comparison with rlottie and tlottie (method, machine, numbers)
 docs/adr/               architecture decision records
 ```
@@ -139,7 +141,7 @@ cargo fmt --all
 cargo deny check                           # licences, advisories, sources (deny.toml)
 cargo build --target wasm32-unknown-unknown --no-default-features \
   -p lottier-geom -p lottier-format -p lottier-raster -p lottier   # proves the no_std build
-cd fuzz && cargo +nightly fuzz run parse corpus/parse ../tests/fixtures seeds   # or parse_json
+cd fuzz && cargo +nightly fuzz run parse corpus/parse ../tests/fixtures seeds   # or parse_json, render
 cargo xtask corpus                         # download + verify the corpus into corpus/cache/
 cargo xtask corpus --check                 # ...then parse every file: loads / rejections
 cargo bench -p lottier-format --bench parse  # divan parse speed (corpus needs the cache)

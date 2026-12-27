@@ -47,6 +47,70 @@ pub fn parse_and_check_offsets(data: &[u8]) {
     }
 }
 
+/// Surface size for [`render_and_check`]: small, and not square, so the viewport fit (D23)
+/// leaves margins.
+const RENDER_W: u32 = 40;
+const RENDER_H: u32 = 32;
+
+/// Limits for rendering: [`options`], with the render-time quantities (repeater copies,
+/// precomposition instances, dashes, star points) lowered so one input renders in milliseconds.
+pub fn render_options() -> LoadOptions {
+    let mut o = options();
+    o.max_precomp_instances = 5_000;
+    o.max_repeater_copies = 500;
+    o.max_polystar_points = 1_000;
+    o.max_dashes = 5_000;
+    o
+}
+
+/// Parses with [`render_options`] and renders a few frames: the in-point, the middle, 3/4 of the
+/// way (D27's frames), a fraction before the in-point and one past the end, into a small
+/// surface. Checks that every pixel is valid premultiplied colour (no channel above alpha) and
+/// that rendering the first frame again, after the others, gives the same bytes: a player's
+/// buffers carry nothing from one frame into the next.
+pub fn render_and_check(data: &[u8]) {
+    let Ok(comp) = lottier::Composition::from_slice_with(data, &render_options()) else {
+        return;
+    };
+    let (ip, n) = (comp.in_point(), comp.frame_count());
+    let frames = [ip, ip + n / 2.0, ip + n * 0.75, ip - 0.5, ip + n + 1.25];
+    let mut player = lottier::Player::new(comp);
+    let len = (RENDER_W * RENDER_H * 4) as usize;
+    let mut first = vec![0u8; len];
+    let mut pixels = vec![0u8; len];
+    for (i, &frame) in frames.iter().enumerate() {
+        let buf = if i == 0 { &mut first } else { &mut pixels };
+        render(&mut player, frame, buf);
+        check_premultiplied(buf, frame);
+    }
+    render(&mut player, frames[0], &mut pixels);
+    assert!(
+        first == pixels,
+        "frame {} differs when rendered again",
+        frames[0]
+    );
+}
+
+fn render(player: &mut lottier::Player, frame: f32, buf: &mut [u8]) {
+    let format = lottier::PixelFormat::Rgba8Premul;
+    // The surface fits its buffer by construction.
+    let mut surface = lottier::Surface::new(buf, RENDER_W, RENDER_H, RENDER_W as usize * 4, format)
+        .expect("surface fits its buffer");
+    player
+        .render(frame, &mut surface)
+        .expect("render of a loaded composition");
+}
+
+fn check_premultiplied(buf: &[u8], frame: f32) {
+    for (i, px) in buf.chunks_exact(4).enumerate() {
+        let a = px[3];
+        assert!(
+            px[0] <= a && px[1] <= a && px[2] <= a,
+            "frame {frame}: pixel {i} {px:?} has a channel above its alpha"
+        );
+    }
+}
+
 fn check(c: &Composition) {
     let n_layers = c.layers.len();
     let n_shapes = c.shapes.len() as u64;
@@ -63,10 +127,16 @@ fn check(c: &Composition) {
         assert!(l.time_stretch != 0.0 && l.time_stretch.is_finite());
         match &l.kind {
             LayerKind::Precomp { asset: Some(a), .. } => {
-                assert!(matches!(c.asset(*a).map(|a| &a.kind), Some(AssetKind::Precomp { .. })));
+                assert!(matches!(
+                    c.asset(*a).map(|a| &a.kind),
+                    Some(AssetKind::Precomp { .. })
+                ));
             }
             LayerKind::Image { asset: Some(a) } => {
-                assert!(matches!(c.asset(*a).map(|a| &a.kind), Some(AssetKind::Image { .. })));
+                assert!(matches!(
+                    c.asset(*a).map(|a| &a.kind),
+                    Some(AssetKind::Image { .. })
+                ));
             }
             LayerKind::Shape { shapes } => {
                 assert!(u64::from(shapes.start) + u64::from(shapes.len) <= n_shapes);
@@ -107,7 +177,11 @@ fn bezier(c: &Composition, b: &lottier_format::model::Bezier) {
     assert_eq!(p.vertices.len(), n);
     assert_eq!(p.in_tangents.len(), n);
     assert_eq!(p.out_tangents.len(), n);
-    assert!(p.vertices.iter().all(|v| v.x.is_finite() && v.y.is_finite()));
+    assert!(
+        p.vertices
+            .iter()
+            .all(|v| v.x.is_finite() && v.y.is_finite())
+    );
 }
 
 fn gradient(c: &Composition, g: &lottier_format::model::Gradient) {
