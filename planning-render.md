@@ -76,6 +76,25 @@ with all three (rlottie rejects 11, one by hanging; tlottie 8). Steady frame:
   times on those are not like for like.
 - Every §1 criterion fails; this is the baseline.
 
+**After B2, C4 and D1a** (2026-12-27 evening, main at 3ff7575, 3 rounds, load 2.2-2.8;
+out/bench-compare/20261227-174157), the same 271 files:
+
+| | steady total | steady median file | first frame total | first frame median |
+|---|---:|---:|---:|---:|
+| Lottier | 128.4 ms | 0.15 ms | 150.5 ms | 0.20 ms |
+| rlottie | 124.2 ms | 0.14 ms | 106.5 ms | 0.16 ms |
+| tlottie | 37.4 ms | 0.05 ms | 108.2 ms | 0.18 ms |
+
+- Per file, steady: Lottier/rlottie median **1.104** (1.012-1.195; from 3.53), total 1.034
+  (0.660-1.408: even); Lottier/tlottie median **2.363** (2.070-2.656; from 7.08), total 3.43.
+  First frame: 1.20 against rlottie, 1.07 against tlottie.
+- By feature, against rlottie / tlottie: plain shapes 1.02 / 1.97, **gradients 1.63 / 6.34**,
+  masks 1.22 / 1.77, mattes 0.68 / 2.11 (faster than rlottie), trims 1.27 / 2.64, repeaters
+  1.10 / 2.11, precomps 1.21 / 2.67.
+- Worst files against the faster reference are gradient files: `issue_1887` 61x,
+  `skottie-gradient-opacity` 47x, `gradient.json` 31x. Gradient painting is the next cost.
+- Every §1 criterion still fails, the rlottie ones narrowly.
+
 **Profile** (A2, the same list, `render_loop` for 20 s, out/profile/a2-*.txt). Over the whole
 list, three files take a fifth of the time (`issue_1732` 32 ms a frame, `1667-firework` 23 ms,
 `issue_1762` 20 ms). Without the ten heaviest (276 files), self time:
@@ -332,6 +351,7 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-27, three-way after B2, C4 and D1a: §2 (no change to rendering).
 - 2026-12-27, D1a (runs of empty cells in `emit_row`): **kept**. `cargo bench -p lottier-raster
   --bench raster -- fill_`, old/new fastest over 2 rounds: ellipse 64 px 9.76 / 5.41 µs,
   256 px 104.7 / 33.3 µs, 512 px 390.8 / 100.5 µs, 1024 px 1.64 / 0.338 ms; star 512 px
