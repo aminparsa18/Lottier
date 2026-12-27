@@ -8,7 +8,7 @@
 
 use std::fmt::Write as _;
 
-use crate::live::{self, BUCKETS, Memory, State, Summary};
+use crate::live::{self, Memory, State, Summary};
 
 const WIDTH: f64 = 800.0;
 const LEFT: f64 = 28.0;
@@ -203,21 +203,44 @@ pub fn summary(state: &State, s: &Summary, text: &Text) -> Option<String> {
     };
     let mut sections = Vec::new();
 
+    let rendering = state.what == "render";
     // Total.
-    sections.push(Section {
-        title: "Total parse time".into(),
-        groups: vec![Group {
+    let mut totals = vec![Group {
+        label: format!("{} files", thousands(s.common.len() as u64)),
+        detail: if rendering {
+            "steady frame, sum over files".to_string()
+        } else {
+            format!("all load, {:.1} MB", s.common_bytes as f64 / 1e6)
+        },
+        unit: Unit::Time,
+        values: order
+            .iter()
+            .map(|&c| s.totals.get(c).copied().flatten().map(|t| t as f64))
+            .collect(),
+    }];
+    if rendering {
+        totals.push(Group {
             label: format!("{} files", thousands(s.common.len() as u64)),
-            detail: format!("all load, {:.1} MB", s.common_bytes as f64 / 1e6),
+            detail: "first frame, sum over files".to_string(),
             unit: Unit::Time,
             values: order
                 .iter()
-                .map(|&c| s.totals.get(c).copied().flatten().map(|t| t as f64))
+                .map(|&c| live::first_total(state, c, &s.common).map(|t| t as f64))
                 .collect(),
-        }],
+        });
+    }
+    sections.push(Section {
+        title: if rendering {
+            "Total render time"
+        } else {
+            "Total parse time"
+        }
+        .into(),
+        groups: totals,
     });
 
-    // By size: median file time per engine, and the median per-file ratio to the reference.
+    // By size (parsing) or feature (rendering): median file time per engine, and the median
+    // per-file ratio to the reference.
     let size = |p: &str| {
         state
             .best
@@ -226,11 +249,11 @@ pub fn summary(state: &State, s: &Summary, text: &Text) -> Option<String> {
             .map_or(0, |x| x.bytes)
     };
     let mut groups = Vec::new();
-    for (name, lo, hi) in BUCKETS {
+    for (b, name) in state.buckets.iter().enumerate() {
         let files: Vec<&String> = s
             .common
             .iter()
-            .filter(|p| (lo..hi).contains(&size(p)))
+            .filter(|p| state.in_bucket(b, p, size(p)))
             .collect();
         if files.is_empty() {
             continue;
@@ -241,23 +264,46 @@ pub fn summary(state: &State, s: &Summary, text: &Text) -> Option<String> {
             .collect();
         groups.push(Group {
             label: name.to_string(),
-            detail: format!("{} files, median file time", files.len()),
+            detail: format!(
+                "{} files, median {}",
+                files.len(),
+                if rendering {
+                    "steady frame"
+                } else {
+                    "file time"
+                }
+            ),
             unit: Unit::Time,
             values,
         });
     }
     sections.push(Section {
-        title: "Typical file, by size".into(),
+        title: if rendering {
+            "Typical file, by feature"
+        } else {
+            "Typical file, by size"
+        }
+        .into(),
         groups,
     });
 
-    // Single files: smallest, median size, largest of the common files.
+    // Single files: smallest, median size, largest of the common files (parsing); fastest,
+    // median and slowest for the subject (rendering).
     let mut by_size: Vec<&String> = s.common.iter().collect();
-    by_size.sort_by_key(|p| size(p));
+    if rendering {
+        by_size.sort_by_key(|p| ns(state.subject, p).map_or(0, |t| t as u64));
+    } else {
+        by_size.sort_by_key(|p| size(p));
+    }
+    let names = if rendering {
+        ["Fastest", "Median", "Slowest"]
+    } else {
+        ["Smallest", "Median size", "Largest"]
+    };
     let picks = [
-        ("Smallest", by_size.first()),
-        ("Median size", by_size.get(by_size.len() / 2)),
-        ("Largest", by_size.last()),
+        (names[0], by_size.first()),
+        (names[1], by_size.get(by_size.len() / 2)),
+        (names[2], by_size.last()),
     ];
     let mut groups = Vec::new();
     for (label, p) in picks {

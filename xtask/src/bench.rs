@@ -1,7 +1,8 @@
 //! `cargo xtask bench-compare`: parse speed of Lottier against rlottie and tlottie, or of the
-//! working tree against an older commit (`--ab`). Method: planning-parser.md §3.
+//! working tree against an older commit (`--ab`). Method: planning-parser.md §3. With `--render`,
+//! render speed instead (planning-render.md §3, task A1): the first and the steady frame per file.
 //!
-//! The timing programs live in `tools/parse-compare/`. They are built outside the workspace (in
+//! The timing programs live in `tools/parse-compare/` and `tools/render-compare/`. They are built outside the workspace (in
 //! `target/bench-compare/`), because tlottie and rlottie come from `reference/`, which is never a
 //! workspace dependency. Each prints one line per file as it goes; this module reads them live,
 //! keeps the best time per file over all rounds, and writes a report to
@@ -14,7 +15,9 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use crate::live::{self, BUCKETS, Current, Display, Memory, Phase, Sample, State};
+use lottier_format::Feature;
+
+use crate::live::{self, Current, Display, Memory, Phase, Sample, State};
 use crate::stats::{self, Verdict};
 
 const HELP: &str = "\
@@ -25,9 +28,15 @@ fastest; over several rounds, keep the best per file. Then counts each engine's 
 one more pass (macOS only). Follow it live from another terminal with
 `cargo xtask bench-watch`.
 
+With --render, times rendering instead (planning-render.md §3): the corpus files whose features
+Lottier renders (D27's counted scope, exclusions aside), at their aspect ratio with the longer
+side 512 px, at D27's three frames; per file the first frame (a new player) and the steady frame
+(a warmed player). rlottie is built without its threads (LOTTIE_THREAD=OFF).
+
 modes:
   (default)          Lottier (working tree) vs rlottie vs tlottie
   --ab <rev>         working tree vs <rev> (a commit, branch or tag), alternating old and new
+  --render           render speed instead of parse speed (with either mode above)
 
 options:
   --rounds <n>       rounds (default 3)
@@ -41,6 +50,7 @@ struct Options {
     engines: Vec<String>,
     files: Option<PathBuf>,
     live: bool,
+    render: bool,
 }
 
 fn parse_args(args: &[String]) -> Result<Options, String> {
@@ -50,6 +60,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
         engines: vec!["lottier".into(), "rlottie".into(), "tlottie".into()],
         files: None,
         live: true,
+        render: false,
     };
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -82,6 +93,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             }
             "--files" => o.files = Some(PathBuf::from(value()?)),
             "--no-live" => o.live = false,
+            "--render" => o.render = true,
             "-h" | "--help" => return Err(HELP.to_string()),
             other => return Err(format!("unknown option `{other}`\n\n{HELP}")),
         }
@@ -120,6 +132,9 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
     let mut state = State::new(title, labels, subject, opts.rounds);
+    if opts.render {
+        state.what = "render";
+    }
     state.corpus_root = format!("{}/", root.join("corpus").display());
     let mut display = Display::new(&root, opts.live);
     let out_root = root.join("out/bench-compare");
@@ -175,8 +190,20 @@ fn run_inner(
     let out_dir = root.join("out/bench-compare").join(&stamp);
     std::fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
     let list = out_dir.join("files.txt");
-    std::fs::write(&list, state.files.join("\n") + "\n")
-        .map_err(|e| format!("{}: {e}", list.display()))?;
+    let list = if opts.render {
+        let (text, skipped) = render_list(state)?;
+        let list = out_dir.join("render-list.txt");
+        std::fs::write(&list, text).map_err(|e| format!("{}: {e}", list.display()))?;
+        state.log.push(format!(
+            "{} files to render; {skipped} left out (rejected, or a feature Lottier does not render)",
+            state.files.len()
+        ));
+        list
+    } else {
+        std::fs::write(&list, state.files.join("\n") + "\n")
+            .map_err(|e| format!("{}: {e}", list.display()))?;
+        list
+    };
 
     let commit = git_describe(root);
     let machine = machine();
@@ -216,13 +243,13 @@ fn run_inner(
         let tree = build.join("ab-old");
         checkout(root, &tree, &sha)?;
         state.phase = Phase::Building(format!("lottier-timer for {rev}"));
-        let old = build_lottier(root, &tree, &build.join("old"), state, display)?;
+        let old = build_lottier(root, &tree, &build.join("old"), opts.render, state, display)?;
         engines.push(Engine {
             label: "old".into(),
             bin: old,
         });
         state.phase = Phase::Building("lottier-timer for the working tree".into());
-        let new = build_lottier(root, root, &build.join("new"), state, display)?;
+        let new = build_lottier(root, root, &build.join("new"), opts.render, state, display)?;
         engines.push(Engine {
             label: "new".into(),
             bin: new,
@@ -231,10 +258,11 @@ fn run_inner(
         for name in &opts.engines {
             state.phase = Phase::Building(format!("{name} timer"));
             display.show(state, true);
+            let r = opts.render;
             let bin = match name.as_str() {
-                "lottier" => build_lottier(root, root, &build.join("lottier"), state, display)?,
-                "tlottie" => build_tlottie(root, &build.join("tlottie"), state, display)?,
-                _ => build_rlottie(root, &build, state, display)?,
+                "lottier" => build_lottier(root, root, &build.join("lottier"), r, state, display)?,
+                "tlottie" => build_tlottie(root, &build.join("tlottie"), r, state, display)?,
+                _ => build_rlottie(root, &build, r, state, display)?,
             };
             engines.push(Engine {
                 label: name.clone(),
@@ -289,7 +317,7 @@ fn run_inner(
         loads.push(live::load_average().first().copied().unwrap_or(f64::NAN));
     }
 
-    if cfg!(target_os = "macos") {
+    if cfg!(target_os = "macos") && !opts.render {
         let lib = build_counter(root, &build, state, display)?;
         for (col, engine) in engines.iter().enumerate() {
             state.phase = Phase::Counting(engine.label.clone());
@@ -304,9 +332,15 @@ fn run_inner(
     for (col, e) in engines.iter().enumerate() {
         let mut s = String::new();
         if let Some(best) = state.best.get(col) {
+            let first = state.first.get(col);
             for p in &state.files {
                 if let Some(x) = best.get(p) {
-                    let _ = writeln!(s, "{p}\t{}\t{}\t{}", x.bytes, x.ok as u8, x.ns);
+                    let _ = write!(s, "{p}\t{}\t{}\t{}", x.bytes, x.ok as u8, x.ns);
+                    // Rendering: the first frame after the steady one.
+                    if let Some(f) = first.and_then(|f| f.get(p)) {
+                        let _ = write!(s, "\t{}", f.ns);
+                    }
+                    let _ = writeln!(s);
                 }
             }
         }
@@ -345,6 +379,89 @@ fn run_inner(
     Ok(path)
 }
 
+/// The feature buckets of planning-render.md §1 (2): a file is in every bucket whose features it
+/// uses, and in "plain shapes" when it uses none of them.
+const RENDER_BUCKETS: [(&str, &[Feature]); 7] = [
+    ("plain shapes", &[]),
+    (
+        "gradients",
+        &[Feature::GradientFill, Feature::GradientStroke],
+    ),
+    ("masks", &[Feature::Masks]),
+    ("mattes", &[Feature::AlphaMatte, Feature::LumaMatte]),
+    ("trims", &[Feature::Trim]),
+    ("repeaters", &[Feature::Repeater]),
+    ("precomps", &[Feature::PrecompLayer]),
+];
+
+/// The longest side a file is rendered at (planning-render.md §1).
+const RENDER_SIDE: u32 = 512;
+
+/// The fractions of the way from the in-point to the out-point rendered (D27).
+const RENDER_FRAMES: [f32; 3] = [0.0, 0.5, 0.75];
+
+/// Keeps the files of `state.files` that Lottier loads and fully renders (D27's counted scope:
+/// no feature v1 leaves out, no image; exclusions are about matching lottie-web, not speed, so
+/// they stay), sets their feature buckets, and returns the timers' list
+/// (`path \t width \t height \t frames`, frames counted from the in-point) and how many files
+/// were left out.
+fn render_list(state: &mut State) -> Result<(String, usize), String> {
+    let mut list = String::new();
+    let mut kept = Vec::new();
+    let mut buckets = std::collections::BTreeMap::new();
+    let all = std::mem::take(&mut state.files);
+    for path in &all {
+        let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+        let Ok(comp) = lottier::Composition::from_slice(&bytes) else {
+            continue;
+        };
+        let report = comp.feature_report();
+        let images = [
+            Feature::ImageLayer,
+            Feature::EmbeddedImage,
+            Feature::ExternalImage,
+        ];
+        if report.unsupported().next().is_some() || images.iter().any(|&f| report.uses(f)) {
+            continue;
+        }
+        let mut mask = 0u32;
+        for (b, (_, features)) in RENDER_BUCKETS.iter().enumerate() {
+            if features.iter().any(|&f| report.uses(f)) {
+                mask |= 1 << b;
+            }
+        }
+        if mask == 0 {
+            mask = 1;
+        }
+        let (w, h) = (comp.width().max(1), comp.height().max(1));
+        let scale = f64::from(RENDER_SIDE) / f64::from(w.max(h));
+        let side = |v: u32| ((f64::from(v) * scale).round() as u32).max(1);
+        let span = (comp.out_point() - comp.in_point()).max(0.0);
+        let mut frames: Vec<u32> = Vec::new();
+        for k in RENDER_FRAMES {
+            let f = (span * k).floor() as u32;
+            if !frames.contains(&f) {
+                frames.push(f);
+            }
+        }
+        let frames: Vec<String> = frames.iter().map(u32::to_string).collect();
+        let _ = writeln!(
+            list,
+            "{path}\t{}\t{}\t{}",
+            side(w),
+            side(h),
+            frames.join(" ")
+        );
+        buckets.insert(path.clone(), mask);
+        kept.push(path.clone());
+    }
+    let skipped = all.len() - kept.len();
+    state.files = kept;
+    state.buckets = RENDER_BUCKETS.iter().map(|b| b.0.to_string()).collect();
+    state.bucket_of = buckets;
+    Ok((list, skipped))
+}
+
 /// Runs one timing program over the file list, updating the state as each line arrives.
 fn time_engine(
     engine: &Engine,
@@ -366,82 +483,111 @@ fn time_engine(
         total_ns: 0,
     });
     display.show(state, true);
-    let mut child = Command::new(&engine.bin)
-        .arg(list)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("{}: {e}", engine.bin.display()))?;
-    let stdout = child.stdout.take().ok_or("no stdout")?;
-    let mut stderr = child.stderr.take().ok_or("no stderr")?;
-    let (tx, rx) = mpsc::channel();
-    let reader = std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stderr.read_to_string(&mut s);
-        s
-    });
-    let exclude = ["lottier-timer", "rlottie-timer", "tlottie-timer"];
+    let exclude = [
+        "lottier-timer",
+        "rlottie-timer",
+        "tlottie-timer",
+        "lottier-render",
+        "rlottie-render",
+        "tlottie-render",
+    ];
+    // The list, to restart after a file that hangs.
+    let entries: Vec<String> = std::fs::read_to_string(list)
+        .map_err(|e| format!("{}: {e}", list.display()))?
+        .lines()
+        .filter(|l| !l.is_empty())
+        .map(str::to_string)
+        .collect();
     let mut lines = String::new();
+    let mut from = 0;
     loop {
-        match rx.recv_timeout(Duration::from_millis(500)) {
-            Ok(line) => {
-                let mut parts = line.split('\t');
-                let (Some(path), Some(bytes), Some(ok), Some(ns)) =
-                    (parts.next(), parts.next(), parts.next(), parts.next())
-                else {
-                    continue;
-                };
-                let ns = ns.parse().unwrap_or(u64::MAX);
-                // parts: runs, then median_ns.
-                let median_ns = parts.nth(1).and_then(|m| m.parse().ok()).unwrap_or(ns);
-                let sample = Sample {
-                    bytes: bytes.parse().unwrap_or(0),
-                    ok: ok == "1",
-                    ns,
-                    median_ns,
-                    round_worst: ns,
-                };
-                if let Some(best) = state.best.get_mut(col) {
-                    best.entry(path.to_string())
-                        .and_modify(|e| e.merge(sample))
-                        .or_insert(sample);
+        let part = if from == 0 {
+            list.to_path_buf()
+        } else {
+            let p = tsv.with_extension(format!("from{from}.txt"));
+            let rest = entries.get(from..).unwrap_or_default().join("\n") + "\n";
+            std::fs::write(&p, rest).map_err(|e| format!("{}: {e}", p.display()))?;
+            p
+        };
+        let mut child = Command::new(&engine.bin)
+            .arg(&part)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("{}: {e}", engine.bin.display()))?;
+        let stdout = child.stdout.take().ok_or("no stdout")?;
+        let mut stderr = child.stderr.take().ok_or("no stderr")?;
+        let (tx, rx) = mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines() {
+                let Ok(line) = line else { break };
+                if tx.send(line).is_err() {
+                    break;
                 }
-                if sample.ok
-                    && let Some(m) = state.per_round.get_mut(round).and_then(|r| r.get_mut(col))
-                {
-                    m.insert(path.to_string(), ns);
+            }
+        });
+        let err_reader = std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = stderr.read_to_string(&mut s);
+            s
+        });
+        let mut got = 0;
+        let mut last = Instant::now();
+        let mut hung = false;
+        loop {
+            match rx.recv_timeout(Duration::from_millis(500)) {
+                Ok(line) => {
+                    record_line(state, col, round, &line);
+                    lines.push_str(&line);
+                    lines.push('\n');
+                    got += 1;
+                    last = Instant::now();
                 }
-                if let Some(cur) = &mut state.current {
-                    cur.done += 1;
-                    cur.file = path.to_string();
-                    if sample.ok {
-                        cur.total_ns += sample.ns;
-                    }
+                Err(mpsc::RecvTimeoutError::Timeout) if last.elapsed() > FILE_TIMEOUT => {
+                    hung = true;
+                    let _ = child.kill();
+                    break;
                 }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            state.system.refresh(&exclude);
+            display.show(state, false);
+        }
+        let _ = reader.join();
+        let err = err_reader.join().unwrap_or_default();
+        let status = child.wait().map_err(|e| e.to_string())?;
+        if hung {
+            // The file after the last one reported: record it as failed, go on after it.
+            let at = from + got;
+            if let Some(path) = entries.get(at).and_then(|e| e.split('\t').next()) {
+                let line = format!("{path}\t0\t0\t0\t0\t0");
+                record_line(state, col, round, &line);
                 lines.push_str(&line);
                 lines.push('\n');
+                if let Some(t) = state.timed_out.get_mut(col) {
+                    t.insert(path.to_string());
+                }
+                state.log.push(format!(
+                    "{}: no result for {}s on {}, skipped",
+                    engine.label,
+                    FILE_TIMEOUT.as_secs(),
+                    state.short(path)
+                ));
             }
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            from = at + 1;
+            if from < entries.len() {
+                continue;
+            }
+            break;
         }
-        state.system.refresh(&exclude);
-        display.show(state, false);
+        if !status.success() {
+            std::fs::write(tsv, &lines).map_err(|e| format!("{}: {e}", tsv.display()))?;
+            return Err(format!("{} timer failed ({status}):\n{err}", engine.label));
+        }
+        break;
     }
-    let _ = reader.join();
-    let err = err_reader.join().unwrap_or_default();
-    let status = child.wait().map_err(|e| e.to_string())?;
     std::fs::write(tsv, &lines).map_err(|e| format!("{}: {e}", tsv.display()))?;
-    if !status.success() {
-        return Err(format!("{} timer failed ({status}):\n{err}", engine.label));
-    }
     let total = state.current.as_ref().map_or(0, |c| c.total_ns);
     if let Some(cell) = state
         .pass_totals
@@ -456,6 +602,65 @@ fn time_engine(
     state.passes_done += 1;
     state.current = None;
     Ok(())
+}
+
+/// How long a timer may go without printing a line before the file it is on counts as failed
+/// and the timer is restarted after it (rlottie loops for ever in its rasterizer on some files).
+const FILE_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Folds one line of a timer's output into the state.
+fn record_line(state: &mut State, col: usize, round: usize, line: &str) {
+    let mut parts = line.split('\t');
+    let (Some(path), Some(bytes), Some(ok), Some(ns)) =
+        (parts.next(), parts.next(), parts.next(), parts.next())
+    else {
+        return;
+    };
+    let ns = ns.parse().unwrap_or(u64::MAX);
+    // parts: runs, then median_ns; rendering adds the first frame's best and median, and the
+    // first frame's alpha sum.
+    let median_ns = parts.nth(1).and_then(|m| m.parse().ok()).unwrap_or(ns);
+    let sample = Sample {
+        bytes: bytes.parse().unwrap_or(0),
+        ok: ok == "1",
+        ns,
+        median_ns,
+        round_worst: ns,
+    };
+    if let (Some(f), Some(fm), Some(a)) = (parts.next(), parts.next(), parts.next()) {
+        if let (Some(m), Ok(a), true) = (state.drawn.get_mut(col), a.parse(), sample.ok) {
+            m.insert(path.to_string(), a);
+        }
+        let f = f.parse().unwrap_or(u64::MAX);
+        let first = Sample {
+            ns: f,
+            median_ns: fm.parse().unwrap_or(f),
+            round_worst: f,
+            ..sample
+        };
+        if let Some(m) = state.first.get_mut(col) {
+            m.entry(path.to_string())
+                .and_modify(|e| e.merge(first))
+                .or_insert(first);
+        }
+    }
+    if let Some(best) = state.best.get_mut(col) {
+        best.entry(path.to_string())
+            .and_modify(|e| e.merge(sample))
+            .or_insert(sample);
+    }
+    if sample.ok
+        && let Some(m) = state.per_round.get_mut(round).and_then(|r| r.get_mut(col))
+    {
+        m.insert(path.to_string(), ns);
+    }
+    if let Some(cur) = &mut state.current {
+        cur.done += 1;
+        cur.file = path.to_string();
+        if sample.ok {
+            cur.total_ns += sample.ns;
+        }
+    }
 }
 
 /// Runs one timing program with `--allocs` and the allocation counter loaded.
@@ -576,17 +781,33 @@ fn build_lottier(
     root: &Path,
     source_root: &Path,
     dir: &Path,
+    render: bool,
     state: &mut State,
     display: &mut Display,
 ) -> Result<PathBuf, String> {
-    let dep = format!(
-        "lottier-format = {{ path = {} }}",
-        toml_str(&source_root.join("crates/lottier-format"))
-    );
+    let (name, source, dep) = if render {
+        (
+            "lottier-render",
+            "tools/render-compare/lottier-render.rs",
+            format!(
+                "lottier = {{ path = {} }}",
+                toml_str(&source_root.join("crates/lottier"))
+            ),
+        )
+    } else {
+        (
+            "lottier-timer",
+            "tools/parse-compare/lottier-timer.rs",
+            format!(
+                "lottier-format = {{ path = {} }}",
+                toml_str(&source_root.join("crates/lottier-format"))
+            ),
+        )
+    };
     build_crate(
         dir,
-        "lottier-timer",
-        &root.join("tools/parse-compare/lottier-timer.rs"),
+        name,
+        &root.join(source),
         &dep,
         &source_root.join("Cargo.lock"),
         state,
@@ -597,6 +818,7 @@ fn build_lottier(
 fn build_tlottie(
     root: &Path,
     dir: &Path,
+    render: bool,
     state: &mut State,
     display: &mut Display,
 ) -> Result<PathBuf, String> {
@@ -607,14 +829,28 @@ fn build_tlottie(
             tl.display()
         ));
     }
+    // Rendering needs its CPU renderer (`cpu`, a default feature parsing leaves out).
+    let (name, source, features) = if render {
+        (
+            "tlottie-render",
+            "tools/render-compare/tlottie-render.rs",
+            "\"std\", \"cpu\"",
+        )
+    } else {
+        (
+            "tlottie-timer",
+            "tools/parse-compare/tlottie-timer.rs",
+            "\"std\"",
+        )
+    };
     let dep = format!(
-        "tlottie = {{ path = {}, default-features = false, features = [\"std\"] }}",
+        "tlottie = {{ path = {}, default-features = false, features = [{features}] }}",
         toml_str(&tl)
     );
     build_crate(
         dir,
-        "tlottie-timer",
-        &root.join("tools/parse-compare/tlottie-timer.rs"),
+        name,
+        &root.join(source),
         &dep,
         &tl.join("Cargo.lock"),
         state,
@@ -625,6 +861,7 @@ fn build_tlottie(
 fn build_rlottie(
     root: &Path,
     build: &Path,
+    render: bool,
     state: &mut State,
     display: &mut Display,
 ) -> Result<PathBuf, String> {
@@ -635,7 +872,13 @@ fn build_rlottie(
             rl.display()
         ));
     }
-    let lib_dir = rl.join("build-release");
+    // Rendering uses a second build without rlottie's threads: with them it rasterizes on a pool
+    // of one thread per core, where Lottier and tlottie use the caller's thread only.
+    let (lib_dir, threads) = if render {
+        (rl.join("build-release-st"), "-DLOTTIE_THREAD=OFF")
+    } else {
+        (rl.join("build-release"), "-DLOTTIE_THREAD=ON")
+    };
     let lib = lib_dir.join("librlottie.a");
     if !lib.is_file() {
         state.phase = Phase::Building("rlottie library (cmake, takes a few minutes)".into());
@@ -647,14 +890,24 @@ fn build_rlottie(
             "-DLOTTIE_EXAMPLE=OFF",
             "-DLOTTIE_MODULE=OFF",
             "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+            threads,
         ]);
         wait_with_display(cmd, state, display)?;
         let mut cmd = Command::new("cmake");
         cmd.arg("--build").arg(&lib_dir).args(["--parallel"]);
         wait_with_display(cmd, state, display)?;
     }
-    let src = root.join("tools/parse-compare/rlottie-timer.cpp");
-    let bin = build.join("rlottie/rlottie-timer");
+    let (src, bin) = if render {
+        (
+            root.join("tools/render-compare/rlottie-render.cpp"),
+            build.join("rlottie/rlottie-render"),
+        )
+    } else {
+        (
+            root.join("tools/parse-compare/rlottie-timer.cpp"),
+            build.join("rlottie/rlottie-timer"),
+        )
+    };
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let fresh = match (modified(&bin), modified(&src), modified(&lib)) {
         (Some(b), Some(s), Some(l)) => b > s && b > l,
@@ -817,17 +1070,23 @@ fn report(state: &State, meta: &Meta) -> String {
     let s = live::summarize(state, true);
     let col = |c: usize| state.columns.get(c).map_or("", String::as_str);
     let subject = col(state.subject);
+    let render = state.what == "render";
+    let what = if render {
+        "Render speed"
+    } else {
+        "Parse speed"
+    };
     let mut r = String::new();
     match (&meta.ab, &meta.old_rev) {
         (Some(rev), Some(sha)) => {
             let _ = writeln!(
                 r,
-                "# Parse speed A/B: {rev} ({}) → working tree\n",
+                "# {what} A/B: {rev} ({}) → working tree\n",
                 short_sha(sha)
             );
         }
         _ => {
-            let _ = writeln!(r, "# Parse speed: {}\n", state.columns.join(" vs "));
+            let _ = writeln!(r, "# {what}: {}\n", state.columns.join(" vs "));
         }
     }
     let loads: Vec<String> = meta.loads.iter().map(|l| format!("{l:.1}")).collect();
@@ -842,6 +1101,25 @@ fn report(state: &State, meta: &Meta) -> String {
         state.rounds,
         loads.join(", ")
     );
+    if render {
+        let _ = write!(
+            r,
+            "Rendering (planning-render.md §3): the corpus files Lottier fully renders (D27's \
+             counted scope, exclusions kept), at their aspect ratio with the longer side \
+             {RENDER_SIDE} px, at D27's three frames. **Steady frame**: a player that has \
+             rendered those frames renders them again, time per frame. **First frame**: a new \
+             player for the parsed composition renders the in-point."
+        );
+        if meta.ab.is_none() {
+            let _ = write!(
+                r,
+                " Each engine at its defaults (curve tolerance: Lottier 0.25 px, tlottie \
+                 0.125 px); rlottie built with LOTTIE_THREAD=OFF so all three use one thread. \
+                 tlottie renders a shape-only subset: see the drawing check."
+            );
+        }
+        let _ = writeln!(r, "\n");
+    }
     if meta.loads.iter().filter(|&&l| l >= 2.0).count() * 2 > meta.loads.len() {
         let _ = writeln!(
             r,
@@ -881,24 +1159,71 @@ fn report(state: &State, meta: &Meta) -> String {
             let _ = writeln!(r, "- rejected by {}: {} files", col(c), rejected.len());
         }
     }
+    for (c, hung) in state.timed_out.iter().enumerate() {
+        if !hung.is_empty() {
+            let names: Vec<&str> = hung.iter().map(|p| state.short(p)).collect();
+            let _ = writeln!(
+                r,
+                "- {} gave no result for {} s, skipped (counted among its rejections): {}",
+                col(c),
+                FILE_TIMEOUT.as_secs(),
+                names.join(", ")
+            );
+        }
+    }
 
     let mb = s.common_bytes as f64 / 1e6;
-    let _ = writeln!(
-        r,
-        "\n## Summary ({} files all load, {mb:.1} MB)\n",
-        s.common.len()
-    );
-    let _ = writeln!(r, "| | Total | Throughput |");
-    let _ = writeln!(r, "|---|---:|---:|");
-    for (c, t) in s.totals.iter().enumerate() {
-        if let Some(t) = t {
-            let mbps = if *t > 0 { mb / (*t as f64 / 1e9) } else { 0.0 };
-            let _ = writeln!(r, "| {} | {} | {mbps:.0} MB/s |", col(c), live::ms(*t));
+    if render {
+        let _ = writeln!(r, "\n## Summary ({} files all render)\n", s.common.len());
+        let _ = writeln!(
+            r,
+            "| | Steady frame, total | Steady frame, median file | First frame, total | \
+             First frame, median file |"
+        );
+        let _ = writeln!(r, "|---|---:|---:|---:|---:|");
+        for (c, t) in s.totals.iter().enumerate() {
+            if let Some(t) = t {
+                let median = |m: Option<&std::collections::BTreeMap<String, Sample>>| {
+                    let mut v: Vec<f64> = s
+                        .common
+                        .iter()
+                        .filter_map(|p| m?.get(p).map(|x| x.ns as f64))
+                        .collect();
+                    v.sort_by(f64::total_cmp);
+                    live::median(&v).map_or(String::new(), |x| live::ms(x as u64))
+                };
+                let first = live::first_total(state, c, &s.common)
+                    .map(live::ms)
+                    .unwrap_or_default();
+                let _ = writeln!(
+                    r,
+                    "| {} | {} | {} | {first} | {} |",
+                    col(c),
+                    live::ms(*t),
+                    median(state.best.get(c)),
+                    median(state.first.get(c))
+                );
+            }
+        }
+    } else {
+        let _ = writeln!(
+            r,
+            "\n## Summary ({} files all load, {mb:.1} MB)\n",
+            s.common.len()
+        );
+        let _ = writeln!(r, "| | Total | Throughput |");
+        let _ = writeln!(r, "|---|---:|---:|");
+        for (c, t) in s.totals.iter().enumerate() {
+            if let Some(t) = t {
+                let mbps = if *t > 0 { mb / (*t as f64 / 1e9) } else { 0.0 };
+                let _ = writeln!(r, "| {} | {} | {mbps:.0} MB/s |", col(c), live::ms(*t));
+            }
         }
     }
     let _ = writeln!(
         r,
-        "\nPer file, {subject} time / other time (below 1: {subject} is faster):\n"
+        "\nPer file, {subject} time / other time (below 1: {subject} is faster){}:\n",
+        if render { ", steady frame" } else { "" }
     );
     let _ = writeln!(
         r,
@@ -921,7 +1246,14 @@ fn report(state: &State, meta: &Meta) -> String {
     }
     significance(&mut r, state, &s);
     ratio_histograms(&mut r, state, &s);
-    let _ = write!(r, "\nMedian ratio by file size:\n\n| Size | Files |");
+    if render {
+        let _ = write!(
+            r,
+            "\nMedian ratio by feature (steady frame):\n\n| Feature | Files |"
+        );
+    } else {
+        let _ = write!(r, "\nMedian ratio by file size:\n\n| Size | Files |");
+    }
     for v in &s.versus {
         let _ = write!(r, " {subject} / {} |", col(v.col));
     }
@@ -930,7 +1262,7 @@ fn report(state: &State, meta: &Meta) -> String {
         let _ = write!(r, "---:|");
     }
     let _ = writeln!(r);
-    for (b, (name, _, _)) in BUCKETS.iter().enumerate() {
+    for (b, name) in state.buckets.iter().enumerate() {
         let n = s
             .versus
             .first()
@@ -966,11 +1298,19 @@ fn report(state: &State, meta: &Meta) -> String {
         }
     }
 
+    if render {
+        first_frames(&mut r, state, &s);
+        drawing_check(&mut r, state, &s);
+    }
     memory(&mut r, state, &s);
     noisy_files(&mut r, state, &s);
 
     if meta.ab.is_none() {
-        exit_criteria(&mut r, state, &s);
+        if render {
+            render_exit_criteria(&mut r, state, &s);
+        } else {
+            exit_criteria(&mut r, state, &s);
+        }
     }
 
     let _ = write!(
@@ -1072,6 +1412,212 @@ fn exit_criteria(r: &mut String, state: &State, s: &live::Summary) {
         over.len(),
         if over.is_empty() { "" } else { ": " },
         over.iter().take(12).cloned().collect::<Vec<_>>().join(", ")
+    );
+}
+
+/// Rendering: the first frame, per file, against each other engine.
+fn first_frames(r: &mut String, state: &State, s: &live::Summary) {
+    let subject = state.columns.get(state.subject).map_or("", String::as_str);
+    let ns = |c: usize, p: &str| {
+        let x = state.first.get(c)?.get(p)?;
+        (x.ok && x.ns > 0).then_some(x.ns as f64)
+    };
+    let _ = writeln!(
+        r,
+        "\n## First frame\n\nPer file, {subject} / other, a new player's first frame (below 1: \
+         {subject} is faster):\n\n| | Median | 10th pct | 90th pct | {subject} slower on |\n\
+         |---|---:|---:|---:|---:|"
+    );
+    let mut worst = Vec::new();
+    for (c, name) in state.columns.iter().enumerate() {
+        if c == state.subject {
+            continue;
+        }
+        let mut v: Vec<(f64, &String)> = s
+            .common
+            .iter()
+            .filter_map(|p| Some((ns(state.subject, p)? / ns(c, p)?, p)))
+            .collect();
+        if v.is_empty() {
+            continue;
+        }
+        v.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let ratios: Vec<f64> = v.iter().map(|x| x.0).collect();
+        let q = |f: f64| {
+            ratios
+                .get(((ratios.len() - 1) as f64 * f).round() as usize)
+                .copied()
+                .unwrap_or(f64::NAN)
+        };
+        let _ = writeln!(
+            r,
+            "| {subject} / {name} | {:.3} | {:.3} | {:.3} | {} of {} |",
+            live::median(&ratios).unwrap_or(f64::NAN),
+            q(0.1),
+            q(0.9),
+            ratios.iter().filter(|&&x| x > 1.0).count(),
+            ratios.len()
+        );
+        let top: Vec<String> = v
+            .iter()
+            .rev()
+            .take(5)
+            .map(|(x, p)| format!("{x:.2} `{}`", state.short(p)))
+            .collect();
+        worst.push(format!("- highest vs {name}: {}", top.join(", ")));
+    }
+    let _ = writeln!(r);
+    for w in worst {
+        let _ = writeln!(r, "{w}");
+    }
+}
+
+/// How far an engine's first-frame alpha sum may be from the subject's before the file is
+/// flagged as drawn differently.
+const DRAWN_TOLERANCE: f64 = 0.1;
+
+/// Rendering: files an engine draws noticeably more or less of than the subject (the sum of the
+/// first frame's alpha more than `DRAWN_TOLERANCE` apart). A feature it does not render, or a
+/// different reading of the file; its times on those files are not like for like.
+fn drawing_check(r: &mut String, state: &State, s: &live::Summary) {
+    let subject = state.columns.get(state.subject).map_or("", String::as_str);
+    let _ = writeln!(
+        r,
+        "\n## Drawing check\n\nFiles where an engine's first frame covers more than {:.0}% more \
+         or less than {subject}'s (sum of alpha): a feature it skips, or a different reading of \
+         the file. Their times are not like for like.\n",
+        DRAWN_TOLERANCE * 100.0
+    );
+    for (c, name) in state.columns.iter().enumerate() {
+        if c == state.subject {
+            continue;
+        }
+        let mut off: Vec<(f64, &String)> = s
+            .common
+            .iter()
+            .filter_map(|p| {
+                let a = *state.drawn.get(state.subject)?.get(p)? as f64;
+                let b = *state.drawn.get(c)?.get(p)? as f64;
+                let x = if a > 0.0 {
+                    b / a
+                } else if b > 0.0 {
+                    f64::INFINITY
+                } else {
+                    1.0
+                };
+                ((x - 1.0).abs() > DRAWN_TOLERANCE).then_some((x, p))
+            })
+            .collect();
+        off.sort_by(|a, b| (a.0 - 1.0).abs().total_cmp(&(b.0 - 1.0).abs()).reverse());
+        let list: Vec<String> = off
+            .iter()
+            .take(15)
+            .map(|(x, p)| format!("`{}` {x:.2}", state.short(p)))
+            .collect();
+        let _ = writeln!(
+            r,
+            "- {name}: {} of {}{}{}",
+            off.len(),
+            s.common.len(),
+            if off.is_empty() { "" } else { "; drawn / " },
+            if off.is_empty() {
+                String::new()
+            } else {
+                format!("{subject}'s: {}", list.join(", "))
+            }
+        );
+    }
+}
+
+/// planning-render.md §1, criteria 1 and 2 (3 and 4 are checked outside this run).
+fn render_exit_criteria(r: &mut String, state: &State, s: &live::Summary) {
+    let find = |name: &str| {
+        let c = state.columns.iter().position(|x| x == name)?;
+        s.versus.iter().find(|v| v.col == c)
+    };
+    let (Some(rl), Some(tl)) = (find("rlottie"), find("tlottie")) else {
+        return;
+    };
+    let total = |name: &str| {
+        let c = state.columns.iter().position(|x| x == name)?;
+        s.totals.get(c).copied().flatten()
+    };
+    let mark = |ok: bool| if ok { "[x]" } else { "[ ]" };
+    let interval = |v: &live::Versus| {
+        v.ci.map(|(m, _)| format!(" (95% interval {:.3}-{:.3})", m.lo, m.hi))
+            .unwrap_or_default()
+    };
+    let _ = writeln!(
+        r,
+        "\n## Exit criteria (planning-render.md §1, proposed; steady frames)\n"
+    );
+    let _ = writeln!(
+        r,
+        "- {} median Lottier/rlottie ≤ 1.0: {:.3}{}",
+        mark(rl.median <= 1.0),
+        rl.median,
+        interval(rl)
+    );
+    let _ = writeln!(
+        r,
+        "- {} median Lottier/tlottie ≤ 1.0: {:.3}{} (on every file all three render; tlottie \
+         may draw less on some)",
+        mark(tl.median <= 1.0),
+        tl.median,
+        interval(tl)
+    );
+    if let (Some(l), Some(a), Some(b)) = (total("lottier"), total("rlottie"), total("tlottie")) {
+        let _ = writeln!(
+            r,
+            "- {} total lower than both: {} vs {} and {}",
+            mark(l < a && l < b),
+            live::ms(l),
+            live::ms(a),
+            live::ms(b)
+        );
+    }
+    let buckets: Vec<String> = rl
+        .buckets
+        .iter()
+        .zip(&state.buckets)
+        .filter_map(|((n, m), name)| m.map(|m| format!("{name} {m:.3} ({n})")))
+        .collect();
+    let all = rl.buckets.iter().all(|(_, m)| m.is_none_or(|m| m <= 1.0));
+    let _ = writeln!(
+        r,
+        "- {} every feature bucket's median vs rlottie ≤ 1.0: {}",
+        mark(all),
+        buckets.join(", ")
+    );
+    let ns = |c: usize, p: &str| {
+        let x = state.best.get(c)?.get(p)?;
+        (x.ok && x.ns > 0).then_some(x.ns as f64)
+    };
+    let others: Vec<usize> = [rl.col, tl.col].into();
+    let mut over: Vec<(f64, String)> = s
+        .common
+        .iter()
+        .filter_map(|p| {
+            let faster = others
+                .iter()
+                .filter_map(|&c| ns(c, p))
+                .min_by(f64::total_cmp)?;
+            let x = ns(state.subject, p)? / faster;
+            (x > 1.5).then(|| (x, format!("`{}` {x:.2}", state.short(p))))
+        })
+        .collect();
+    over.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let _ = writeln!(
+        r,
+        "- {} no file slower than 1.5x the faster reference: {} over{}{}",
+        mark(over.is_empty()),
+        over.len(),
+        if over.is_empty() { "" } else { ": " },
+        over.iter()
+            .take(12)
+            .map(|x| x.1.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
     );
 }
 

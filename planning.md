@@ -1936,7 +1936,8 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
 - Final `Composition` / `Player` / `Surface` API, dynamic properties, dirty rectangles.
 - Cached coverage for static subtrees, zero-allocation steady state (enforced by test).
 - Optional `parallel` feature.
-- `xtask bench-compare` with results published in `docs/benchmarks.md`.
+- `xtask bench-compare` with results published in `docs/benchmarks.md`. Rendering is in since
+  2026-12-27 (`--render`, planning-render.md A1).
 - Exit: goal 2 met against rlottie and tlottie on aarch64 and x86_64.
 
 ### M7. Containers, images, CLI
