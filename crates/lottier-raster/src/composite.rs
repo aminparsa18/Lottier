@@ -164,6 +164,145 @@ pub(crate) fn fill_table_row(
     }
 }
 
+/// A linear gradient whose table index changes at most once in this many pixels along a row
+/// is painted run by run ([`fill_linear_runs`]); a faster one pixel by pixel.
+const MIN_RUN: u32 = 8;
+
+/// Whether `shader` is a linear gradient to paint with [`fill_linear_runs`] rather than
+/// [`fill_table_row`]: one whose table index changes at most once in [`MIN_RUN`] pixels.
+/// Chosen once per fill by the caller, which keeps `fill_table_row` as it was (with the
+/// choice inside it, its pixel by pixel loop measured 4% slower).
+pub(crate) fn paints_in_runs(shader: &Shader) -> bool {
+    matches!(*shader, Shader::Linear { ax, .. }
+        if ax.abs() * (TABLE_SIZE - 1) as f32 <= 1.0 / MIN_RUN as f32)
+}
+
+/// [`fill_table_row`] for a linear gradient that changes slowly along the row (a vertical or
+/// nearly vertical one, or one stretched over a large area; [`paints_in_runs`]): each run of
+/// pixels that share a table entry is found from its ends and painted with that one colour.
+/// The position is monotonic along a row (rounding keeps `ax·(x + ½) + row_c` so), and so is
+/// the index: when two pixels share an index, so does every pixel between them. Exactly the
+/// colours the pixel by pixel loop gives. Partial-coverage spans (edge pixels, nearly always
+/// one long) are painted pixel by pixel. Any other shader paints nothing.
+#[inline(never)]
+pub(crate) fn fill_linear_runs(
+    row: &mut [u8],
+    x0: u32,
+    spans: &[Span],
+    y: u32,
+    shader: &Shader,
+    table: &[[u8; 4]; TABLE_SIZE],
+) {
+    let Shader::Linear { ax, ay, c } = *shader else {
+        return;
+    };
+    // The same position as `fill_table_row`'s.
+    let row_c = ay * (y as f32 + 0.5) + c;
+    let index = |x: u32| table_index(ax * (x as f32 + 0.5) + row_c);
+    let color = |i: usize| table.get(i).copied().unwrap_or_default();
+    let guess = RunGuess::new(ax, row_c);
+    for span in spans {
+        let Some((first, px)) = span_pixels(row, x0, span) else {
+            continue;
+        };
+        if span.coverage != 255 {
+            for (x, p) in (first..).zip(px) {
+                let c = color(index(x));
+                if c[3] != 0 {
+                    blend_pixel(p, Premul(c), span.coverage);
+                }
+            }
+            continue;
+        }
+        let end = first + px.len() as u32;
+        let (mut x, mut i, mut rest) = (first, index(first), px);
+        while !rest.is_empty() {
+            let (e, next) = run_end(x, end, i, guess.end(x, end, i), &index);
+            let n = ((e - x) as usize).min(rest.len());
+            let (run, tail) = core::mem::take(&mut rest).split_at_mut(n);
+            let c = color(i);
+            if c[3] == 255 {
+                run.fill(c);
+            } else if c[3] != 0 {
+                // Equal to `blend_pixel` at full coverage.
+                simd::blend_solid_full(run, c);
+            }
+            (x, i, rest) = (e, next, tail);
+        }
+    }
+}
+
+/// Where runs end along one row of a linear gradient: the pixel where the position crosses
+/// a table entry's edge, worked out once per row so that each run costs a multiply-add. A
+/// guess: rounding can put it a pixel off.
+struct RunGuess {
+    /// The edge's offset from the entry, in table steps: +½ when the position rises along
+    /// the row, −½ when it falls (`table_index` gives `i` from `t·255` at `i − ½` to `i + ½`).
+    half: f32,
+    /// Pixels per table step, and the pixel at position 0.
+    per_step: f32,
+    at_zero: f32,
+}
+
+impl RunGuess {
+    fn new(ax: f32, row_c: f32) -> Self {
+        let steps = (TABLE_SIZE - 1) as f32;
+        Self {
+            half: if ax > 0.0 { 0.5 } else { -0.5 },
+            per_step: 1.0 / (steps * ax),
+            at_zero: -row_c / ax - 0.5,
+        }
+    }
+
+    /// Where the run from `x` with index `i` should end, in `x + 1..=end`.
+    #[inline]
+    fn end(&self, x: u32, end: u32, i: usize) -> u32 {
+        let lo = x + 1;
+        let g = (i as f32 + self.half) * self.per_step + self.at_zero;
+        // Rounded up into `lo..=end` (NaN to `lo`); exact as `f32` below `MAX_DIMENSION`.
+        if g >= lo as f32 {
+            if g < end as f32 {
+                let t = g as u32;
+                (t + u32::from((t as f32) < g)).clamp(lo, end)
+            } else {
+                end
+            }
+        } else {
+            lo
+        }
+    }
+}
+
+/// The end of the run of pixels from `x` that share index `i` (`index(x)`; `index` monotonic):
+/// the first pixel in `x + 1..end` whose index is not `i`, with its index, or `end` (and `i`)
+/// when there is none. The pixels on both sides of `guess` (in `x + 1..=end`) are looked up
+/// together (neither waits for the other); only a wrong guess falls back to a binary search.
+#[inline]
+fn run_end(x: u32, end: u32, i: usize, guess: u32, index: &impl Fn(u32) -> usize) -> (u32, usize) {
+    let (mut lo, mut hi, mut at_hi) = (x + 1, end, i);
+    let before = if guess > lo { index(guess - 1) } else { i };
+    let at = if guess < end { index(guess) } else { i };
+    if before == i && (at != i || guess == end) {
+        return (guess, at);
+    }
+    // Invariant: the answer lies in `lo..=hi`, and `hi` is `end` or a pixel not in the run.
+    if before != i {
+        (hi, at_hi) = (guess - 1, before);
+    } else {
+        lo = guess + 1;
+    }
+    while lo < hi {
+        let m = lo + (hi - lo) / 2;
+        let k = index(m);
+        if k != i {
+            (hi, at_hi) = (m, k);
+        } else {
+            lo = m + 1;
+        }
+    }
+    (hi, at_hi)
+}
+
 /// Pixels whose colours are looked up at once before they are blended together.
 const CHUNK: usize = 64;
 
@@ -406,6 +545,28 @@ mod tests {
                 ay: 0.002,
                 c: 1.4,
             },
+            // Slow ones, painted run by run: vertical, and runs of about 9, 20 and 600 pixels
+            // each way, across the table's ends.
+            Shader::Linear {
+                ax: 0.0,
+                ay: 0.007,
+                c: 0.2,
+            },
+            Shader::Linear {
+                ax: 0.00045,
+                ay: -0.004,
+                c: -0.02,
+            },
+            Shader::Linear {
+                ax: -0.0002,
+                ay: 0.0001,
+                c: 1.003,
+            },
+            Shader::Linear {
+                ax: 0.0000065,
+                ay: 0.003,
+                c: 0.5,
+            },
             Shader::Radial {
                 inv: lottier_geom::Affine::translate(-60.0, -3.0),
                 focal: lottier_geom::Point::new(4.0, 1.0),
@@ -430,11 +591,11 @@ mod tests {
             });
             let opaque = table.iter().all(|c| c[3] == 255);
             let x0 = next() % 30;
-            let width = 1 + next() % 200;
+            let width = 1 + next() % 600;
             let mut spans = alloc::vec::Vec::new();
             let mut x = next() % 40;
             while x < x0 + width + 20 {
-                let len = 1 + next() % 90;
+                let len = 1 + next() % [3, 90, 400][round as usize % 3];
                 let coverage = if next() % 3 == 0 {
                     (next() % 255) as u8 + 1
                 } else {
@@ -447,18 +608,51 @@ mod tests {
             for shader in &shaders {
                 let y = next() % 100;
                 let (mut a, mut b) = (row.clone(), row.clone());
-                fill_table_row(
-                    &mut a,
-                    x0,
-                    &spans,
-                    y,
-                    shader,
-                    &table,
-                    opaque,
-                    &mut GradientChunk::new(&table),
-                );
+                if paints_in_runs(shader) {
+                    fill_linear_runs(&mut a, x0, &spans, y, shader, &table);
+                } else {
+                    fill_table_row(
+                        &mut a,
+                        x0,
+                        &spans,
+                        y,
+                        shader,
+                        &table,
+                        opaque,
+                        &mut GradientChunk::new(&table),
+                    );
+                }
                 fill_table_row_reference(&mut b, x0, &spans, y, shader, &table);
                 assert_eq!(a, b, "round {round}");
+            }
+        }
+    }
+
+    #[test]
+    fn run_end_finds_the_first_pixel_of_another_index_from_any_guess() {
+        let mut seed = 5_u32;
+        let mut next = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed >> 8
+        };
+        for _ in 0..400 {
+            // A monotonic step function over `0..len`: index `k` from `steps[k]`, rising or
+            // falling.
+            let len = 1 + next() % 40;
+            let mut steps: alloc::vec::Vec<u32> = (0..next() % 6).map(|_| next() % len).collect();
+            steps.sort_unstable();
+            let falling = next() % 2 == 0;
+            let index = |x: u32| {
+                let k = steps.iter().filter(|&&s| s <= x).count();
+                if falling { 100 - k } else { k }
+            };
+            for x in 0..len {
+                let i = index(x);
+                let want = (x + 1..len).find(|&e| index(e) != i).unwrap_or(len);
+                let want_i = if want < len { index(want) } else { i };
+                for guess in x + 1..=len {
+                    assert_eq!(run_end(x, len, i, guess, &index), (want, want_i));
+                }
             }
         }
     }
