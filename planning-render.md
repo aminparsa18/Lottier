@@ -126,6 +126,30 @@ load 4.5 / 2.1 / 4.3; out/bench-compare/20261228-182702), the same 271 files:
 - §1: every criterion still fails; the rlottie ones are within noise of passing; 188 files are
   over 1.5x the faster reference.
 
+**After D1e-D1g** (2026-12-28 night, main at eafc0c3, run by the owner plugged in,
+`CARGO_NET_OFFLINE=true caffeinate -i cargo xtask bench-compare --render --no-live`, 3 rounds,
+load 2.8 / 2.2 / 2.0; out/bench-compare/20261228-232427), the same 271 files:
+
+| | steady total | steady median file | first frame total | first frame median |
+|---|---:|---:|---:|---:|
+| Lottier | 84.2 ms | 0.12 ms | 97.6 ms | 0.13 ms |
+| rlottie | 121.1 ms | 0.13 ms | 104.4 ms | 0.15 ms |
+| tlottie | 35.6 ms | 0.05 ms | 94.0 ms | 0.16 ms |
+
+- Per file, steady: Lottier/rlottie median **0.941** (0.866-1.015; rounds 0.970, 0.952,
+  0.925), total **0.695** (0.466-0.924), slower on 124 of 271; Lottier/tlottie median 1.877
+  (1.641-2.114), total 2.36. First frame: 0.962 against rlottie, 0.948 against tlottie.
+- By feature, against rlottie / tlottie: plain shapes 0.990 / 1.58, **gradients 1.309** /
+  4.09, masks 0.931 / 1.23, mattes 0.617 / 1.81, trims 0.984 / 2.03, repeaters 0.920 / 1.46,
+  precomps 0.884 / 2.06.
+- §1 against rlottie (RD9): median 0.941 and total 0.695 pass (the median's interval reaches
+  1.015); every bucket passes but **gradients** (22 of 35 files slower, most 1.5-1.8x:
+  `issue_2205` 1.82, `gradient_pill` 1.82, `issue_2055` 1.66, `issue_1887` 1.63,
+  `issue_1732` 1.49; `skottie-gradient-opacity` 14.3x, 703 against 49 µs).
+- Drawing check: rlottie 14 files, tlottie 6, as before (`pr_2478`, `skottie_sample_search`,
+  `skottie_fill_rule`: rlottie draws nothing, so their high ratios are not like for like).
+- Fewer noisy files than the battery run: 136 of Lottier's 286 (from 252).
+
 **Profile** (A2, the same list, `render_loop` for 20 s, out/profile/a2-*.txt). Over the whole
 list, three files take a fifth of the time (`issue_1732` 32 ms a frame, `1667-firework` 23 ms,
 `issue_1762` 20 ms). Without the ten heaviest (276 files), self time:
@@ -237,7 +261,7 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   per frame. The A2 profile caps the pool half at about 1.25% of a typical frame (scene
   evaluation 1.0%, path building 0.25%), under the 2% stop rule; and B2 turned out not to need
   the flags (RD7).
-- **B2.** Cached coverage for static subtrees (§3.4): keep a static layer's spans until the
+- **B2. ✅ Done** (2026-12-27). Cached coverage for static subtrees (§3.4): keep a static layer's spans until the
   output size changes; skip its scene work and rasterization entirely. Built as a cache of
   each drawing's coverage, checked by equality (RD7; `crates/lottier/src/backend/cache.rs`):
   scene work still runs (about 1%), rasterizing and stroking an unchanged drawing do not.
@@ -456,6 +480,8 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-28, three-way after D1e-D1g (run by the owner, plugged in): §2 (no change to
+  rendering).
 - 2026-12-28, D1g (radial indices through `i32`): **kept**. `issue_1762`, 9 ms a frame:
   `fill_table_row` 82%; its gradient pixels a pass (3 frames), 1.46 M from drawings whose
   coverage was rebuilt and 1.26 M reused with the same opacity (so a tlottie-style cache of
