@@ -223,18 +223,26 @@ impl DisplayList {
     pub(crate) fn give_back(&mut self, mut path: Path) {
         path.clear();
         self.free.push(path);
+        self.reserve_free();
     }
 
     /// Stores `path` and returns its index.
     pub(crate) fn push_path(&mut self, path: Path) -> u32 {
         self.paths.push(path);
-        // Make room now for every path to come back to the free list at the next `clear`, so
-        // the free list grows while this frame is built, not while the next one starts.
+        self.reserve_free();
+        (self.paths.len() - 1) as u32
+    }
+
+    /// Makes room now for every path to come back to the free list at the next `clear`, so the
+    /// free list grows while this frame is built, not while the next one starts. After every
+    /// `push_path` and `give_back`: a path given back after the frame's last `push_path` once
+    /// made a `clear` grow the list, in a second pass of an animation (a frame order not seen
+    /// before).
+    fn reserve_free(&mut self) {
         let needed = self.paths.len() + self.free.len();
         if self.free.capacity() < needed {
             self.free.reserve(needed - self.free.len());
         }
-        (self.paths.len() - 1) as u32
     }
 
     /// Copies `numbers` into [`DisplayList::stops`].
@@ -276,5 +284,34 @@ impl DisplayList {
     /// The path a command refers to.
     pub(crate) fn path(&self, index: u32) -> Option<&Path> {
         self.paths.get(index as usize)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clear_never_grows_the_free_list() {
+        let clip = Rect::new(0.0, 0.0, 10.0, 10.0);
+        let mut list = DisplayList::default();
+        // Frames that take paths, store some and give back others, the last ones after the
+        // frame's last `push_path`, in counts that change from frame to frame.
+        for frame in 0..40_usize {
+            list.clear(clip);
+            let kept = 1 + frame * 7 % 5;
+            let unused = frame * 3 % 4;
+            let taken: Vec<Path> = (0..kept + unused).map(|_| list.take_path()).collect();
+            let mut taken = taken.into_iter();
+            for p in taken.by_ref().take(kept) {
+                list.push_path(p);
+            }
+            for p in taken {
+                list.give_back(p);
+            }
+            let capacity = list.free.capacity();
+            list.clear(clip);
+            assert_eq!(list.free.capacity(), capacity, "frame {frame}");
+        }
     }
 }

@@ -145,7 +145,9 @@ first frames. One file allocates in steady state: `IconTransitions.json`, once i
 pass and never in the third, a buffer that reaches its size only when the frames come in a new
 order (last frame, then the first again). `tests/alloc.rs` would catch it on a fixture that
 does this; B1 was not built, so it stays open (not in the way of any criterion: steady state
-on every other file allocates nothing).
+on every other file allocates nothing). **Fixed 2026-12-28** (§6): the display list's free list of path
+buffers, grown in `clear` when paths were given back after a frame's last `push_path`; no
+corpus file allocates in steady state now.
 
 What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
 - **Every masked or matted layer is an offscreen layer** (D31, D32): a layer buffer the size of
@@ -422,6 +424,28 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-28, loose ends. **`IconTransitions.json`'s late allocation: fixed.** A backtrace
+  from the counting allocator put it in `DisplayList::clear`: `push_path` makes room in the
+  free list for every path to come back, `give_back` did not, so a frame that gave paths back
+  after its last `push_path` made the next `clear` grow the list (frame 0 after frame 118,
+  first seen in the second pass). `give_back` now makes the same room; a unit test fails on
+  the old code. `render_loop --allocs` over the render list: no file allocates in steady
+  state; first frames 65,671 allocations, 99.5 MB. **`issue_1687`, `issue_1523`, `issue_2066`
+  (10-14% slower after RD8): nothing to fix there.** `issue_2066` is now faster than rlottie
+  (1.33 / 1.49 ms); the other two are tiny frames (23 and 49 µs) whose time is mostly
+  `Surface::clear` (96% and 56%), so a few µs of per-frame bookkeeping show as 10%. Clearing
+  less (only what the last frame drew) would change what the caller's buffer may hold between
+  frames: an API decision, not taken.
+- 2026-12-28, after D1f, a writer for the row being built (`Spans::row_writer`: the row's last
+  span kept in a local, appended when the next run cannot merge): **not kept**. Measured
+  first: edges leave stretches of written cells averaging 3.1 cells a row (81% of them 2-4
+  cells: each segment writes its cell and the next), so dense coverage rows would turn about
+  three one-pixel spans into one; the owner chose this cheap version to test whether that
+  per-span bookkeeping is where the time goes. Same spans (a test against `push`, three
+  mutations caught), but divan, fastest of 2 rounds (load 5-6.8), old/new: `fill_ellipse`
+  512 px 47.6 / 52.1 µs, `fill_star` 58.2 / 62.9 µs, `fill_stroked_ellipse` 111 / 116 µs;
+  with a sentinel span instead of `Option`, slower still (`fill_star` 58 / 70-72 µs).
+  Reverted: the per-span bookkeeping is not the cost, so dense rows are not pursued.
 - 2026-12-28, D1f (empty cells eight at a time in `emit_row`): **kept**. Profile of the
   typical files on main after D1e (20 s, load 2.4-2.7, out/profile/d1f-typical.txt):
   `Rasterizer::fill` 41%, `fill_solid_row` 12.5%, `fill_table_row` 9.5%, `Surface::clear`
