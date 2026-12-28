@@ -323,6 +323,13 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
     loop the compiler vectorizes. Same spans (the D1a test, now with long sparse rows and
     −0 cells). Fill benches 1.6-3.1x; corpus steady frame 0.943 per file, total 0.905, first
     frame 0.858 (§6).
+  - **D1g. ✅ Done** (2026-12-28): radial gradient positions vectorized for real.
+    `issue_1762` (the heaviest corpus file, 9 ms a frame, level with rlottie, 8x tlottie)
+    paints 0.9 M translucent radial pixels a frame, all through D1b's chunk loop, at about
+    9 ns a pixel. The loop computing the table indices did not vectorize: the index went
+    from float to `usize`, which SSE converts one at a time. Through `i32` (the clamped value
+    fits; same truncation, NaN 0 both ways; `table_index_branchless_equals_table_index`
+    covers it) it does. Radial bench 1.5-1.7x; gradient files total 0.804 (§6).
 - **D2.** The `parallel` feature (§3.7): bands of one frame in parallel, if A1 shows frames long
   enough to gain.
 
@@ -430,6 +437,21 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-28, D1g (radial indices through `i32`): **kept**. `issue_1762`, 9 ms a frame:
+  `fill_table_row` 82%; its gradient pixels a pass (3 frames), 1.46 M from drawings whose
+  coverage was rebuilt and 1.26 M reused with the same opacity (so a tlottie-style cache of
+  painted gradient pixels would serve under half); 2.72 M radial, all in full-coverage spans
+  of 16+ px with translucent tables (1.95 M blended). The index loop had 22 scalar
+  `cvttss2si` and no vector conversion. `render_loop` on the file: 27.1 → 18.5 ms a pass.
+  Divan, fastest of 2 rounds (load 3.7-4.0), old/new: `paint_radial_gradient` 256 px
+  237-273 / 176 µs, 512 px 0.91-1.05 / 0.61 ms, 1024 px 3.6 / 2.36 ms; translucent linear
+  and `paint_opaque` level. `bench-compare --render --ab main` on the 35 gradient files
+  (out/bench-compare/20261228-230721, 5 rounds, load 2.4-4): total **0.804** (0.690-0.917;
+  43.5 → 34.9 ms), per-file median 1.007 (within noise: most have no radial gradient);
+  `waves_` 0.601, `skottie-gradient-radial-highlight` 0.609, `issue_1732` 0.712,
+  `issue_1762` 0.753. Its 8 highest measured again, 5 rounds: median 0.976, total 0.971,
+  noise. A mutation (`as i8`) fails the index test. Golden fixtures pass, corpus identical;
+  render fuzz 60 s clean.
 - 2026-12-28, C2 and C3 profiled: **neither built** (the owner's call). Counted per pass over
   the 68 masked and matted files (204 frames): 144 mattes, 106 with a source of one drawing,
   96 of them an opaque solid fill, 68 of those alpha mattes, 64 with content holding no nested

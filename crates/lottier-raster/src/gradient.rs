@@ -117,7 +117,10 @@ pub(crate) fn table_index(t: f32) -> usize {
 #[inline]
 pub(crate) fn table_index_branchless(t: f32) -> usize {
     let max = (TABLE_SIZE - 1) as f32;
-    (t * max + 0.5).clamp(0.0, max) as usize
+    // Through `i32`, which SSE converts four at a time (a float to `usize` it converts one at
+    // a time, which kept the position loop from vectorizing); the clamped value fits either
+    // way and truncates the same, and NaN gives 0 both ways.
+    (t * max + 0.5).clamp(0.0, max) as i32 as usize
 }
 
 /// `v` clamped to [0, 1], NaN as 0.
