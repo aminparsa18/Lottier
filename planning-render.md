@@ -14,7 +14,7 @@ every attempted change to the results log, kept or not.
 
 ---
 
-## 1. Goal and exit criteria (proposed)
+## 1. Goal and exit criteria (settled 2026-12-28, RD9)
 
 "Fast" is measured per frame on the corpus files that Lottier, Samsung rlottie and tlottie all
 render, with the method in §3, at 512 px (and checked at 64, 256 and 1024 px, planning.md §5).
@@ -33,6 +33,11 @@ all of these hold:
    `lottier-raster`'s `simd` module; `no_std + alloc`; the `render` fuzz target clean.
 4. **Stop rule:** the last profile shows no remaining cost above 5% of frame time that a change
    could plausibly cut, or the last three attempted changes each gained less than 2%.
+
+Settled by the owner (RD9): the plan closes on the **rlottie** bars of 1 and 2 (median and
+total, by bucket) with 3 and 4; tlottie's numbers are reported in docs/benchmarks.md, with no
+bar (it draws a shape-only subset and copies a kept frame for static compositions). The steady
+frame is D27's three frames (RD10); files the drawing check flags stay in, named (RD11).
 
 When they hold: mark this plan done in planning.md (M6), update docs/benchmarks.md.
 
@@ -224,7 +229,7 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   and allocation counts per frame for the first frame. Result: the `render_loop` example (§3).
   Findings (§2): rasterizing is two-thirds of a typical frame; one corpus file allocates once in
   its second pass.
-- **A3.** Record the starting numbers in §2 and §6 and settle §1 with the owner.
+- **A3. ✅ Done** (2026-12-28). Starting numbers in §2 and §6; §1 settled by the owner (RD9-RD11).
 
 ### Phase B: work not done twice
 - **B1. Not built** (closed 2026-12-27, RD7). Static flags at compile time (§3.4): which layers,
@@ -330,8 +335,11 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
     from float to `usize`, which SSE converts one at a time. Through `i32` (the clamped value
     fits; same truncation, NaN 0 both ways; `table_index_branchless_equals_table_index`
     covers it) it does. Radial bench 1.5-1.7x; gradient files total 0.804 (§6).
-- **D2.** The `parallel` feature (§3.7): bands of one frame in parallel, if A1 shows frames long
-  enough to gain.
+- **D2. Not in M6** (the owner, 2026-12-28; moved to planning.md M9). The `parallel` feature
+  (§3.7): bands of one frame in parallel, if A1 shows frames long enough to gain. After D1g
+  the median corpus file takes 116 µs a steady frame; 15 files take 1 ms or more (52% of the
+  total time), 2 take 5 ms or more (23%); handing bands to threads costs tens of µs a frame, and
+  the §1 criteria compare per-core speed (RD1).
 
 ### Phase E: close-out
 - **E1.** docs/benchmarks.md gains the render comparison (method, machine, numbers).
@@ -386,12 +394,23 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   in their per-depth buffers and the cache copies coverage in and out (`Spans::copy_from`), so
   every entry can give its memory back past the cap.
 
+- **RD9. The plan closes on rlottie; tlottie is reported** (decided by the owner 2026-12-28,
+  closes O1). §1's criteria 1 and 2 hold against rlottie (per-file median and total ≤ 1.0, every
+  feature bucket ≤ 1.0), with 3 (nothing lost) and 4 (stop rule). tlottie draws a shape-only
+  subset and, for a composition with no animated property, copies a kept frame (about 90 of 271
+  files, about 33 µs each at 512 px): its numbers go in docs/benchmarks.md with that said,
+  without a pass/fail bar. The 1.5x weak-spot bound against the faster reference is dropped with
+  it.
+- **RD10. The steady frame is D27's three frames** (decided by the owner 2026-12-28, closes O2):
+  0, ½ and ¾ of a pass, rendered again by a player that has rendered them once, as
+  `bench-compare --render` measures. Every frame of a pass would be closer to playback but needs
+  thousands of frames per file and new timers in all three engines.
+- **RD11. Files the drawing check flags stay in the comparison** (decided by the owner
+  2026-12-28; RD4): named in the report and in docs/benchmarks.md, not dropped.
+
 ## Open decisions
 
-- **O1. Exit criteria (§1).** Per-file medians against both references, buckets by feature, the
-  1.5x weak-spot bound, the stop rule: proposed above, to be settled once A1 gives the starting
-  numbers.
-- **O2. Which frames count as steady.** D27's three frames, every frame of one pass, or both.
+None.
 
 ---
 

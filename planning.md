@@ -1935,10 +1935,11 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
   goals, exit criteria, method, tasks and results log.
 - Final `Composition` / `Player` / `Surface` API, dynamic properties, dirty rectangles.
 - Cached coverage for static subtrees, zero-allocation steady state (enforced by test).
-- Optional `parallel` feature.
+- Optional `parallel` feature: moved to M9 (the owner, 2026-12-28; planning-render.md D2).
 - `xtask bench-compare` with results published in `docs/benchmarks.md`. Rendering is in since
   2026-12-27 (`--render`, planning-render.md A1).
-- Exit: goal 2 met against rlottie and tlottie on aarch64 and x86_64.
+- Exit: goal 2 met against rlottie on aarch64 and x86_64; tlottie's numbers reported, without a
+  bar (planning-render.md RD9).
 
 ### M7. Containers, images, CLI
 - `.tgs` and dotLottie support, image layers, the `images` feature.
@@ -1955,6 +1956,10 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
 - dotLottie themes and slots.
 - Optional expressions (O7).
 - GPU backend experiment (vello or wgpu) driven by the same display list.
+- Optional `parallel` feature (§3.7), moved from M6: bands of one frame on a caller-chosen pool.
+  Only frames of 1 ms or more would gain (15 of 286 corpus files at the end of M6's speed work;
+  the median file takes about 0.12 ms), and M6's criteria compare per-core speed (planning-render.md
+  RD1, D2).
 
 ---
 
