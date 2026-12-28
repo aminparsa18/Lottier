@@ -457,12 +457,7 @@ impl Band {
             // No segment touched the cells up to the next written one, so the coverage holds:
             // one span for all of them (pushing them one by one merges into the same span, at
             // a call per pixel across a shape's inside).
-            let run = cells
-                .get(i..)
-                .unwrap_or_default()
-                .iter()
-                .position(|&c| c != 0.0)
-                .unwrap_or(cells.len() - i);
+            let run = first_nonzero(cells.get(i..).unwrap_or_default());
             let len = run.min(self.x_end - x);
             out.push(x as u32, len as u32, coverage(sum, rule));
             i += run;
@@ -479,6 +474,23 @@ impl Band {
             out.push(x as u32, (self.x_end - x) as u32, coverage(sum, rule));
         }
     }
+}
+
+/// The index of the first cell of `cells` that is not zero (−0 counts as zero), or its length.
+/// Looked for eight cells at a time, in a loop the compiler vectorizes: the cells between a
+/// shape's edges (75 on average over the corpus) are nearly all zero.
+#[inline]
+fn first_nonzero(cells: &[f32]) -> usize {
+    let (chunks, _) = cells.as_chunks::<8>();
+    let mut skip = 0;
+    for chunk in chunks {
+        if chunk.iter().fold(false, |any, &c| any | (c != 0.0)) {
+            break;
+        }
+        skip += 8;
+    }
+    let rest = cells.get(skip..).unwrap_or_default();
+    skip + rest.iter().position(|&c| c != 0.0).unwrap_or(rest.len())
 }
 
 /// Accumulated winding to 8-bit coverage.
@@ -534,16 +546,20 @@ mod tests {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             seed >> 8
         };
-        for _ in 0..2000 {
-            let stride = 2 + (next() % 40) as usize;
+        for round in 0..2000 {
+            // Short rows, and long ones with long runs of empty cells between written ones.
+            let stride = 2 + (next() % [40, 300][round % 2]) as usize;
+            let density = [4, 40][round % 2];
             let x0 = (next() % 20) as usize;
             // Sometimes the surface ends inside the row, sometimes past it.
             let x_end = x0 + (next() % (stride as u32 + 4)) as usize;
             let band = Band { stride, x0, x_end };
             let mut cells = alloc::vec![0.0_f32; stride];
             for c in cells.iter_mut() {
-                if next() % 4 == 0 {
+                if next() % density == 0 {
                     *c = ((next() % 2001) as f32 - 1000.0) / 500.0;
+                } else if next() % 50 == 0 {
+                    *c = -0.0;
                 }
             }
             let a = (next() as usize) % stride;
