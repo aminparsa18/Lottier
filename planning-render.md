@@ -252,15 +252,21 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   masks, §3.5), without a layer. Built (the mask as a clip on each drawing, the layer's opacity
   on each drawing's; masks given stamps) and measured within noise; the owner dropped it for
   the mattes, which cost more (§6).
-- **C2.** The same for alpha mattes whose content is one drawing.
+- **C2. Not built** (closed 2026-12-28, the owner's call; §6). The same for alpha mattes
+  whose content is one drawing. Of 144 mattes a pass over the masked and matted files, 64
+  qualify (alpha matte, source one opaque solid fill, content without nested layers); all
+  layer and matte work is 15-20% of those files, so at most about 2% of the corpus, and not
+  bit-identical (as C1, which measured within noise).
 - **C4. ✅ Done** (2026-12-27). Applying a track matte row by row: `Canvas::pop_matte` was
   10.7% of the masked and matted files' time, a loop testing the matte's kind and frame at
   every pixel. Now one loop per kind, each row split once into the part the matte covers and
   the parts it does not (a fill there). Bit-identical (a test checks it against the old loop).
   Matted files 0.846, those 68 files 0.954 per file (§6). Chosen by the owner over C2, which
   would only remove layers for mattes over one drawing.
-- **C3.** Layer bounds already cut layers to what they draw (D25); cull whole layers, masks and
-  matte sources whose bounds miss the clip.
+- **C3. Not built** (closed 2026-12-28, the owner's call; §6). Layer bounds already cut
+  layers to what they draw (D25); cull whole layers, masks and matte sources whose bounds
+  miss the clip. Only 5 of 372 layers a pass end up empty over the masked and matted files,
+  and the per-layer work (`layer_bounds`, `matching_push`, `build_mask`) is under 0.7%.
 
 ### Phase D: inner loops
 - **D1.** Profile the corpus at 512 px and take the costs above 5% one by one: likely the
@@ -424,6 +430,16 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-28, C2 and C3 profiled: **neither built** (the owner's call). Counted per pass over
+  the 68 masked and matted files (204 frames): 144 mattes, 106 with a source of one drawing,
+  96 of them an opaque solid fill, 68 of those alpha mattes, 64 with content holding no nested
+  layer (C2's case); 372 layers, 196 masked, 5 empty after the clip (all masked). Profile of
+  those files (20 s, load 2.3-3.6, out/profile/c23-masked.txt, layer functions kept out of
+  line): `fill_table_row` 25.4% (mostly `issue_1762`, 9 ms a frame, 22% of their time),
+  `Rasterizer::fill` 24.2%, `fill_solid_row` 7.6%, `blend_layer_run` 7.0%, SIMD
+  source-over 5.7% (layers and gradients), `Canvas::pop_matte` 5.5%, `Spans::combine` 5.0%,
+  clearing 3.8% + 3.0% (layers); `layer_bounds`, `matching_push`, `build_mask`, `mask_reach`,
+  `push_layer`, `pop_layer` each under 0.7%.
 - 2026-12-28, loose ends. **`IconTransitions.json`'s late allocation: fixed.** A backtrace
   from the counting allocator put it in `DisplayList::clear`: `push_path` makes room in the
   free list for every path to come back, `give_back` did not, so a frame that gave paths back
