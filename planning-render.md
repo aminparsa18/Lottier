@@ -260,6 +260,14 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
     drawing is a solid rectangle at full opacity over every pixel (after clips that hold the
     surface) now skips it: about 11% of corpus frames, up to 1.6x on those files, within
     noise over the corpus (§6).
+  - **D1d. ✅ Done** (2026-12-27): `Spans::combine` walks only the rows and columns that can
+    come out covered. Almost every call is a clip intersection (6,904 calls, 2.15 M rows in a
+    sample, against hundreds for the other modes), and an intersection walked the union of
+    its inputs: a small drawing in a frame-sized clip walked all the clip's rows. Where an
+    uncovered pixel of one side always gives an uncovered result (from the mode and the mask
+    table's ends; a test checks the rule against every value), only that side's rows and
+    columns are walked. Same coverage on every row (a test against the old code). Corpus
+    total 0.954, precomps 0.897, `confetti` 2.9x (§6).
 - **D2.** The `parallel` feature (§3.7): bands of one frame in parallel, if A1 shows frames long
   enough to gain.
 
@@ -367,6 +375,16 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-27, D1d (`Spans::combine` over the covered rows only): **kept**. Divan, fastest of 2
+  rounds, 512 px, old/new: new bench `clip_small_drawing` (a small drawing in a frame-sized
+  clip) 11.4 / 2.63 µs, `mask_intersect` 33.4 / 23.2 µs, `mask_subtract_inverted` 37.0 /
+  34.7 µs. `bench-compare --render --ab main` (out/bench-compare/20261227-191705, load
+  3.4-5.4): total **0.954** (0.918-0.990), per-file median 0.993 (within noise: most files
+  have no clip in effect); precomps 0.897, masks 0.924, mattes 0.946, trims 0.952;
+  `confetti` 0.362, `heart` 0.530, `TypeFace/E` 0.565, `issue_965` 0.569. Highest
+  `skottie-repeater` 1.151: deciding the walk took 512 evaluations a call, replaced by
+  closed-form rules; then `render_loop` timed it level with main (0.74-0.77 ms both) and
+  `confetti` at 1.85 → 0.65 ms. Golden fixtures and corpus identical.
 - 2026-12-27, D1c, solid painting: **nothing kept**. One pass over the typical files: opaque
   full-coverage spans 1.25 M (124 M pixels, average 99), partial-coverage spans 4.64 M (5.2 M
   pixels, 99.5% one pixel long), translucent full-coverage 0.10 M (11 M pixels). Working out
