@@ -226,6 +226,14 @@ impl Pixels<'_> {
         if table.iter().all(|c| c[3] == 0) {
             return;
         }
+        if composite::paints_in_runs(&shader) {
+            for (y, row_spans) in spans.rows() {
+                if let Some(row) = self.row_mut(y) {
+                    composite::fill_linear_runs(row, x0, row_spans, y, &shader, &table);
+                }
+            }
+            return;
+        }
         let opaque = table.iter().all(|c| c[3] == 255);
         let mut chunk = composite::GradientChunk::new(&table);
         for (y, row_spans) in spans.rows() {

@@ -172,7 +172,20 @@ fn paint_linear_gradient(bencher: Bencher, size: u32) {
     bench_paint_with(bencher, size, &paint);
 }
 
-/// A radial gradient with a highlight (R3): a square root per pixel.
+/// A nearly vertical linear gradient: long runs of one table entry along each row.
+#[divan::bench(args = SIZES)]
+fn paint_linear_gradient_vertical(bencher: Bencher, size: u32) {
+    let table = table();
+    let s = size as f32;
+    let paint = Paint::LinearGradient(LinearGradient {
+        table: &table,
+        start: Point::new(0.45 * s, 0.1 * s),
+        end: Point::new(0.55 * s, 0.9 * s),
+        transform: Affine::IDENTITY,
+    });
+    bench_paint_with(bencher, size, &paint);
+}
+
 /// A linear gradient whose opacity runs from 100% to 30%: every pixel is blended.
 #[divan::bench(args = SIZES)]
 fn paint_linear_gradient_translucent(bencher: Bencher, size: u32) {
@@ -200,6 +213,7 @@ fn paint_linear_gradient_translucent(bencher: Bencher, size: u32) {
     bench_paint_with(bencher, size, &paint);
 }
 
+/// A radial gradient with a highlight (R3): a square root per pixel.
 #[divan::bench(args = SIZES)]
 fn paint_radial_gradient(bencher: Bencher, size: u32) {
     let table = table();

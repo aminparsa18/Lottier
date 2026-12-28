@@ -294,6 +294,19 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
     table's ends; a test checks the rule against every value), only that side's rows and
     columns are walked. Same coverage on every row (a test against the old code). Corpus
     total 0.954, precomps 0.897, `confetti` 2.9x (§6).
+  - **D1e. ✅ Done** (2026-12-28): slowly changing linear gradients painted run by run. The
+    worst files against tlottie (`gradient.json`, `issue_1887`, `issue_1407`,
+    `skottie-gradient-opacity`) are static: tlottie keeps a copy of a static composition's
+    frame and copies it out (about 33 µs at 512 px), on about 90 of the 271 files; the owner
+    chose painting speed over a frame cache for now. Against rlottie, which repaints, they
+    are `fill_table_row` (about 90% of their time; 4 ns a pixel on opaque linear). Of the
+    typical files' 6.5 M full-coverage linear gradient pixels a pass, 2.2 M lie in runs of
+    16 px or more sharing one table entry. A linear gradient whose index changes at most
+    once in 8 px is now painted a run at a time: each run's end guessed from the table
+    entry's edge and checked on both sides (the index is monotonic along a row), then one
+    fill or one SIMD blend. Shorter runs keep the pixel by pixel loop (runs cost more there:
+    break-even about 7 px). Bit-identical (tests against the old loop and of the run search
+    from every guess). `gradient.json` 15x, `issue_1407` 9x; gradient files total 0.927 (§6).
 - **D2.** The `parallel` feature (§3.7): bands of one frame in parallel, if A1 shows frames long
   enough to gain.
 
@@ -401,6 +414,29 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-28, D1e (linear gradients run by run): **kept**. Why tlottie wins the worst
+  gradient files: they are static and tlottie copies a kept frame (above; no frame cache for
+  Lottier for now, the owner's call). Profile of the five worst: `fill_table_row` about 90%
+  on the four static ones, rasterizing on `1667-firework`. A first version (runs from 4 px,
+  a division per run, the two checks one after the other) was latency-bound: 2.4x slower at
+  4 px runs. With the guess as one multiply-add per run, both checks independent and runs
+  only from 8 px: a temporary example timing one fill at 512 px over tilts, old/new, runs of ~4 px 609 / 933 µs
+  (why the 8 px floor), ~13 px 644 / 316 µs, ~26 px 619 / 184 µs, vertical 608 / 54 µs.
+  With the choice inside `fill_table_row` its pixel by pixel loop measured 4% slower, so the
+  surface chooses once per fill and `fill_table_row` is unchanged. Divan, fastest of 3 rounds
+  (load 2.9-3.1), old/new: new bench `paint_linear_gradient_vertical` 512 px 627 / 319 µs,
+  1024 px 2.46 / 0.64 ms; `paint_linear_gradient` 512 px 627 / 615 µs; translucent level;
+  untouched code moved: `paint_opaque` 256 px 6.5 / 7.2 µs, radial 1024 px 3.82 / 4.13 ms
+  (layout; the corpus decides). `bench-compare --render --ab main` on the 35 gradient files
+  (out/bench-compare/20261228-190136, 5 rounds, load 2.8-3.1): total **0.927** (0.833-1.020),
+  per-file median 0.990 (0.943-1.037, within noise); `gradient.json` 1061 → 69 µs,
+  `issue_1407` 695 → 76 µs, `issue_1628` 0.438, `issue_1636` 0.589; at most `issue_1717`
+  1.067 (noisy). Whole corpus (out/bench-compare/20261228-192219, 3 rounds, load
+  2.9-4.3): per-file median 1.010 (0.980-1.040), total 1.008, within noise (most files paint
+  no slow gradient); plain shapes 1.026, repeaters 1.077. Its 20 highest files measured
+  again, 5 rounds (20261228-192439, load 2.6-2.8): median 0.993 (0.941-1.045), total 0.990,
+  every round 1.001-1.006: noise. Golden fixtures pass, corpus identical (245 of 267);
+  render fuzz 60 s clean.
 - 2026-12-28, three-way after D1a-D1d (run by the owner): §2 (no change to rendering).
 - 2026-12-27, D1d (`Spans::combine` over the covered rows only): **kept**. Divan, fastest of 2
   rounds, 512 px, old/new: new bench `clip_small_drawing` (a small drawing in a frame-sized
