@@ -95,6 +95,32 @@ out/bench-compare/20261227-174157), the same 271 files:
   `skottie-gradient-opacity` 47x, `gradient.json` 31x. Gradient painting is the next cost.
 - Every §1 criterion still fails, the rlottie ones narrowly.
 
+**After D1a-D1d** (2026-12-28, main at aae954d, run by the owner offline with
+`CARGO_NET_OFFLINE=true caffeinate -i cargo xtask bench-compare --render --no-live`, 3 rounds,
+load 4.5 / 2.1 / 4.3; out/bench-compare/20261228-182702), the same 271 files:
+
+| | steady total | steady median file | first frame total | first frame median |
+|---|---:|---:|---:|---:|
+| Lottier | 104.6 ms | 0.13 ms | 129.2 ms | 0.18 ms |
+| rlottie | 121.0 ms | 0.13 ms | 104.6 ms | 0.15 ms |
+| tlottie | 35.3 ms | 0.05 ms | 94.0 ms | 0.16 ms |
+
+- Per file, steady: Lottier/rlottie median **1.036** (0.837-1.235, within noise), total
+  **0.865** (0.472-1.257): Lottier's total is below rlottie's for the first time;
+  Lottier/tlottie median **2.162** (1.651-2.672), total 2.96. First frame: 1.18 against
+  rlottie, 1.14 against tlottie.
+- By feature, against rlottie / tlottie: plain shapes 1.02 / 1.88, **gradients 1.49 / 5.47**,
+  masks 1.09 / 1.72, mattes 0.67 / 2.02, trims 1.07 / 2.34, repeaters 1.07 / 1.79, precomps
+  1.02 / 2.35.
+- Worst against the faster reference, still gradient files: `gradient.json` 33.5x,
+  `issue_1887` 27.2x, `1667-firework` 25.3x, `issue_1407` 24.0x.
+- **Noisy run**: 252 of Lottier's 286 files flagged noisy (rlottie 236, tlottie 160), and the
+  rounds' medians against rlottie fell 1.106, 1.018, 0.954. Likely CPU frequency (heat or
+  battery); the totals hold up better than the per-file medians. Re-run plugged in, after the
+  machine has idled a few minutes, before reading the rlottie criteria off it.
+- §1: every criterion still fails; the rlottie ones are within noise of passing; 188 files are
+  over 1.5x the faster reference.
+
 **Profile** (A2, the same list, `render_loop` for 20 s, out/profile/a2-*.txt). Over the whole
 list, three files take a fifth of the time (`issue_1732` 32 ms a frame, `1667-firework` 23 ms,
 `issue_1762` 20 ms). Without the ten heaviest (276 files), self time:
@@ -375,6 +401,7 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-28, three-way after D1a-D1d (run by the owner): §2 (no change to rendering).
 - 2026-12-27, D1d (`Spans::combine` over the covered rows only): **kept**. Divan, fastest of 2
   rounds, 512 px, old/new: new bench `clip_small_drawing` (a small drawing in a frame-sized
   clip) 11.4 / 2.63 µs, `mask_intersect` 33.4 / 23.2 µs, `mask_subtract_inverted` 37.0 /
