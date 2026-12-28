@@ -307,6 +307,14 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
     fill or one SIMD blend. Shorter runs keep the pixel by pixel loop (runs cost more there:
     break-even about 7 px). Bit-identical (tests against the old loop and of the run search
     from every guess). `gradient.json` 15x, `issue_1407` 9x; gradient files total 0.927 (§6).
+  - **D1f. ✅ Done** (2026-12-28): `emit_row` looks for the next written cell eight cells at
+    a time. A profile of the typical files after D1e: `Rasterizer::fill` 41% of a frame, of
+    which turning cells into spans (`emit_row`, `coverage`, `Spans::push`) about 28%; per
+    pass it scans 46.4 M empty cells between shapes' edges (0.62 M runs, 75 cells each) one
+    float at a time, besides 3.17 M written cells. The scan now checks chunks of eight in a
+    loop the compiler vectorizes. Same spans (the D1a test, now with long sparse rows and
+    −0 cells). Fill benches 1.6-3.1x; corpus steady frame 0.943 per file, total 0.905, first
+    frame 0.858 (§6).
 - **D2.** The `parallel` feature (§3.7): bands of one frame in parallel, if A1 shows frames long
   enough to gain.
 
@@ -414,6 +422,21 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-28, D1f (empty cells eight at a time in `emit_row`): **kept**. Profile of the
+  typical files on main after D1e (20 s, load 2.4-2.7, out/profile/d1f-typical.txt):
+  `Rasterizer::fill` 41%, `fill_solid_row` 12.5%, `fill_table_row` 9.5%, `Surface::clear`
+  7.7%, `blend_layer_run` 4.0%, `Spans::combine` 3.8%, sorting lines 2.4%; with the
+  rasterizer's parts kept out of line (d1f-split.txt): `emit_row` 15%, `add_row` 10.7%,
+  `coverage` 8.3%, `accumulate` 5.4%, `Spans::push` 4.2%. Counted per pass: 3.17 M written
+  cells, 0.62 M empty runs over 46.4 M cells, 1.6 M `add_row` calls over 2.7 M cells. Divan,
+  fastest of 2 rounds (load 4.0), old/new at 512 / 1024 px: `fill_ellipse` 116.4 / 47.7 µs
+  and 391.9 / 125.1 µs, `fill_star` 114.4 / 58.5 µs and 343 / 163.5 µs,
+  `fill_stroked_ellipse` 176 / 102.4-113.2 µs and 550 / 257-295 µs. `bench-compare --render
+  --ab main` (out/bench-compare/20261228-222400, 3 rounds, load 3.2-4.0): steady per-file
+  median **0.943** (0.919-0.967, every round agrees), total **0.905** (113.5 → 102.7 ms);
+  first frame median 0.858, total 137.2 → 115.5 ms; masks 0.894, repeaters 0.896, precomps
+  0.900, plain shapes 0.957; at most `issue_2205` 1.150 (noise range). Golden
+  fixtures pass, corpus identical (245 of 267); render fuzz 60 s clean.
 - 2026-12-28, D1e (linear gradients run by run): **kept**. Why tlottie wins the worst
   gradient files: they are static and tlottie copies a kept frame (above; no frame cache for
   Lottier for now, the owner's call). Profile of the five worst: `fill_table_row` about 90%
