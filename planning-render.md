@@ -270,10 +270,14 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   trims 0.885, masks 0.892, mattes and precomps 0.918. First frame 1.019 (the path copy on a
   miss). Extended to masks and clips (RD8): masked files 0.737, precomps 0.869, total 0.749.
   Matte sources were drawings already.
-- **B3.** Repeater copies share their first copy's path with a transform per copy, instead of a
-  transformed path copy each.
-- **B4.** Individual trims: measure each shape once per frame (keep the lengths from the total
-  pass for the cut).
+- **B3. Not built** (closed 2026-12-30; §6). Repeater copies share their first copy's path
+  with a transform per copy, instead of a transformed path copy each. In the repeater files
+  path copying (`extend_transformed`) is 0.7% and all scene work 2.2%: at most about 1.5% to
+  gain, under the stop rule. Their cost is rasterizing (line sorting 18.6%, `push_clipped`
+  12.3%), mostly `repro_infinite_loop.json` (61% of their time; rlottie cannot render it).
+- **B4. Not built** (closed 2026-12-30; §6). Individual trims: measure each shape once per
+  frame (keep the lengths from the total pass for the cut). Measuring and trimming are 1.0%
+  of the trim files' time, so measuring once saves at most about 0.5%.
 
 ### Phase C: fewer offscreen layers
 - **C1. Tried, not kept** (2026-12-27; §6). A masked layer that draws one path, or drawings
@@ -493,6 +497,16 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-30, B3 and B4 profiled: **neither built**. `render_loop` for 20 s on each bucket
+  (lists from `lottier info --json` over the render list, as the report's buckets: 10
+  repeater files, 63 trim files; load about 5, Miri running alongside;
+  out/profile/b34-rep.txt, b34-trim.txt). Repeaters: `Rasterizer::fill` 31.7%,
+  `push_clipped` 12.3%, sorting lines 18.6%, `stroke::join` 5.4%, `fill_opaque_row` 4.5%;
+  all scene work 2.2%, `extend_transformed` 0.7%; `repro_infinite_loop.json` is 61% of the
+  time (6.9 ms a frame). Trims: `Rasterizer::fill` 41.1%, `Surface::clear` 12.0%,
+  `fill_opaque_row` 10.5%, `Spans::combine` 6.3%; scene work 4.6%, measuring and trimming
+  1.0% (`PathMeasure::push` 0.5%). Both buckets already beat rlottie (0.920, 0.984); what is
+  left in them is rasterizing and clearing, D1's costs.
 - 2026-12-29, D1h (linear gradients in chunks): **kept**. Divan, fastest of 2 rounds (load
   4.7-6.2), old/new: `paint_linear_gradient` 512 px 637 / 396 µs, 1024 px 2.50 / 1.32-1.52 ms;
   `paint_linear_gradient_translucent` 512 px 602 / 462 µs; `paint_linear_gradient_vertical`
