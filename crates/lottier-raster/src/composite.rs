@@ -116,10 +116,10 @@ pub(crate) fn fill_table_row(
     opaque: bool,
     chunk: &mut GradientChunk,
 ) {
-    // One loop per kind of shader, so the choice is made once per row, not per pixel. Opaque
-    // linear gradients stay pixel by pixel (their position costs a multiply-add, and
-    // `table_index`'s branch is mostly predicted right); radial ones are worked a chunk at a
-    // time, their positions in a loop the compiler vectorizes.
+    // One loop per kind of shader, so the choice is made once per row, not per pixel. Long
+    // full-coverage spans are worked a chunk at a time, their positions in a loop the compiler
+    // vectorizes (square roots included, for radial ones); a constant position has nothing to
+    // vectorize. Linear and constant positions are monotonic along a row, radial ones are not.
     match *shader {
         Shader::Constant(t) => {
             fill_table_row_with(
@@ -129,6 +129,7 @@ pub(crate) fn fill_table_row(
                 table,
                 opaque,
                 false,
+                true,
                 chunk,
                 |_| t,
                 table_index,
@@ -143,7 +144,8 @@ pub(crate) fn fill_table_row(
                 spans,
                 table,
                 opaque,
-                false,
+                true,
+                true,
                 chunk,
                 t_at,
                 table_index,
@@ -159,7 +161,9 @@ pub(crate) fn fill_table_row(
             let py = y as f32 + 0.5;
             let t_at = |x: u32| gradient::radial_t(inv, focal, f, c, k, x as f32 + 0.5, py);
             let index = table_index_branchless;
-            fill_table_row_with(row, x0, spans, table, opaque, true, chunk, t_at, index);
+            fill_table_row_with(
+                row, x0, spans, table, opaque, true, false, chunk, t_at, index,
+            );
         }
     }
 }
@@ -354,16 +358,21 @@ fn fill_table_row_with(
     table: &[[u8; 4]; TABLE_SIZE],
     opaque: bool,
     vectorize: bool,
+    monotone: bool,
     scratch: &mut GradientChunk,
     t_at: impl Fn(u32) -> f32,
     table_index: impl Fn(f32) -> usize,
 ) {
+    // Pixel by pixel, `table_index` is the caller's: the branch of `gradient::table_index` is
+    // mostly predicted right where the position moves one way, the branch-free form (the same
+    // index) where it does not. In a chunk, always the branch-free form, so the position loop
+    // vectorizes.
     let color = |x: u32| table.get(table_index(t_at(x))).copied().unwrap_or_default();
-    // Linear and constant positions move one way along a row (`vectorize` is for radial ones,
-    // which do not), and rounding keeps `t_at` monotonic in x: a span's pixels use only the
-    // table entries between those of its two ends. When all of those are transparent the span
-    // changes nothing. Not checked for a table with no transparent entry.
-    let monotone = !vectorize && scratch.clear.last().is_some_and(|&n| n > 0);
+    // `monotone`: the position moves one way along the row (linear and constant ones; rounding
+    // keeps `t_at` so), so a span's pixels use only the table entries between those of its two
+    // ends. When all of those are transparent the span changes nothing. Not checked for a table
+    // with no transparent entry.
+    let monotone = monotone && scratch.clear.last().is_some_and(|&n| n > 0);
     let clear_span = |chunk: &GradientChunk, first: u32, len: usize| {
         let last = first + len.saturating_sub(1) as u32;
         monotone && chunk.all_clear(table_index(t_at(first)), table_index(t_at(last)))
@@ -402,7 +411,7 @@ fn fill_table_row_with(
                 // The positions first, in a loop the compiler vectorizes, then the colours.
                 let idx = index.get_mut(..n).unwrap_or_default();
                 for (k, i) in idx.iter_mut().enumerate() {
-                    *i = table_index(t_at(x + k as u32)) as u32;
+                    *i = table_index_branchless(t_at(x + k as u32)) as u32;
                 }
                 for (c, &i) in src.iter_mut().zip(idx.iter()) {
                     *c = table.get(i as usize).copied().unwrap_or_default();
