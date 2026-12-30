@@ -302,7 +302,8 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   and the per-layer work (`layer_bounds`, `matching_push`, `build_mask`) is under 0.7%.
 
 ### Phase D: inner loops
-- **D1.** Profile the corpus at 512 px and take the costs above 5% one by one: likely the
+- **D1. ✅ Done** (closed 2026-12-30 by the stop rule, RD12). Profile the corpus at 512 px and
+  take the costs above 5% one by one: likely the
   stroker (joins inside curves), flattening, the rasterizer's accumulation and span output,
   gradient painting, and layer compositing (SIMD since M3, R7).
   - **D1a. ✅ Done** (2026-12-27): `emit_row` pushes a run of empty cells as one span. A
@@ -394,6 +395,15 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   the median corpus file takes 116 µs a steady frame; 15 files take 1 ms or more (52% of the
   total time), 2 take 5 ms or more (23%); handing bands to threads costs tens of µs a frame, and
   the §1 criteria compare per-core speed (RD1).
+- **D3. Clearing only what the last frame drew** (chosen by the owner 2026-12-30 to plan;
+  not started). `Surface::clear` is 8.4% of a typical frame after D1i, at memory speed (D1c
+  already skips it under a full opaque first drawing). A player that knows the caller's buffer
+  still holds its last frame could clear only the pixels that frame drew (the union of its
+  drawings' bounds, which the backend has for culling) instead of the whole surface. That
+  changes what the caller's buffer may hold between frames: today every `render` rewrites
+  every pixel, whatever was there. Open decision O3 settles the contract before any code; it
+  then gets an ADR (a public API contract). To measure first: how much of each frame's
+  surface the last frame's drawings cover over the corpus, which bounds the gain.
 
 ### Phase E: close-out
 - **E1.** docs/benchmarks.md gains the render comparison (method, machine, numbers).
@@ -462,9 +472,21 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
 - **RD11. Files the drawing check flags stay in the comparison** (decided by the owner
   2026-12-28; RD4): named in the report and in docs/benchmarks.md, not dropped.
 
+- **RD12. D1 closes by the stop rule** (decided by the owner 2026-12-30, after D1i). The last
+  profile's costs above 5% of a typical frame are the rasterizer's per-cell work (`add_row`
+  12%, `accumulate` 5.8%, `coverage`), `Surface::clear` (8.4%, at memory speed) and gradient
+  painting (`fill_table_row` 7%, worked on in D1b, D1e, D1g, D1h). Cutting the per-cell work
+  needs a redesign (integer fixed-point cells, for one), which moves coverage against D17's
+  exact reference: not a D1 step. Clearing less is D3.
+
 ## Open decisions
 
-None.
+- **O3. D3's contract.** How a caller says its buffer still holds the last frame: an opt-in
+  on `Player` (the default keeps rewriting every pixel), a separate render call, or the
+  default behaviour (a breaking change to what `render` promises). Under RD2 each engine is
+  timed with its defaults, so an opt-in would not show in §1's numbers unless the comparison
+  opts in too; also what happens when the size or the surface changes between frames (clear
+  everything once).
 
 ---
 
