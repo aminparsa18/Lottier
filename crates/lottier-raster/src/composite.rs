@@ -89,6 +89,25 @@ pub(crate) fn fill_solid_row(row: &mut [u8], x0: u32, spans: &[Span], color: Pre
     }
 }
 
+/// [`fill_solid_row`] for an opaque colour (alpha 255), the same pixels. Its partial-coverage
+/// spans (the edges: 92% of a typical frame's, nearly all one pixel long) are blended a pixel
+/// in one SIMD register ([`simd::blend_opaque_partial`]): `blend_pixel` works its four
+/// channels in 32-bit lanes, with a division. Chosen once per fill by the caller, which keeps
+/// `fill_solid_row`'s loop as it was (a branch on the colour inside it made every span slower).
+#[inline(never)]
+pub(crate) fn fill_opaque_row(row: &mut [u8], x0: u32, spans: &[Span], color: [u8; 4]) {
+    for span in spans {
+        let Some((_, px)) = span_pixels(row, x0, span) else {
+            continue;
+        };
+        if span.coverage == 255 {
+            px.fill(color);
+        } else {
+            simd::blend_opaque_partial(px, color, span.coverage);
+        }
+    }
+}
+
 /// A run of layer pixels `src` onto `dst` with factor `f` and `mode`; see
 /// [`blend_layer_pixel`]. Normal at full factor takes the SIMD loop, which gives the same.
 #[inline]
@@ -584,7 +603,9 @@ mod tests {
                 k: 1.0 / (3600.0 - 17.0),
             },
         ];
-        for round in 0..300 {
+        // Miri runs 20 rounds: the SIMD paths are checked against their scalar versions in
+        // `simd`'s tests.
+        for round in 0..if cfg!(miri) { 20 } else { 300 } {
             // Opaque, translucent, with transparent entries here and there, and transparent
             // over a whole stretch (a highlight).
             let table: [[u8; 4]; TABLE_SIZE] = core::array::from_fn(|i| {
@@ -752,6 +773,92 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    /// `fill_solid_row` as it is, kept here as it was when [`fill_opaque_row`] was added (M6,
+    /// D1i), to check against.
+    fn fill_solid_row_reference(row: &mut [u8], x0: u32, spans: &[Span], color: Premul) {
+        if color.0[3] == 0 {
+            return;
+        }
+        for span in spans {
+            let Some((_, px)) = span_pixels(row, x0, span) else {
+                continue;
+            };
+            if span.coverage == 255 {
+                if color.0[3] == 255 {
+                    px.fill(color.0);
+                } else {
+                    simd::blend_solid_full(px, color.0);
+                }
+            } else {
+                for p in px {
+                    blend_pixel(p, color, span.coverage);
+                }
+            }
+        }
+    }
+
+    /// Every channel value of an opaque colour, over every destination value, at every partial
+    /// coverage, each channel in every lane: [`simd::blend_opaque_partial`] (what this build
+    /// runs) gives what `blend_pixel` gives. 16.7 M pixels: too slow for Miri, which checks the
+    /// SIMD versions against the scalar one in `simd`'s tests.
+    #[test]
+    #[cfg_attr(miri, ignore)]
+    fn opaque_partial_equals_blend_pixel() {
+        for c in 0..255_u8 {
+            for s in 0..=255_u8 {
+                let color = [s, 255 - s, s ^ 0x5a, 255];
+                let dst: alloc::vec::Vec<[u8; 4]> = (0..=255_u8)
+                    .map(|d| [d, d ^ 0xa5, 255 - d, d.rotate_left(3)])
+                    .collect();
+                let mut got = dst.clone();
+                simd::blend_opaque_partial(&mut got, color, c);
+                for (g, mut want) in got.into_iter().zip(dst) {
+                    blend_pixel(&mut want, Premul(color), c);
+                    assert_eq!(g, want, "colour {color:?} at {c}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fill_opaque_row_equals_fill_solid_row() {
+        let mut seed = 3_u32;
+        let mut next = move || {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            seed >> 8
+        };
+        // Miri runs a few dozen rows: the SIMD blend itself is checked in `simd`'s tests.
+        let rounds = if cfg!(miri) { 40 } else { 2000 };
+        for round in 0..rounds {
+            let a = match round % 4 {
+                0 | 1 => 255,
+                2 => 1 + (next() % 254) as u8,
+                _ => 0,
+            };
+            let ch = |v: u32| (v % 256).min(a as u32) as u8;
+            let color = Premul([ch(next()), ch(next()), ch(next()), a]);
+            let x0 = next() % 30;
+            let width = 1 + next() % 300;
+            let mut spans = alloc::vec::Vec::new();
+            let mut x = next() % 40;
+            while x < x0 + width + 20 {
+                let len = 1 + next() % [1, 3, 60][round % 3];
+                let coverage = if next() % 2 == 0 { next() as u8 } else { 255 };
+                spans.push(Span { x, len, coverage });
+                x += len + next() % 3;
+            }
+            let row: alloc::vec::Vec<u8> = (0..width * 4).map(|_| next() as u8).collect();
+            let (mut got, mut want) = (row.clone(), row);
+            if color.0[3] == 255 {
+                fill_opaque_row(&mut got, x0, &spans, color.0);
+            } else {
+                fill_solid_row(&mut got, x0, &spans, color);
+            }
+            fill_solid_row_reference(&mut want, x0, &spans, color);
+            assert_eq!(got, want, "round {round}");
         }
     }
 

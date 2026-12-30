@@ -79,6 +79,25 @@ pub(crate) fn blend_over_full(dst: &mut [[u8; 4]], src: &[[u8; 4]]) {
     }
 }
 
+/// An opaque colour (alpha 255) at partial coverage `c` over `px`: per channel
+/// `(S·c·255 + d·(65025 − 255·c)) / 65025`, rounded once, as `composite::blend_pixel` gives.
+/// Nearly always one pixel (the edge pixels of opaque fills), so the SIMD versions work a pixel
+/// at a time, its four channels in one register: with alpha 255 the formula is
+/// `div255(S·c + d·(255 − c))`, and `S·c + d·(255 − c) <= 65025` fits a `u16` (module docs).
+/// SSE2 only: the scalar version elsewhere, until a NEON one measures faster.
+#[inline]
+pub(crate) fn blend_opaque_partial(px: &mut [[u8; 4]], color: [u8; 4], c: u8) {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: SSE2 is part of the x86_64 baseline: every x86_64 CPU has it.
+    unsafe {
+        x86::blend_opaque_partial_sse2(px, color, c)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        scalar::blend_opaque_partial(px, color, c)
+    }
+}
+
 /// The reference versions, and what every SIMD version does with the pixels left over after
 /// its last full vector.
 pub(crate) mod scalar {
@@ -90,6 +109,20 @@ pub(crate) mod scalar {
         for p in px {
             for (d, s) in p.iter_mut().zip(color) {
                 *d = (s as u32 + div255(*d as u32 * inv)).min(255) as u8;
+            }
+        }
+    }
+
+    /// `composite::blend_pixel`'s formula at partial coverage, for alpha 255 (at most 255, so
+    /// its `min(255)` is left out). On x86_64 only the tests use it.
+    #[cfg(any(test, not(target_arch = "x86_64")))]
+    #[inline]
+    pub(crate) fn blend_opaque_partial(px: &mut [[u8; 4]], color: [u8; 4], c: u8) {
+        let c = c as u32;
+        let inv = 65025 - 255 * c;
+        for p in px {
+            for (d, s) in p.iter_mut().zip(color) {
+                *d = ((s as u32 * c * 255 + *d as u32 * inv + 32512) / 65025) as u8;
             }
         }
     }
@@ -160,6 +193,24 @@ pub(crate) mod x86 {
             }
         }
         scalar::blend_solid_full(rest.as_chunks_mut::<4>().0, color);
+    }
+
+    /// One pixel at a time: `div255(S·c + d·(255 − c))` in the low four 16-bit lanes.
+    ///
+    /// # Safety
+    /// The CPU must support SSE2 (every x86_64 CPU does).
+    #[target_feature(enable = "sse2")]
+    #[inline]
+    pub(crate) unsafe fn blend_opaque_partial_sse2(px: &mut [[u8; 4]], color: [u8; 4], c: u8) {
+        let zero = _mm_setzero_si128();
+        let s = _mm_unpacklo_epi8(_mm_cvtsi32_si128(i32::from_le_bytes(color)), zero);
+        let sc = _mm_mullo_epi16(s, _mm_set1_epi16(c as i16));
+        let k = _mm_set1_epi16(255 - c as i16);
+        for p in px {
+            let d = _mm_unpacklo_epi8(_mm_cvtsi32_si128(i32::from_le_bytes(*p)), zero);
+            let x = div255_sse2(_mm_add_epi16(sc, _mm_mullo_epi16(d, k)));
+            *p = _mm_cvtsi128_si32(_mm_packus_epi16(x, x)).to_le_bytes();
+        }
     }
 
     /// # Safety
@@ -406,6 +457,43 @@ mod tests {
             unsafe { neon::blend_over_full(d, s) }
         }));
         v
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn opaque_partial_versions() -> Vec<(&'static str, fn(&mut [[u8; 4]], [u8; 4], u8))> {
+        alloc::vec![
+            ("dispatch", blend_opaque_partial),
+            #[cfg(target_arch = "x86_64")]
+            ("sse2", |p, color, c| {
+                // SAFETY: every x86_64 CPU has SSE2.
+                unsafe { x86::blend_opaque_partial_sse2(p, color, c) }
+            }),
+        ]
+    }
+
+    #[test]
+    fn opaque_partial_versions_equal_scalar() {
+        let mut rng = Lcg(3);
+        for (name, f) in opaque_partial_versions() {
+            for len in 0..=67 {
+                for start in 0..3 {
+                    for k in 0..6 {
+                        let color = [rng.byte(), rng.byte(), rng.byte(), 255];
+                        let c = match k {
+                            0 => 0,
+                            1 => 254,
+                            _ => rng.byte().min(254),
+                        };
+                        let pixels: Vec<[u8; 4]> = (0..len + start).map(|_| rng.pixel()).collect();
+                        let mut want = pixels.clone();
+                        scalar::blend_opaque_partial(&mut want[start..], color, c);
+                        let mut got = pixels.clone();
+                        f(&mut got[start..], color, c);
+                        assert_eq!(got, want, "{name} len {len} start {start} {color:?} at {c}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

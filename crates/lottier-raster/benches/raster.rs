@@ -102,9 +102,13 @@ fn bench_paint(bencher: Bencher, size: u32, color: Color) {
 }
 
 fn bench_paint_with(bencher: Bencher, size: u32, paint: &Paint<'_>) {
+    bench_paint_path(bencher, size, &scaled(&shape("ellipse"), size), paint);
+}
+
+fn bench_paint_path(bencher: Bencher, size: u32, path: &Path, paint: &Paint<'_>) {
     let mut spans = Spans::new();
     Rasterizer::new().fill(
-        &scaled(&shape("ellipse"), size),
+        path,
         &Affine::IDENTITY,
         FillRule::NonZero,
         size,
@@ -139,6 +143,22 @@ fn clear_surface(bencher: Bencher, size: u32) {
 #[divan::bench(args = SIZES)]
 fn paint_opaque(bencher: Bencher, size: u32) {
     bench_paint(bencher, size, Color::new(0.9, 0.3, 0.2, 1.0));
+}
+
+/// Painting a thin opaque stroke's outline (a 1.5 px stroke around the ellipse): mostly edge
+/// pixels, spans of one pixel with partial coverage, as most of a typical frame's spans are.
+#[divan::bench(args = SIZES)]
+fn paint_stroked_ellipse(bencher: Bencher, size: u32) {
+    let style = StrokeStyle {
+        width: 1.5,
+        cap: LineCap::Butt,
+        join: LineJoin::Round,
+        miter_limit: 4.0,
+    };
+    let mut outline = Path::new();
+    Stroker::new().stroke(&scaled(&shape("ellipse"), size), &style, 0.25, &mut outline);
+    let paint = Paint::Solid(Color::new(0.9, 0.3, 0.2, 1.0));
+    bench_paint_path(bencher, size, &outline, &paint);
 }
 
 #[divan::bench(args = SIZES)]

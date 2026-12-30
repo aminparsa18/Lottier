@@ -208,9 +208,18 @@ impl Pixels<'_> {
                 if c.0[3] == 0 {
                     return;
                 }
-                for (y, row_spans) in spans.rows() {
-                    if let Some(row) = self.row_mut(y) {
-                        composite::fill_solid_row(row, x0, row_spans, c);
+                // Chosen once per fill (an opaque colour's edge pixels are cheaper).
+                if c.0[3] == 255 {
+                    for (y, row_spans) in spans.rows() {
+                        if let Some(row) = self.row_mut(y) {
+                            composite::fill_opaque_row(row, x0, row_spans, c.0);
+                        }
+                    }
+                } else {
+                    for (y, row_spans) in spans.rows() {
+                        if let Some(row) = self.row_mut(y) {
+                            composite::fill_solid_row(row, x0, row_spans, c);
+                        }
                     }
                 }
                 return;
@@ -250,6 +259,7 @@ impl Pixels<'_> {
 mod tests {
     use super::*;
     use alloc::vec;
+    use alloc::vec::Vec;
 
     #[test]
     fn new_checks_size_stride_and_buffer() {
@@ -289,5 +299,38 @@ mod tests {
         // The padding between rows is untouched.
         assert_eq!(&buf[8..12], &[9; 4]);
         assert_eq!(&buf[20..24], &[9; 4]);
+    }
+
+    /// Opaque colours take their own row loop (`fill_opaque_row`); every colour paints what
+    /// `fill_solid_row` gives, at and just below full alpha, in both byte orders.
+    #[test]
+    fn solid_fill_equals_the_row_loop_at_any_alpha() {
+        let (w, h) = (9_u32, 4_u32);
+        let mut spans = Spans::new();
+        spans.begin(0);
+        for y in 0..h {
+            spans.push(y, 1, 40 + 50 * y as u8);
+            spans.push(y + 1, 3, 255);
+            spans.push(y + 4, 1, 200);
+            spans.end_row();
+        }
+        spans.finish();
+        let background: Vec<u8> = (0..w * h * 4).map(|i| (i * 37 % 256) as u8).collect();
+        for format in [PixelFormat::Rgba8Premul, PixelFormat::Bgra8Premul] {
+            for alpha in [253, 254, 255] {
+                let color = Color::new(0.9, 0.3, 0.2, alpha as f32 / 255.0);
+                let mut got = background.clone();
+                let mut s = Surface::new(&mut got, w, h, w as usize * 4, format).unwrap();
+                s.fill(&spans, &Paint::Solid(color), 1.0);
+                let c = s.pixels.to_order(color.premul(1.0));
+                assert_eq!(c.0[3], alpha);
+                let mut want = background.clone();
+                for (y, row_spans) in spans.rows() {
+                    let row = &mut want[(y * w * 4) as usize..((y + 1) * w * 4) as usize];
+                    composite::fill_solid_row(row, 0, row_spans, c);
+                }
+                assert_eq!(got, want, "{format:?} alpha {alpha}");
+            }
+        }
     }
 }
