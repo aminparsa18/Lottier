@@ -372,6 +372,19 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
     rlottie is not like for like: rlottie draws none of its four gradients (only the white
     solid under them), which the drawing check misses because that solid makes every
     engine's alpha full.
+  - **D1i. ✅ Done** (2026-12-30): an opaque colour's edge pixels blended in one SIMD
+    register. A profile of the typical files after D1h (`fill_solid_row` 14%) split the
+    partial-coverage path out: 11.7% of a frame, the memory fill of opaque spans 3.2%. Per
+    pass 2.32 M partial spans, 92% of an opaque colour, 99.5% one pixel long. `blend_pixel`
+    was already vectorized by the compiler (a pixel's channels in 32-bit lanes, two `pmulld`,
+    the division a multiply), but replacing it with a trivial write halved an edge-heavy
+    bench: the arithmetic is half of an edge pixel's cost. With alpha 255 the exact formula
+    is `div255(S·c + d·(255 − c))`, which fits 16-bit lanes: `simd::blend_opaque_partial`
+    (SSE2, the scalar version elsewhere: NEON not measured), in a row loop of its own chosen
+    once per fill (`fill_opaque_row`). Safe-Rust versions were slower (§6). Same pixels (every
+    channel, coverage and destination value against `blend_pixel`; the old row loop; three
+    mutations caught). Edge bench 1.3x; corpus steady frame per-file median 0.984, plain
+    shapes 0.968 (§6).
 - **D2. Not in M6** (the owner, 2026-12-28; moved to planning.md M9). The `parallel` feature
   (§3.7): bands of one frame in parallel, if A1 shows frames long enough to gain. After D1g
   the median corpus file takes 116 µs a steady frame; 15 files take 1 ms or more (52% of the
@@ -493,6 +506,37 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-30, D1i (opaque edge pixels in 16-bit SIMD lanes): **kept**. Profile of the
+  typical files after D1h (20 s, load 5.8-6.8, out/profile/d1i-typical.txt), self time:
+  `Rasterizer::fill` 37.4%, `fill_solid_row` 14.1%, `Surface::clear` 9.1%, `fill_table_row`
+  7.5%, `Spans::combine` 4.5%, `blend_layer_run` 4.5%, `push_clipped` 2.5%; with the
+  rasterizer's parts out of line (d1i-split.txt): `add_row` 12.0%, `coverage` 8.9% (inflated
+  by the call), `Surface::clear` 8.4%, `accumulate` 5.8%, `Spans::push` 4.5%,
+  `first_nonzero` 4.3%, `emit_row` 3.9%; with `fill_solid_row`'s paths out of line
+  (d1i-solid-split.txt): partial-coverage blending 11.7%, the opaque memory fill 3.2%, the
+  rest 2.4%. Counted per pass: 0.57 M `fill_solid_row` calls, 3.0 M spans, 2.32 M partial
+  (2.14 M opaque colour, 2.13 M of those one pixel; 0.18 M translucent). New bench
+  `paint_stroked_ellipse` (a 1.5 px opaque stroke's outline: mostly edge pixels). Ceiling:
+  main with the partial blend replaced by a one-byte write, 512 px 16.5 → 8.0 µs. Tried
+  first, slower (fastest of 2 rounds, 512 px, main 16.5 µs): the four channels in 16-bit
+  lanes of one `u64` (a 26-instruction serial chain) 18.1 µs, inside `fill_solid_row` or in
+  a loop of its own; `[u16; 4]` arithmetic 25.4-25.9 µs (vectorized across pixels for long
+  spans, four scalar `imul` chains for one pixel); and any branch on the colour inside
+  `fill_solid_row`'s span loop made every span slower (even a plain store: 21.6 µs). Kept:
+  SSE2 on one pixel, chosen once per fill. Divan, fastest of 2 rounds (load 3.2-3.8),
+  old/new: `paint_stroked_ellipse` 64 px 2.05 / 1.58 µs, 256 px 8.2 / 6.2 µs, 512 px 16.5 /
+  12.4 µs, 1024 px 35.4 / 26.6 µs; `paint_opaque` 64 px 1.28 / 1.02 µs, 512 px 22.6 /
+  20.8 µs; translucent, gradients, clearing and filling level except `paint_radial_gradient`
+  1024 px 2.57 / 2.62 ms (untouched code: layout). `bench-compare --render --ab main`
+  (out/bench-compare/20261230-145250, 3 rounds, load 3.4-3.7): steady per-file median
+  **0.984** (0.971-0.996; rounds 0.978, 0.985, 0.987), total 0.992 (0.904-1.080, within
+  noise); plain shapes 0.968, the other buckets 0.984-0.994; first frame median 0.994. Its 8
+  highest (up to 1.134) measured again, 5 rounds (20261230-145558, load 2.9): median 0.982,
+  every file 0.977-1.001: noise. Golden fixtures pass, corpus summary identical to the last
+  run; render fuzz 60 s clean. Miri not run to the end here (too slow on this machine; 7 of
+  44 tests passed, not yet the SIMD ones): the owner runs it on a faster one. Two tests run
+  fewer rounds under Miri now (`fill_opaque_row_equals_fill_solid_row` 40,
+  `fill_table_row_equals_the_pixel_by_pixel_loop` 20).
 - 2026-12-29, D1h (linear gradients in chunks): **kept**. Divan, fastest of 2 rounds (load
   4.7-6.2), old/new: `paint_linear_gradient` 512 px 637 / 396 µs, 1024 px 2.50 / 1.32-1.52 ms;
   `paint_linear_gradient_translucent` 512 px 602 / 462 µs; `paint_linear_gradient_vertical`
