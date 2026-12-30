@@ -359,6 +359,19 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
     from float to `usize`, which SSE converts one at a time. Through `i32` (the clamped value
     fits; same truncation, NaN 0 both ways; `table_index_branchless_equals_table_index`
     covers it) it does. Radial bench 1.5-1.7x; gradient files total 0.804 (§6).
+  - **D1h. ✅ Done** (2026-12-29): linear gradients a chunk at a time too. After D1g the
+    gradient bucket was the one §1 bar failing (1.309 against rlottie, 22 of 35 files slower,
+    most 1.5-1.8x). Opaque linear gradients changing faster than D1e's runs were still
+    painted pixel by pixel: D1b had found chunks slower for them, but with the index's
+    `usize` conversion that D1g fixed, so the chunk loop never vectorized. Linear spans of
+    16+ px now take the chunk path; the transparent-span skip stays (whether the position is
+    monotonic is its own flag now), and the per-pixel loop keeps each shader's own index
+    (branchy for linear, branch-free for radial, whose position is not monotonic). Same
+    pixels (the D1b test; two mutations caught). Linear benches 1.3-1.6x; gradient files
+    per-file median 0.917, total 0.930 (§6). `skottie-gradient-opacity`'s 14x against
+    rlottie is not like for like: rlottie draws none of its four gradients (only the white
+    solid under them), which the drawing check misses because that solid makes every
+    engine's alpha full.
 - **D2. Not in M6** (the owner, 2026-12-28; moved to planning.md M9). The `parallel` feature
   (§3.7): bands of one frame in parallel, if A1 shows frames long enough to gain. After D1g
   the median corpus file takes 116 µs a steady frame; 15 files take 1 ms or more (52% of the
@@ -480,6 +493,20 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-29, D1h (linear gradients in chunks): **kept**. Divan, fastest of 2 rounds (load
+  4.7-6.2), old/new: `paint_linear_gradient` 512 px 637 / 396 µs, 1024 px 2.50 / 1.32-1.52 ms;
+  `paint_linear_gradient_translucent` 512 px 602 / 462 µs; `paint_linear_gradient_vertical`
+  (its runs too short for D1e below 512 px) 256 px 166 / 108 µs; `paint_radial_gradient`
+  512 px 664 / 674 µs (layout: its code paths are as on main). A first version used the
+  branchy index pixel by pixel for radial gradients too: radial files 3-4% slower
+  (out/bench-compare/20261229-190637); fixed. `bench-compare --render --ab main` on the 35
+  gradient files (out/bench-compare/20261229-190925, 5 rounds, load 3.5-4.2): per-file
+  median **0.917** (0.827-1.007; rounds 0.911-0.966), total **0.930** (36.6 → 34.1 ms);
+  `gradient_pill` 0.599, `gradient_2` 0.605, `issue_2205` 0.727; radial files `issue_1762`
+  0.952, `skottie-gradient-radial-highlight` 0.867, `issue_1732` 1.032, `waves_` 1.001;
+  highest `pr_1734` 1.125 (small files, noise). rlottie on `skottie-gradient-opacity`, frame
+  0 rendered directly: no pixel but white (Lottier: 168,912 coloured pixels). Golden
+  fixtures pass, corpus identical; render fuzz 60 s clean.
 - 2026-12-28, three-way after D1e-D1g (run by the owner, plugged in): §2 (no change to
   rendering).
 - 2026-12-28, D1g (radial indices through `i32`): **kept**. `issue_1762`, 9 ms a frame:
