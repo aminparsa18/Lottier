@@ -497,16 +497,6 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
-- 2026-12-30, B3 and B4 profiled: **neither built**. `render_loop` for 20 s on each bucket
-  (lists from `lottier info --json` over the render list, as the report's buckets: 10
-  repeater files, 63 trim files; load about 5, Miri running alongside;
-  out/profile/b34-rep.txt, b34-trim.txt). Repeaters: `Rasterizer::fill` 31.7%,
-  `push_clipped` 12.3%, sorting lines 18.6%, `stroke::join` 5.4%, `fill_opaque_row` 4.5%;
-  all scene work 2.2%, `extend_transformed` 0.7%; `repro_infinite_loop.json` is 61% of the
-  time (6.9 ms a frame). Trims: `Rasterizer::fill` 41.1%, `Surface::clear` 12.0%,
-  `fill_opaque_row` 10.5%, `Spans::combine` 6.3%; scene work 4.6%, measuring and trimming
-  1.0% (`PathMeasure::push` 0.5%). Both buckets already beat rlottie (0.920, 0.984); what is
-  left in them is rasterizing and clearing, D1's costs.
 - 2026-12-29, D1h (linear gradients in chunks): **kept**. Divan, fastest of 2 rounds (load
   4.7-6.2), old/new: `paint_linear_gradient` 512 px 637 / 396 µs, 1024 px 2.50 / 1.32-1.52 ms;
   `paint_linear_gradient_translucent` 512 px 602 / 462 µs; `paint_linear_gradient_vertical`
@@ -521,6 +511,16 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   highest `pr_1734` 1.125 (small files, noise). rlottie on `skottie-gradient-opacity`, frame
   0 rendered directly: no pixel but white (Lottier: 168,912 coloured pixels). Golden
   fixtures pass, corpus identical; render fuzz 60 s clean.
+- 2026-12-30, B3 and B4 profiled: **neither built**. `render_loop` for 20 s on each bucket
+  (lists from `lottier info --json` over the render list, as the report's buckets: 10
+  repeater files, 63 trim files; load about 5, Miri running alongside;
+  out/profile/b34-rep.txt, b34-trim.txt). Repeaters: `Rasterizer::fill` 31.7%,
+  `push_clipped` 12.3%, sorting lines 18.6%, `stroke::join` 5.4%, `fill_opaque_row` 4.5%;
+  all scene work 2.2%, `extend_transformed` 0.7%; `repro_infinite_loop.json` is 61% of the
+  time (6.9 ms a frame). Trims: `Rasterizer::fill` 41.1%, `Surface::clear` 12.0%,
+  `fill_opaque_row` 10.5%, `Spans::combine` 6.3%; scene work 4.6%, measuring and trimming
+  1.0% (`PathMeasure::push` 0.5%). Both buckets already beat rlottie (0.920, 0.984); what is
+  left in them is rasterizing and clearing, D1's costs.
 - 2026-12-28, three-way after D1e-D1g (run by the owner, plugged in): §2 (no change to
   rendering).
 - 2026-12-28, D1g (radial indices through `i32`): **kept**. `issue_1762`, 9 ms a frame:
