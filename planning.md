@@ -356,7 +356,7 @@ primary reference; lottie-web behaviour decides the cases the spec leaves open.
 | Image layers (embedded base64 and dotLottie assets; PNG, JPEG, WebP) | ✅ (feature `images`) | |
 | Telegram `.tgs` (gzip) | ✅ (feature `gzip`) | |
 | dotLottie `.lottie` (zip, manifest, multiple animations) | ✅ (feature `dotlottie`) | Themes and slots |
-| Dynamic properties by key path | ✅ | |
+| Dynamic properties by key path | | ✅ (M9, D50) |
 | Markers (named segments) | ✅ | |
 | Text layers | | ✅ glyph outlines through `skrifa`, with font provided by caller |
 | Layer effects (fill, tint, tritone, drop shadow, gaussian blur) | | ✅ |
@@ -1077,12 +1077,13 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   - Lottier never opens files: external images come from the caller's callback. The CLI's reads
     files beside the animation and refuses paths that leave its directory.
 
-- **D46. `rz` on a 2D layer: open** (recorded 2026-12-31, in M7.4; the owner decides). The parser
-  takes `r`, else `rz`, as the rotation on every layer (D23). lottie-web reads `rz` only in a 3D
-  transform, one with `rx` (`TransformProperty.js`), so it does not turn a 2D layer that has only
-  `rz`; lottie-ios does since its pull request 1930. `lottie-ios/.../pr_1930_rz.json` (the only
-  corpus file with it, in scope since M7.4) is excluded until this is settled: following
-  lottie-web means using `rz` only when `rx` is present.
+- **D46. `rz` on a 2D layer: as lottie-web, used only when `rx` is present** (recorded
+  2026-12-31 in M7.4, decided 2026-12-31 by the owner for M8.1). Until then the parser took
+  `r`, else `rz`, as the rotation on every layer (D23). lottie-web reads `rz` only in a 3D
+  transform, one with `rx` (`TransformProperty.js`), so it does not turn a 2D layer that has
+  only `rz`; lottie-ios does since its pull request 1930. lottie-web is the reference wherever
+  the spec is silent (CLAUDE.md), so Lottier follows it. `lottie-ios/.../pr_1930_rz.json`, the
+  only corpus file with it, was excluded until this was settled.
 
 - **D47. How `lottier render` writes several frames** (decided 2026-12-31, in M7.5).
   - `--frames A..B[:STEP]` excludes `B`, like a Rust range, so `0..60` at 60 fps is one second;
@@ -1110,6 +1111,49 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   (from its sixth entry on, headers drift by a few bytes; Info-ZIP and Python's `zipfile` fail
   on 60 of 63 entries) and is left out of the corpus: what cannot be found is an error, not
   searched for.
+
+- **D49. `max_image_pixels` stays 32 Mi by default** (decided 2026-12-31 by the owner,
+  planning M8). 32 Mi pixels is 128 MiB decoded, plus a third for mipmaps (D45). It is a
+  limit on untrusted input like the others, and a caller who trusts its files raises it.
+  `lottie-ios/.../issue_1403.json` (144 images, 87 Mi pixels) stays rejected, a recorded corpus
+  exception.
+
+- **D50. M6's unbuilt API: dynamic properties wait for M9, the dirty rectangle comes in M8.2**
+  (decided 2026-12-31 by the owner, planning M8). Dynamic properties by key path (§3.4) are a
+  feature of their own (key path matching, overrides in the player, evaluation hooks, no
+  allocation per frame) and are not needed for a first release; they go to M9 (0.2), and §4
+  says so. `render` returns a dirty rectangle in 0.1.0 so the C and JS APIs copy the final
+  signature: the bounds this frame drew joined with the last frame's, a conservative answer
+  the backend already has the parts for (it keeps drawing bounds for culling).
+
+- **D51. `unsafe` is allowed in `lottier-capi`'s FFI functions** (decided 2026-12-31 by
+  the owner, planning M8). `extern "C"` functions over raw pointers cannot be written without
+  it. Only there, each block with a `// SAFETY:` comment, the crate's tests run under Miri.
+  Recorded in an ADR and in CLAUDE.md's rule when M8.3 builds it. `lottier-wasm` keeps
+  `#![forbid(unsafe_code)]`: wasm-bindgen's generated code compiles under it.
+
+- **D52. The C header is made by `cbindgen` run as a tool, and committed** (decided
+  2026-12-31 by the owner, planning M8). `cbindgen` is MPL-2.0, which `deny.toml` does not allow
+  as a dependency; installed as a command in CI it never enters the build or what is shipped.
+  The header is committed and CI fails when a fresh one differs.
+
+- **D53. C names** (decided 2026-12-31 by the owner, planning M8). Crate `lottier-capi`, not
+  published to crates.io: it is shipped as source and as prebuilt libraries on a GitHub
+  release. Library `liblottier` (`lottier.dll` on Windows), header `lottier.h`, every symbol
+  prefixed `lottier_`.
+
+- **D54. Wasm: wasm-bindgen with a pinned `wasm-bindgen-cli`, npm package `lottier`** (decided
+  2026-12-31 by the owner, planning M8). `wasm-bindgen` (MIT/Apache-2.0), no `wasm-pack`; the CLI
+  pinned to the crate's version and driven by `cargo xtask wasm`. The npm package is named
+  `lottier`, published by the owner, and built with `images` on (1.30 MB, 453 KB gzipped,
+  measured while planning M8).
+
+- **D55. Release process** (decided 2026-12-31 by the owner, planning M8). Versions in lockstep.
+  The four library crates are all published (`lottier` cannot be published before what it
+  depends on), and `lottier-cli` too, for `cargo install lottier-cli`. Publishing is done by
+  hand from a checklist in `docs/release.md`, with no release tooling, only after the owner's
+  go-ahead each time. MSRV is the oldest toolchain that builds, set as `rust-version` and
+  checked in CI.
 
 ## 8. Open decisions
 
@@ -2078,6 +2122,7 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
   tlottie 1.81x, reported without a bar; numbers in docs/benchmarks.md. Left for M6: aarch64
   (not measured) and Miri over the last SIMD code (D1i, D1j).
 - Final `Composition` / `Player` / `Surface` API, dynamic properties, dirty rectangles.
+  Dynamic properties moved to M9 and dirty rectangles to M8.2 (the owner, 2026-12-31; D50).
 - Cached coverage for static subtrees, zero-allocation steady state (enforced by test).
 - Optional `parallel` feature: moved to M9 (the owner, 2026-12-28; planning-render.md D2).
 - Clearing only what the last frame drew: moved to M9 (the owner, 2026-12-31; planning-render.md
@@ -2320,8 +2365,90 @@ rendering changes.
 - Documentation (rustdoc for every public item, a guide in `docs/`), crates.io release 0.1.0.
 - Exit: published crates, C and wasm examples built in CI.
 
+Steps, one PR each (decided 2026-12-31, with D46 and D49-D55). Mark a step "✅ Done" with
+a line on what landed. Nothing is published to crates.io or npm without the owner's go-ahead
+for that publish. Local checks per step: as M7 (tests with and without std, clippy `-D warnings`
+per crate for each feature set: `lottier-format` and `lottier` with `--no-default-features` and
+with each feature alone; the wasm `no_std` build, `cargo deny`, docs with `-D warnings`, fmt,
+`cargo xtask golden`, and `golden --corpus` when rendering changes), plus each new crate's own.
+
+Found while planning (2026-12-31):
+- `images` builds for `wasm32-unknown-unknown` with std, for each format alone and all three,
+  and works there: `scene-image.json` loaded in a wasm module run by Node (no imports needed)
+  renders three frames byte for byte as natively, with no warnings. Size of a release module
+  with LTO, symbols stripped, no `wasm-opt`: 705 KB (241 KB gzipped) without images, 822 KB
+  with PNG, 1.30 MB (453 KB gzipped) with all three decoders.
+- rustdoc builds for the four library crates with `-D warnings`; `missing_docs` is already
+  denied, so every public item has a doc comment. What is missing is the guide, crate READMEs,
+  and crate-level docs that are out of date (`lottier`'s still calls itself "a first API
+  (milestone M4)"; the README says "nothing renders yet").
+- M6's API items are not built: dynamic properties by key path (§3.4, §4 marks them v1) and
+  `render` returning a dirty rectangle (§3.6). The C and JS APIs wrap whatever `Player` is at
+  0.1.0 (D50).
+- wasm-bindgen's generated code compiles under `#![forbid(unsafe_code)]`, so `lottier-wasm`
+  keeps the rule; pixels reach JS as a pointer and length into the module's memory, which
+  needs no `unsafe` on the Rust side. A C API cannot: `extern "C"` functions taking raw
+  pointers need `unsafe` (D51).
+- `cbindgen` is MPL-2.0, which `deny.toml` does not allow as a dependency (D52).
+- The names `lottier`, `lottier-geom`, `-format`, `-raster`, `-capi`, `-wasm`, `-cli` and
+  `-scene` are free on crates.io, and `lottier` on npm.
+- `lottier-raster` has no wasm SIMD128 path (§3.5 plans one); the wasm build uses the scalar
+  blends. Left for M9 unless a demo shows it matters.
+
+- **M8.1. Behaviour settled before 0.1.0.** D46: `rz` turns a layer only when `rx` is
+  present, as lottie-web; `pr_1930_rz` comes back into the corpus. D49: `max_image_pixels`
+  stays 32 Mi, and `issue_1403`'s exception says why. `golden --corpus` rerun and its pass rate
+  recorded.
+- **M8.2. The Rust API for 0.1.0.** `Player::render` returns a dirty rectangle (D50): the bounds
+  this frame drew joined with the last frame's. Then a review of every public item of the
+  four library crates: `#[non_exhaustive]` on public enums and structs that may grow (errors,
+  warnings, features, options, model types), nothing public that only tests need (or behind
+  `test-support`),
+  re-exports the facade's users need without naming the inner crates, `Composition::model()`
+  documented as the inner crate's model (its semver is the inner crate's). Crate-level docs
+  rewritten for what each crate does now; each crate's README; `Cargo.toml` metadata
+  (description, keywords, categories, readme, `documentation`), `[package.metadata.docs.rs]`
+  features; MSRV found by building with older toolchains, set as `rust-version`, checked in CI.
+  `cargo package` for each library crate in CI (catches files missing from the package).
+- **M8.3. C API** (`crates/lottier-capi`, names and header per D51-D53). Opaque handles:
+  `lottier_composition` (load from bytes with options; external images through a callback
+  with a `void *user` that copies what it is given before returning; feature report and
+  warnings as counts and strings; size, frame rate, in and out points, markers),
+  `lottier_dotlottie` (read an archive, count and ids of its animations, initial id, load one
+  by id), `lottier_player` (new, render a frame into a caller buffer with width, height,
+  stride and pixel format). Every function checks its pointers and returns a status code; the
+  last error's message is kept per handle, not in a global. No panics cross the boundary
+  (Rust aborts there; the facade does not panic on input). `cdylib` and `staticlib`.
+  `examples/c/`: render one frame to a PPM file with no library but the C standard one, built
+  and run in CI on Linux, macOS and Windows (MSVC), and under AddressSanitizer on Linux. Rust
+  tests call every function, null and bad arguments included; Miri runs them. Fuzz: the
+  `render` target through the C API is not needed (same code); one through the callback is.
+- **M8.4. WebAssembly package** (`crates/lottier-wasm`, npm package `lottier`, D54). wasm-bindgen
+  classes `Composition` (from bytes; external images from a map the JS wrapper fills: it asks
+  which images a file names, fetches them, then loads; dotLottie animations listed and picked
+  by id) and `Player` (render a frame at a size; pixels as a view over the module's memory,
+  ready for `ImageData`). A small ESM wrapper and TypeScript types. Built by
+  `cargo xtask wasm` with `wasm-bindgen-cli` pinned to the crate's version (D54). Tests under
+  Node in CI (`wasm-bindgen-test`, or the Node check above): a fixture renders equal to the
+  native facade's pixels. `examples/web/`: a demo page (file picker or drop, play and pause,
+  frame slider, size, feature report), built in CI, served by `cargo xtask wasm --serve`.
+  Module size recorded per feature set.
+- **M8.5. Guide.** `docs/guide.md`: loading (formats, `LoadOptions` and what each limit
+  stops, untrusted input), the feature report and warnings, `Composition` and `Player`
+  (sharing, threads, no allocation per frame), surfaces and pixel formats, images (formats,
+  external images, the pixel limit), dotLottie, markers, the CLI, the C API and the wasm
+  package, with examples that are tested (doc tests or CI builds). README rewritten for the
+  state at 0.1.0 (what renders, corpus pass rate, speed against rlottie and tlottie).
+- **M8.6. Release 0.1.0.** Release process per D55: version 0.1.0 on the published crates,
+  `CHANGELOG.md`'s "Unreleased" becomes 0.1.0, a `docs/release.md` checklist, CI jobs from
+  M8.2-M8.4 green, `cargo publish --dry-run` for each crate in order (geom, format, raster,
+  lottier, then `lottier-cli`), a tag; prebuilt C libraries on the GitHub release (D53);
+  the npm package by the owner (D54). Then, with the owner's go-ahead, the publish itself.
+  **Exit**: published crates, C and wasm examples built in CI.
+
 ### M9. After v1
 - Text layers, layer effects, remaining modifiers and blend modes, mask feather.
+- Dynamic properties by key path (§3.4), moved from M6 (D50).
 - dotLottie themes and slots.
 - Optional expressions (O7).
 - GPU backend experiment (vello or wgpu) driven by the same display list.
