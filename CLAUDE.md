@@ -47,8 +47,9 @@ crates/lottier-format   data model (src/model/), JSON parser (src/parse/: a hand
                         crash fixes), dos (tlottie cases), reader, containers, dotlottie; every one checks error offsets
                         (tests/common, feature `test-support`); benches/parse.rs
 crates/lottier-cli      `lottier info <file> [--json]` (lottier-format) and `lottier render` (src/render.rs:
-                        facade + png, D21; tests/render.rs compares the PNG with the facade) (binary
-                        name `lottier`; std)
+                        facade + png, D21; frame ranges to PNG sequences, APNG, GIF, WebP in
+                        src/encode.rs, D40, D47; tests/render.rs decodes each back and compares
+                        with the facade) (binary name `lottier`; std)
 crates/lottier-geom     f32 geometry (M2 done, D14): Point, Affine, Rect, Path (+ Lottie bezier input),
                         CubicBez, flattening (src/flatten.rs), PathMeasure + TrimRange
                         (src/measure.rs, src/trim.rs; lottie-web's trim rules), rect/ellipse/
@@ -163,6 +164,7 @@ cargo xtask corpus --check                 # ...then parse every file: loads / r
 cargo bench -p lottier-format --bench parse  # divan parse speed (corpus needs the cache)
 cargo run -p lottier-cli -- info anim.json [--json]
 cargo run -p lottier-cli -- render anim.json -o out.png [--frame N] [--size WxH] [--background '#ffffff']
+cargo run -p lottier-cli -- render anim.json -o out.webp [--frames A..B[:STEP]]   # or .apng, .gif, out-%04d.png
 cargo xtask bench-compare                  # parse speed and memory vs rlottie and tlottie (~5 min);
                                            # report.md + summary.svg in out/bench-compare/<time>/
 cargo xtask bench-compare --ab main        # working tree vs a commit: keep a change only if it measures

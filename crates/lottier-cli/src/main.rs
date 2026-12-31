@@ -4,6 +4,7 @@
 //! used, features Lottier v1 cannot render, and warnings. `lottier render` draws one frame to a
 //! PNG (see [`render`]).
 
+mod encode;
 mod render;
 
 use std::collections::BTreeMap;
@@ -17,11 +18,16 @@ const USAGE: &str = "\
 usage: lottier <command> [args]
 
 commands:
-  info <file> [--json]   describe a Lottie JSON file
-  render <file> -o <out.png> [--frame N] [--size WxH] [--background COLOR]
-                         render one frame to a PNG (default: the first frame, at the
-                         composition's size, transparent background; COLOR is #rrggbb
-                         or #rrggbbaa)";
+  info <file> [--json]   describe a Lottie file (.json, .tgs or .lottie)
+  render <file> -o <out> [--frame N | --frames A..B[:STEP]] [--format F] [--size WxH]
+         [--background COLOR]
+                         render frames: one frame to out.png (the first by default), a
+                         numbered PNG sequence (-o out-%04d.png), or an animated .apng,
+                         .gif or .webp (the whole animation by default; F names the format
+                         when the extension does not). A..B: frames from A, before B, every
+                         STEP (default 1); either end may be left out. At the composition's
+                         size, transparent background; COLOR is #rrggbb or #rrggbbaa. A
+                         GIF keeps pixels at half alpha or more, opaque.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

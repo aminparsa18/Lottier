@@ -1084,6 +1084,22 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   corpus file with it, in scope since M7.4) is excluded until this is settled: following
   lottie-web means using `rz` only when `rx` is present.
 
+- **D47. How `lottier render` writes several frames** (decided 2026-12-31, in M7.5).
+  - `--frames A..B[:STEP]` excludes `B`, like a Rust range, so `0..60` at 60 fps is one second;
+    the default is the animation's in and out points, step 1. `--frame` and `--frames` exclude
+    each other; at most 100 000 frames.
+  - A `.png` output stays one frame (the first, or `--frame`) unless its name has a `%d` or
+    `%0Nd` pattern, which numbers the files from 0; several frames into a plain name are an
+    error rather than one file overwritten.
+  - Each frame lasts `STEP / fr` seconds. APNG stores it as an exact fraction when that is one
+    over a whole number (1/60 s, not 17/1000), else in milliseconds; GIF in hundredths (1/60 s is
+    shown for 2/100: the format cannot say better); WebP in milliseconds. All loop forever.
+  - GIF has one bit of alpha: a pixel below half alpha is the transparent colour, the rest is
+    its straight colour, opaque; frames dispose to the background so transparent parts clear.
+    `--background` flattens first, as for PNG. Colours go through `gif`'s NeuQuant at speed 10.
+  - WebP frames are whole-canvas lossless frames that replace the canvas (no blending, no
+    disposal); the canvas starts transparent.
+
 ## 8. Open decisions
 
 Each has a recommendation; confirm or change before the milestone that needs it.
@@ -2213,7 +2229,7 @@ rendering changes.
     `pr_1930_rz`: D46). `issue_1403` (144 images of 828 x 734, 87 Mi pixels) is now rejected
     by `max_image_pixels`. External images stay out of scope (14 files): the corpus does not
     hold their files.
-- **M7.5. CLI output.** `lottier render` gains `--frames A..B[:STEP]` (default the whole
+- **M7.5. CLI output.** ✅ Done. `lottier render` gains `--frames A..B[:STEP]` (default the whole
   animation) and `--format png|apng|gif|webp` (from `-o`'s extension by default). PNG writes a
   sequence (`-o out-%04d.png`); APNG, GIF and WebP one file timed at the composition's frame
   rate (D40). GIF: frames quantized by the `gif` crate, transparency as one key colour below
@@ -2221,6 +2237,19 @@ rendering changes.
   own `ANIM`/`ANMF` container, with a decoder test. Tests: each format decoded back (the `png`,
   `gif` and `image-webp` decoders) and compared with the facade's frames: exact for PNG, APNG
   and WebP, within the quantizer's error for GIF; frame count and timing.
+  Landed (rules in D47):
+  - `lottier-cli/src/encode.rs`: `Format`, `FrameRange` (`A..B[:STEP]`, either end optional),
+    `%d`/`%0Nd` names, and one `Sink` per format: PNG files, APNG (`png`), GIF (`gif` 0.14 with
+    its NeuQuant quantizer; MIT OR Apache-2.0, `color_quant` MIT, `weezl` MIT OR Apache-2.0),
+    WebP (lossless frames from `image-webp`, our `VP8X`/`ANIM`/`ANMF` container). Frames are
+    rendered one at a time through one `Player`; only WebP keeps its encoded frames until the
+    end.
+  - Tests: `lottier-cli/tests/render.rs` (5 new): a PNG sequence, an APNG and a WebP decoded back
+    equal the facade's frames byte for byte, with their timing (1/10 s for every third frame at
+    30 fps) and frame count; a GIF with and without `--background` keeps transparency below half
+    alpha and colours within a mean of 2 levels; several frames into a plain `.png` fail with a
+    message. Unit tests for formats, ranges, patterns and delays. libwebp's `webpinfo` and Pillow
+    read all three animated files (4 frames, 100 ms each, looping).
 - **M7.6. `lottier diff`.** `lottier diff A B` compares two PNGs, or two animations rendered at
   the same frames and size, with FLIP: mean and maximum per frame, an optional heat-map PNG
   (`--out`), and a failing exit status above `--threshold`. FLIP moves from `xtask/src/flip.rs`

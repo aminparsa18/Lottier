@@ -12,6 +12,8 @@ name = "lottier"
 path = "src/main.rs"
 
 [dependencies]
+gif = "0.14.2"
+image-webp = "0.2.5"
 lottier = { path = "../lottier", version = "0.0.0" }
 lottier-format = { workspace = true, features = ["std", "gzip", "dotlottie"] }
 # PNG output for `lottier render` (planning.md D21).
