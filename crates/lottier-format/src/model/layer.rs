@@ -148,7 +148,8 @@ pub struct Transform {
     pub position: Position,
     /// `s`: scale, in percent (100 = unscaled).
     pub scale: Property<Vec2>,
-    /// `r` (or `rz` on 3D layers): rotation in degrees, clockwise.
+    /// Rotation in degrees, clockwise: `r`, or on a 3D transform (one with `rx`) `rz`, as
+    /// lottie-web reads them. `rz` without `rx` is ignored.
     pub rotation: Property<f32>,
     /// `o`: opacity, 0 to 100.
     pub opacity: Property<f32>,

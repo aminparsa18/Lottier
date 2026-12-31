@@ -429,16 +429,13 @@ fn gradient(cx: &mut Ctx, r: &mut RawShape) -> Gradient {
 
 /// The transform of a `tr` item, from the superset record.
 fn shape_transform(cx: &mut Ctx, r: &mut RawShape) -> Transform {
-    let rotation = match (r.r.take(), r.rz.take()) {
-        (Some(p), _) => p.scalar(cx),
-        (None, Some(rz)) => rz,
-        (None, None) => Property::Static(0.0),
-    };
     let t = RawTransform {
         a: r.a.take().map(|p| convert(cx, p)),
         p: r.p.take(),
         s: r.s.take().map(|p| convert(cx, p)),
-        r: Some(rotation),
+        // `RawTransform::build` picks `r` or `rz`, as for layers (D46).
+        r: r.r.take().map(|p| p.scalar(cx)),
+        rz: r.rz.take(),
         o: r.o.take(),
         sk: r.sk.take(),
         sa: r.sa.take(),

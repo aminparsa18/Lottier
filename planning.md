@@ -1115,8 +1115,8 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
 - **D49. `max_image_pixels` stays 32 Mi by default** (decided 2026-12-31 by the owner,
   planning M8). 32 Mi pixels is 128 MiB decoded, plus a third for mipmaps (D45). It is a
   limit on untrusted input like the others, and a caller who trusts its files raises it.
-  `lottie-ios/.../issue_1403.json` (144 images, 87 Mi pixels) stays rejected, a recorded corpus
-  exception.
+  `lottie-ios/.../issue_1403.json` (144 images, 87 Mi pixels) stays rejected: the corpus
+  report lists it among the rejected files with the limit it breaks.
 
 - **D50. M6's unbuilt API: dynamic properties wait for M9, the dirty rectangle comes in M8.2**
   (decided 2026-12-31 by the owner, planning M8). Dynamic properties by key path (§3.4) are a
@@ -2395,10 +2395,22 @@ Found while planning (2026-12-31):
 - `lottier-raster` has no wasm SIMD128 path (§3.5 plans one); the wasm build uses the scalar
   blends. Left for M9 unless a demo shows it matters.
 
-- **M8.1. Behaviour settled before 0.1.0.** D46: `rz` turns a layer only when `rx` is
-  present, as lottie-web; `pr_1930_rz` comes back into the corpus. D49: `max_image_pixels`
-  stays 32 Mi, and `issue_1403`'s exception says why. `golden --corpus` rerun and its pass rate
+- **M8.1. Behaviour settled before 0.1.0.** ✅ Done. D46: `rz` turns a layer only when `rx`
+  is present, as lottie-web; `pr_1930_rz` comes back into the corpus. D49: `max_image_pixels`
+  stays 32 Mi, and `issue_1403` stays rejected. `golden --corpus` rerun and its pass rate
   recorded.
+  Landed:
+  - `lottier-format`: `RawTransform::build` picks the rotation for layers and shape groups
+    (`tr`, which now passes `r` and `rz` through instead of merging them first): `rz` when
+    `rx` is present, else `r`; a 3D transform without `rz` falls back to `r` (lottie-web throws
+    on it). Two changes for files: a 2D transform with only `rz` no longer turns, and a 3D one
+    with both turns by `rz` instead of `r`.
+  - Test: `tests/malformed.rs` `rotation_r_or_rz`, five key sets on a layer and on a group;
+    the old parser fails it.
+  - Corpus: `pr_1930_rz`'s exclusion removed; it passes at 0.0052 on its three frames, as its
+    `r` twin does. **330 of 352 counted entries pass (93.8%)**, from 329 of 351; the same 22
+    files fail. `issue_1403` is one of the two rejected files, reported with the limit it
+    breaks (`assets[55]`); rejected files are never counted, so it needs no exception entry.
 - **M8.2. The Rust API for 0.1.0.** `Player::render` returns a dirty rectangle (D50): the bounds
   this frame drew joined with the last frame's. Then a review of every public item of the
   four library crates: `#[non_exhaustive]` on public enums and structs that may grow (errors,
