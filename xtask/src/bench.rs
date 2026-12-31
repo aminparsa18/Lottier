@@ -688,8 +688,14 @@ fn count_allocations(
     }
     let text = String::from_utf8_lossy(&out.stdout);
     std::fs::write(tsv, text.as_bytes()).map_err(|e| format!("{}: {e}", tsv.display()))?;
+    record_allocations(state, col, &text);
+    Ok(())
+}
+
+/// Folds an allocation count's output (`allocs-<engine>.tsv`) into the state.
+fn record_allocations(state: &mut State, col: usize, text: &str) {
     let Some(counted) = state.memory.get_mut(col) else {
-        return Ok(());
+        return;
     };
     for line in text.lines() {
         let mut parts = line.split('\t');
@@ -710,7 +716,6 @@ fn count_allocations(
             counted.insert(path.to_string(), m);
         }
     }
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1814,16 +1819,36 @@ fn summary_card(state: &State, meta: &Meta) -> Option<String> {
         state.rounds,
         if state.rounds == 1 { "" } else { "s" }
     );
-    let note = if state.columns.iter().any(|c| c == "rlottie") {
-        "rlottie's numbers include decoding embedded images and building its renderer tree; \
-         tlottie reads a smaller, shape-only model."
+    let mode = if state.what == "render" {
+        crate::svg::Mode::Render
     } else {
-        ""
+        crate::svg::Mode::Parse
     };
-    let what = if state.memory.iter().any(|m| !m.is_empty()) {
-        "parse speed and memory"
-    } else {
-        "parse speed"
+    let has = |name: &str| state.columns.iter().any(|c| c == name);
+    let note = match mode {
+        crate::svg::Mode::Parse if has("rlottie") => {
+            "rlottie's numbers include decoding embedded images and building its renderer tree; \
+             tlottie reads a smaller, shape-only model."
+        }
+        crate::svg::Mode::Render if has("tlottie") => {
+            "Each engine at its defaults, on one thread. tlottie draws a shape-only subset, and \
+             copies a frame it kept when nothing is animated."
+        }
+        crate::svg::Mode::Render if has("rlottie") => "Each engine at its defaults, on one thread.",
+        _ => "",
+    };
+    let what = match mode {
+        crate::svg::Mode::Render => "render speed",
+        crate::svg::Mode::Parse if state.memory.iter().any(|m| !m.is_empty()) => {
+            "parse speed and memory"
+        }
+        crate::svg::Mode::Parse => "parse speed",
+    };
+    let files = match mode {
+        crate::svg::Mode::Render => {
+            format!("Lottie files, {RENDER_SIDE} px on the longer side")
+        }
+        crate::svg::Mode::Parse => "Lottie files".to_string(),
     };
     let (title, subtitle) = match (&meta.ab, &meta.old_rev) {
         (Some(rev), Some(sha)) => {
@@ -1844,7 +1869,7 @@ fn summary_card(state: &State, meta: &Meta) -> Option<String> {
             (
                 format!("Lottier {what} vs {}", others.join(" and ")),
                 format!(
-                    "{} Lottie files. Lower is better; bars and ratios are relative to {}.",
+                    "{} {files}. Lower is better; bars and ratios are relative to {}.",
                     s.common.len(),
                     if others.contains(&"rlottie") {
                         "rlottie"
@@ -1858,6 +1883,7 @@ fn summary_card(state: &State, meta: &Meta) -> Option<String> {
     crate::svg::summary(
         state,
         &s,
+        mode,
         &crate::svg::Text {
             title: &title,
             subtitle: &subtitle,
@@ -1865,4 +1891,106 @@ fn summary_card(state: &State, meta: &Meta) -> Option<String> {
             footer: &footer,
         },
     )
+}
+
+#[cfg(test)]
+mod card_tests {
+    use super::*;
+
+    /// Rebuilds a three-way run's state and meta from its directory: the round TSVs replayed as
+    /// the timers' output, the allocation counts, and report.md's run line.
+    fn state_from_run(dir: &Path) -> Result<(State, Meta), String> {
+        let read = |name: &str| {
+            std::fs::read_to_string(dir.join(name)).map_err(|e| format!("{name}: {e}"))
+        };
+        let columns: Vec<String> = ["lottier", "rlottie", "tlottie"]
+            .iter()
+            .filter(|e| dir.join(format!("best-{e}.tsv")).is_file())
+            .map(|e| e.to_string())
+            .collect();
+        let rounds = (1..)
+            .take_while(|r| dir.join(format!("round{r}-lottier.tsv")).is_file())
+            .count();
+        let mut state = State::new("three-way".into(), columns.clone(), 0, rounds);
+        let render = dir.join("render-list.txt").is_file();
+        let lines = |text: String| -> Vec<String> {
+            text.lines()
+                .filter_map(|l| l.split('\t').next())
+                .filter(|l| !l.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        if render {
+            state.what = "render";
+            state.files = lines(read("render-list.txt")?);
+            render_list(&mut state)?;
+        } else {
+            state.files = lines(read("files.txt")?);
+        }
+        for round in 0..rounds {
+            for (col, e) in columns.iter().enumerate() {
+                let text = read(&format!("round{}-{e}.tsv", round + 1))?;
+                for line in text.lines() {
+                    record_line(&mut state, col, round, line);
+                }
+                let total = state
+                    .per_round
+                    .get(round)
+                    .and_then(|r| r.get(col))
+                    .map(|m| m.values().sum());
+                if let Some(t) = state
+                    .pass_totals
+                    .get_mut(round)
+                    .and_then(|r| r.get_mut(col))
+                {
+                    *t = total;
+                }
+            }
+        }
+        for (col, e) in columns.iter().enumerate() {
+            if let Ok(text) = read(&format!("allocs-{e}.tsv")) {
+                record_allocations(&mut state, col, &text);
+            }
+        }
+        // "<stamp> · <commit> · <machine>. <files> files, ..."
+        let report = read("report.md")?;
+        let run = report
+            .lines()
+            .find(|l| l.matches(" · ").count() >= 2)
+            .ok_or("report.md: no run line")?;
+        let mut parts = run.splitn(3, " · ");
+        let (Some(stamp), Some(commit), Some(rest)) = (parts.next(), parts.next(), parts.next())
+        else {
+            return Err("report.md: run line".into());
+        };
+        let machine = rest.split_once(". ").map_or(rest, |x| x.0);
+        let meta = Meta {
+            stamp: stamp.to_string(),
+            commit: commit.to_string(),
+            machine: machine.to_string(),
+            loads: Vec::new(),
+            old_rev: None,
+            ab: None,
+        };
+        Ok((state, meta))
+    }
+
+    /// `BENCH_RUN=out/bench-compare/<time> cargo test -p xtask regenerate_card -- --ignored`
+    /// writes that run's card again, with this svg.rs, as `summary.regenerated.svg` next to it.
+    /// Needs the corpus cache for a render run (its feature buckets come from the files).
+    #[test]
+    #[ignore = "needs a bench-compare run directory: set BENCH_RUN"]
+    fn regenerate_card() {
+        let Ok(run) = std::env::var("BENCH_RUN") else {
+            panic!("set BENCH_RUN to a bench-compare run directory");
+        };
+        let dir = crate::workspace_root().join(run);
+        let (state, meta) = state_from_run(&dir).unwrap_or_else(|e| panic!("{e}"));
+        let Some(svg) = summary_card(&state, &meta) else {
+            panic!("no card: fewer than two engines or no common file");
+        };
+        let out = dir.join("summary.regenerated.svg");
+        std::fs::write(&out, svg).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
+        println!("{}", out.display());
+    }
 }

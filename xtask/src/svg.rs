@@ -45,6 +45,14 @@ const STYLE: &str = r#"<style>
 </style>
 "#;
 
+/// What the run timed. The card's sections follow it: parsing has single files by size and memory,
+/// rendering has the per-file ratio line and feature buckets whose ratios are per-file medians.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Parse,
+    Render,
+}
+
 /// The card's words: a title, a subtitle, an optional note above the footer, and the footer.
 pub struct Text<'a> {
     pub title: &'a str,
@@ -59,11 +67,33 @@ struct Group {
     detail: String,
     unit: Unit,
     values: Vec<Option<f64>>,
+    /// Text after each series' value in place of its ratio to the reference (`None`: that ratio).
+    ratio_text: Option<Vec<String>>,
+}
+
+impl Group {
+    fn new(label: String, detail: String, unit: Unit, values: Vec<Option<f64>>) -> Group {
+        Group {
+            label,
+            detail,
+            unit,
+            values,
+            ratio_text: None,
+        }
+    }
 }
 
 struct Section {
     title: String,
+    /// Lines of text under the title, before the groups.
+    lines: Vec<Line>,
     groups: Vec<Group>,
+}
+
+/// A line of text: a bold part, then the rest.
+struct Line {
+    head: String,
+    rest: String,
 }
 
 #[derive(Clone, Copy)]
@@ -175,8 +205,32 @@ fn median_of(mut v: Vec<f64>) -> Option<f64> {
     live::median(&v)
 }
 
+/// An engine's name as the card writes it in sentences: "Lottier" for the subject's label.
+fn engine_name(name: &str) -> String {
+    if name == "lottier" {
+        "Lottier".into()
+    } else {
+        name.into()
+    }
+}
+
+/// "Lottier / rlottie: median 0.878 (95% interval 0.790-0.965), total 0.574; Lottier slower on 93
+/// of 271 files", as docs/benchmarks.md writes the render summary.
+fn versus_line(subject: &str, other: &str, v: &live::Versus) -> Line {
+    let interval =
+        v.ci.map(|(m, _)| format!(" (95% interval {:.3}-{:.3})", m.lo, m.hi))
+            .unwrap_or_default();
+    Line {
+        head: format!("{subject} / {other}: median {:.3}", v.median),
+        rest: format!(
+            "{interval}, total {:.3}; {subject} slower on {} of {} files",
+            v.total, v.slower, v.n
+        ),
+    }
+}
+
 /// Builds the card. `order` lists columns top to bottom; the last is the reference.
-pub fn summary(state: &State, s: &Summary, text: &Text) -> Option<String> {
+pub fn summary(state: &State, s: &Summary, mode: Mode, text: &Text) -> Option<String> {
     let n = state.columns.len();
     if n < 2 || s.common.is_empty() {
         return None;
@@ -196,6 +250,7 @@ pub fn summary(state: &State, s: &Summary, text: &Text) -> Option<String> {
         _ if i + 1 == order.len() => "s2",
         _ => "s3",
     };
+    let col_name = |c: usize| engine_name(state.columns.get(c).map_or("", String::as_str));
 
     let ns = |c: usize, p: &str| -> Option<f64> {
         let x = state.best.get(c)?.get(p)?;
@@ -203,31 +258,52 @@ pub fn summary(state: &State, s: &Summary, text: &Text) -> Option<String> {
     };
     let mut sections = Vec::new();
 
-    let rendering = state.what == "render";
+    let rendering = mode == Mode::Render;
+    // Rendering: the per-file ratio, the figure docs/benchmarks.md leads with. Against the
+    // reference first, then the others.
+    if rendering {
+        let mut lines = Vec::new();
+        for &c in order.iter().skip(1).rev() {
+            if let Some(v) = s.versus.iter().find(|v| v.col == c) {
+                lines.push(versus_line(&col_name(state.subject), &col_name(c), v));
+            }
+        }
+        if !lines.is_empty() {
+            sections.push(Section {
+                title: format!(
+                    "Per file, steady frame (below 1: {} is faster)",
+                    col_name(state.subject)
+                ),
+                lines,
+                groups: Vec::new(),
+            });
+        }
+    }
+
     // Total.
-    let mut totals = vec![Group {
-        label: format!("{} files", thousands(s.common.len() as u64)),
-        detail: if rendering {
+    let mut totals = vec![Group::new(
+        format!("{} files", thousands(s.common.len() as u64)),
+        if rendering {
             "steady frame, sum over files".to_string()
         } else {
             format!("all load, {:.1} MB", s.common_bytes as f64 / 1e6)
         },
-        unit: Unit::Time,
-        values: order
+        Unit::Time,
+        order
             .iter()
             .map(|&c| s.totals.get(c).copied().flatten().map(|t| t as f64))
             .collect(),
-    }];
+    )];
     if rendering {
-        totals.push(Group {
-            label: format!("{} files", thousands(s.common.len() as u64)),
-            detail: "first frame, sum over files".to_string(),
-            unit: Unit::Time,
-            values: order
+        totals.push(Group::new(
+            format!("{} files", thousands(s.common.len() as u64)),
+            "first frame, sum over files".to_string(),
+            Unit::Time,
+            order
                 .iter()
                 .map(|&c| live::first_total(state, c, &s.common).map(|t| t as f64))
                 .collect(),
-        });
+        ));
     }
     sections.push(Section {
         title: if rendering {
@@ -236,11 +312,13 @@ pub fn summary(state: &State, s: &Summary, text: &Text) -> Option<String> {
             "Total parse time"
         }
         .into(),
+        lines: Vec::new(),
         groups: totals,
     });
 
-    // By size (parsing) or feature (rendering): median file time per engine, and the median
-    // per-file ratio to the reference.
+    // By size (parsing) or feature (rendering): median file time per engine. The ratios: of
+    // those medians (parsing); the median of the subject's per-file ratio to the reference, on
+    // the subject's bar only (rendering, as docs/benchmarks.md's feature table).
     let size = |p: &str| {
         state
             .best
@@ -248,6 +326,7 @@ pub fn summary(state: &State, s: &Summary, text: &Text) -> Option<String> {
             .and_then(|b| b.get(p))
             .map_or(0, |x| x.bytes)
     };
+    let ref_versus = s.versus.iter().find(|v| v.col == reference);
     let mut groups = Vec::new();
     for (b, name) in state.buckets.iter().enumerate() {
         let files: Vec<&String> = s
@@ -262,9 +341,9 @@ pub fn summary(state: &State, s: &Summary, text: &Text) -> Option<String> {
             .iter()
             .map(|&c| median_of(files.iter().filter_map(|p| ns(c, p)).collect()))
             .collect();
-        groups.push(Group {
-            label: name.to_string(),
-            detail: format!(
+        let mut group = Group::new(
+            name.to_string(),
+            format!(
                 "{} files, median {}",
                 files.len(),
                 if rendering {
@@ -273,54 +352,65 @@ pub fn summary(state: &State, s: &Summary, text: &Text) -> Option<String> {
                     "file time"
                 }
             ),
-            unit: Unit::Time,
+            Unit::Time,
             values,
-        });
+        );
+        if rendering {
+            let per_file = ref_versus
+                .and_then(|v| v.buckets.get(b))
+                .and_then(|&(_, m)| m)
+                .map(|m| format!("median ratio {m:.3}"))
+                .unwrap_or_default();
+            let mut texts = vec![String::new(); order.len()];
+            if let Some(t) = texts.first_mut() {
+                *t = per_file;
+            }
+            group.ratio_text = Some(texts);
+        }
+        groups.push(group);
     }
     sections.push(Section {
         title: if rendering {
-            "Typical file, by feature"
+            format!(
+                "Typical file, by feature (ratio: {} / {} per file, median)",
+                col_name(state.subject),
+                col_name(reference)
+            )
         } else {
-            "Typical file, by size"
-        }
-        .into(),
+            "Typical file, by size".into()
+        },
+        lines: Vec::new(),
         groups,
     });
 
-    // Single files: smallest, median size, largest of the common files (parsing); fastest,
-    // median and slowest for the subject (rendering).
-    let mut by_size: Vec<&String> = s.common.iter().collect();
-    if rendering {
-        by_size.sort_by_key(|p| ns(state.subject, p).map_or(0, |t| t as u64));
-    } else {
+    // Single files, parsing only: smallest, median size, largest of the common files. (For
+    // rendering a single file's ratio says little: the per-file line above stands for them.)
+    if !rendering {
+        let mut by_size: Vec<&String> = s.common.iter().collect();
         by_size.sort_by_key(|p| size(p));
-    }
-    let names = if rendering {
-        ["Fastest", "Median", "Slowest"]
-    } else {
-        ["Smallest", "Median size", "Largest"]
-    };
-    let picks = [
-        (names[0], by_size.first()),
-        (names[1], by_size.get(by_size.len() / 2)),
-        (names[2], by_size.last()),
-    ];
-    let mut groups = Vec::new();
-    for (label, p) in picks {
-        let Some(p) = p else { continue };
-        let short = state.short(p);
-        let name = short.rsplit('/').next().unwrap_or(short);
-        groups.push(Group {
-            label: label.to_string(),
-            detail: format!("{}, {:.1} KB", ellipsize(name, 22), size(p) as f64 / 1e3),
-            unit: Unit::Time,
-            values: order.iter().map(|&c| ns(c, p)).collect(),
+        let picks = [
+            ("Smallest", by_size.first()),
+            ("Median size", by_size.get(by_size.len() / 2)),
+            ("Largest", by_size.last()),
+        ];
+        let mut groups = Vec::new();
+        for (label, p) in picks {
+            let Some(p) = p else { continue };
+            let short = state.short(p);
+            let name = short.rsplit('/').next().unwrap_or(short);
+            groups.push(Group::new(
+                label.to_string(),
+                format!("{}, {:.1} KB", ellipsize(name, 22), size(p) as f64 / 1e3),
+                Unit::Time,
+                order.iter().map(|&c| ns(c, p)).collect(),
+            ));
+        }
+        sections.push(Section {
+            title: "Single files".into(),
+            lines: Vec::new(),
+            groups,
         });
     }
-    sections.push(Section {
-        title: "Single files".into(),
-        groups,
-    });
 
     // Heap use of one parse per file, when it was counted.
     if state.memory.iter().any(|m| !m.is_empty()) {
@@ -332,30 +422,31 @@ pub fn summary(state: &State, s: &Summary, text: &Text) -> Option<String> {
         };
         sections.push(Section {
             title: "Memory while parsing".into(),
+            lines: Vec::new(),
             groups: vec![
-                Group {
-                    label: "Allocations".into(),
-                    detail: format!("{} files, total", thousands(s.common.len() as u64)),
-                    unit: Unit::Count,
-                    values: order
+                Group::new(
+                    "Allocations".into(),
+                    format!("{} files, total", thousands(s.common.len() as u64)),
+                    Unit::Count,
+                    order
                         .iter()
                         .map(|&c| {
                             live::memory_total(state, c, &s.common, |m| m.calls).map(|n| n as f64)
                         })
                         .collect(),
-                },
-                Group {
-                    label: "Allocations".into(),
-                    detail: "median file".into(),
-                    unit: Unit::Count,
-                    values: median(|m| m.calls),
-                },
-                Group {
-                    label: "Peak heap memory".into(),
-                    detail: "median file".into(),
-                    unit: Unit::Bytes,
-                    values: median(|m| m.peak),
-                },
+                ),
+                Group::new(
+                    "Allocations".into(),
+                    "median file".into(),
+                    Unit::Count,
+                    median(|m| m.calls),
+                ),
+                Group::new(
+                    "Peak heap memory".into(),
+                    "median file".into(),
+                    Unit::Bytes,
+                    median(|m| m.peak),
+                ),
             ],
         });
     }
@@ -392,7 +483,22 @@ fn render(
             y + 24.0,
             esc(&section.title)
         );
-        let top = y + 42.0;
+        for (k, line) in section.lines.iter().enumerate() {
+            let _ = writeln!(
+                body,
+                "<text class=\"value\" x=\"{LEFT}\" y=\"{}\"><tspan class=\"ratio\">{}</tspan>{}</text>",
+                y + 48.0 + k as f64 * 20.0,
+                esc(&line.head),
+                esc(&line.rest)
+            );
+            desc.push(format!("{}{}", line.head, line.rest));
+        }
+        let lines_h = section.lines.len() as f64 * 20.0;
+        if section.groups.is_empty() {
+            y += 42.0 + lines_h;
+            continue;
+        }
+        let top = y + 42.0 + lines_h;
         let mut gy = top;
         for g in &section.groups {
             let refv = g.values.last().copied().flatten();
@@ -426,7 +532,9 @@ fn render(
                 };
                 let value = format_value(v, max, g.unit);
                 let ratio = refv.filter(|&r| r > 0.0).map(|r| v / r);
-                let ratio_text = if is_ref {
+                let ratio_text = if let Some(texts) = &g.ratio_text {
+                    texts.get(i).cloned().unwrap_or_default()
+                } else if is_ref {
                     String::new()
                 } else {
                     ratio.map(|r| format_ratio(r, g.unit)).unwrap_or_default()
@@ -542,6 +650,77 @@ mod tests {
         assert_eq!(format_ratio(0.5, Unit::Count), "2.0× fewer");
         assert_eq!(format_ratio(0.95, Unit::Bytes), "5% less");
         assert_eq!(format_ratio(1.62, Unit::Bytes), "1.6× more");
+    }
+
+    /// Two engines, three files; Lottier twice as fast on two, slower on the third.
+    fn sample_state(render: bool) -> State {
+        let mut state = State::new(
+            "three-way".into(),
+            vec!["lottier".into(), "rlottie".into()],
+            0,
+            1,
+        );
+        let files = ["a.json", "b.json", "c.json"];
+        state.files = files.iter().map(|f| f.to_string()).collect();
+        if render {
+            state.what = "render";
+            state.buckets = vec!["plain shapes".into(), "masks".into()];
+            state.bucket_of = files.iter().map(|f| (f.to_string(), 1)).collect();
+        }
+        for (f, (l, r)) in files.iter().zip([(100, 200), (300, 600), (900, 600)]) {
+            for (col, ns) in [(0, l), (1, r)] {
+                let s = live::Sample {
+                    bytes: 1_000,
+                    ok: true,
+                    ns: ns * 1_000,
+                    median_ns: ns * 1_000,
+                    round_worst: ns * 1_000,
+                };
+                state.best[col].insert(f.to_string(), s);
+                state.first[col].insert(f.to_string(), s);
+            }
+        }
+        state
+    }
+
+    fn card_text(mode: Mode) -> String {
+        let state = sample_state(mode == Mode::Render);
+        let s = live::summarize(&state, false);
+        let text = Text {
+            title: "t",
+            subtitle: "s",
+            note: "",
+            footer: "f",
+        };
+        summary(&state, &s, mode, &text).unwrap_or_default()
+    }
+
+    #[test]
+    fn render_card_text() {
+        let svg = card_text(Mode::Render);
+        // The per-file ratio line: median of 0.5, 0.5, 1.5.
+        assert!(svg.contains(
+            "<tspan class=\"ratio\">Lottier / rlottie: median 0.500</tspan>, total 0.929; \
+             Lottier slower on 1 of 3 files"
+        ));
+        assert!(svg.contains("Per file, steady frame (below 1: Lottier is faster)"));
+        // Feature buckets: the per-file median ratio on Lottier's bar only, not 300/600.
+        assert!(
+            svg.contains("Typical file, by feature (ratio: Lottier / rlottie per file, median)")
+        );
+        assert!(svg.contains("median ratio 0.500"));
+        assert!(!svg.contains("2.0× faster"));
+        assert!(!svg.contains("Single files") && !svg.contains("Median size"));
+    }
+
+    #[test]
+    fn parse_card_text() {
+        let svg = card_text(Mode::Parse);
+        assert!(svg.contains("Single files") && svg.contains("Median size"));
+        assert!(svg.contains("Typical file, by size"));
+        // Ratio of the medians, as before.
+        assert!(svg.contains("2.0× faster"));
+        assert!(!svg.contains("Per file") && !svg.contains("median ratio"));
     }
 
     #[test]
