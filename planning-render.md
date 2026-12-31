@@ -150,6 +150,36 @@ load 2.8 / 2.2 / 2.0; out/bench-compare/20261228-232427), the same 271 files:
   `skottie_fill_rule`: rlottie draws nothing, so their high ratios are not like for like).
 - Fewer noisy files than the battery run: 136 of Lottier's 286 (from 252).
 
+**After D1h and D1i** (2026-12-31, main at 36a4c33, run by the owner,
+`CARGO_NET_OFFLINE=true caffeinate -i cargo xtask bench-compare --render --no-live`, 3 rounds,
+load **13.2** / 4.7 / 4.1; out/bench-compare/20261231-145408), the same 271 files:
+
+| | steady total | steady median file | first frame total | first frame median |
+|---|---:|---:|---:|---:|
+| Lottier | 90.0 ms | 0.13 ms | 105.1 ms | 0.14 ms |
+| rlottie | 125.2 ms | 0.14 ms | 108.2 ms | 0.15 ms |
+| tlottie | 37.5 ms | 0.05 ms | 99.5 ms | 0.17 ms |
+
+- **Busy run**: something else ran during round 1; 176 of Lottier's 286 files flagged noisy
+  (136 in the last clean run), and both engines are slower than in that run (Lottier 84.2 →
+  90.0 ms, rlottie 121.1 → 125.2 ms) although D1h and D1i only made Lottier faster.
+- Per file, steady: Lottier/rlottie median **0.969** (0.899-1.040; rounds 0.943, 0.982,
+  0.953), total **0.718** (0.469-0.968), slower on 125 of 271; Lottier/tlottie median 1.978,
+  total 2.40. First frame: 1.011 against rlottie, 0.961 against tlottie.
+- By feature against rlottie (best of 3; each round alone in brackets): plain shapes 0.970
+  (0.989, 0.995, 0.951), **gradients 1.084** (1.099, 1.080, 0.977), masks 1.003 (0.948,
+  1.096), mattes 0.665, trims 1.036 (1.000, 0.971, 1.027), repeaters 0.949 (0.899-1.118),
+  precomps 0.958. Masks and trims swing across 1.0 between rounds and were 0.931 and 0.984 in
+  the last clean run (nothing since made them slower): noise. Gradients are over 1.0 in two
+  rounds of three, and the same files are slower in every round: real.
+- Gradient files slower than rlottie in every round: `issue_1732` 1.56 (11.8 / 7.6 ms, the
+  largest in time), `issue_2055` 1.66 (3.1 / 1.9 ms), `waves_` 1.50 (2.4 / 1.6 ms),
+  `skottie-gradient-radial-highlight` 1.53, `issue_1717` 1.95, `birth_stone_logo` 1.60,
+  `success` 2.85 (51 / 18 µs), `issue_1887` 1.29, `repro_sbof` 1.25, `issue_2205` 1.23;
+  `skottie-gradient-opacity` 11.3 is not like for like (D1h).
+- §1 against rlottie (RD9): median and total pass; buckets fail on **gradients** (22 of 35
+  files slower). A quieter run is needed before reading masks and trims off it.
+
 **Profile** (A2, the same list, `render_loop` for 20 s, out/profile/a2-*.txt). Over the whole
 list, three files take a fifth of the time (`issue_1732` 32 ms a frame, `1667-firework` 23 ms,
 `issue_1762` 20 ms). Without the ten heaviest (276 files), self time:
@@ -532,6 +562,8 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   total 0.912 (0.865-0.960); mattes 0.846; `matte.json` 0.499, `a_mountain.json` 0.501,
   `TypeFace/S.json` 0.563; `maps.json` 1.145 (alone; nothing else in it changed). Pixels
   identical by construction and test; golden fixtures pass; render fuzz 60 s clean.
+- 2026-12-31, three-way after D1h and D1i (run by the owner; busy in round 1): §2 (no change
+  to rendering).
 - 2026-12-30, D1i (opaque edge pixels in 16-bit SIMD lanes): **kept**. Profile of the
   typical files after D1h (20 s, load 5.8-6.8, out/profile/d1i-typical.txt), self time:
   `Rasterizer::fill` 37.4%, `fill_solid_row` 14.1%, `Surface::clear` 9.1%, `fill_table_row`
