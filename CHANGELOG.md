@@ -4,9 +4,9 @@ All notable changes to Lottier's public API are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] - unreleased
+## [0.1.0] - 2026-12-31
 
-The first release. The date is set when it is published (docs/release.md).
+The first release.
 
 - `lottier`: parse Lottie JSON, Telegram `.tgs` stickers and dotLottie archives into a
   `Composition` (immutable, shared between threads) and render any frame with a `Player` into

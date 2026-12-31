@@ -2608,6 +2608,11 @@ Found while planning (2026-12-31):
     others' packages, uploads aborted. Packages 50-125 KB.
   - The repository was already public when M8.6 started (checked 2026-12-31): no tracked
     secrets or large files.
+  - Pre-publish (2026-12-31): CHANGELOG dated, README says 0.1.0 and links crates.io, and
+    shows the corrected render card (`docs/images/render-m6.svg`, rebuilt from the M6 run by
+    `regenerate_card` with #96's code). The checklist's local checks pass: golden fixtures
+    (119), corpus 330 of 352 (93.8%, as at M8.1), `--no-default-features` tests, MSRV 1.88,
+    `cargo deny`, the publish dry run of all five crates.
 
 
 ### M9. After v1
