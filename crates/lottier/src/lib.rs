@@ -34,6 +34,7 @@ extern crate alloc;
 extern crate std;
 
 mod backend;
+mod images;
 mod math;
 mod scene;
 
@@ -47,6 +48,7 @@ pub use lottier_format::{FeatureReport, LoadOptions};
 pub use lottier_raster::{PixelFormat, Surface, SurfaceError};
 
 use backend::RasterBackend;
+use images::Images;
 use scene::display::DisplayList;
 use scene::{Program, Scratch, Viewport};
 
@@ -96,6 +98,8 @@ struct Inner {
     model: lottier_format::Composition,
     options: LoadOptions,
     program: Program,
+    /// Decoded image assets (planning.md D39).
+    images: Images,
 }
 
 /// A parsed animation, compiled for rendering. Immutable; cloning it is cheap (a reference
@@ -116,7 +120,32 @@ impl Composition {
     /// Parses a Lottie file, as [`Composition::from_slice`], with the given limits.
     pub fn from_slice_with(bytes: &[u8], options: &LoadOptions) -> Result<Self, Error> {
         let model = lottier_format::parse(bytes, options)?;
-        Ok(Self::from_model(model, options))
+        Self::from_model(model, options, None)
+    }
+
+    /// Parses a Lottie file, as [`Composition::from_slice_with`], taking the bytes of external
+    /// images (assets whose `p` is a file name, not a `data:` URL) from `image`, called with
+    /// the asset's `u` (a directory) and `p`. An image it returns `None` for draws nothing, with
+    /// a warning. The callback decides what may be read: Lottier never opens files itself.
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), lottier::Error> {
+    /// let dir = std::path::Path::new("anim");
+    /// let bytes = std::fs::read(dir.join("data.json")).unwrap();
+    /// let comp = lottier::Composition::from_slice_with_images(
+    ///     &bytes,
+    ///     &Default::default(),
+    ///     |u, p| std::fs::read(dir.join(u).join(p)).ok(),
+    /// )?;
+    /// # Ok(()) }
+    /// ```
+    pub fn from_slice_with_images(
+        bytes: &[u8],
+        options: &LoadOptions,
+        mut image: impl FnMut(&str, &str) -> Option<alloc::vec::Vec<u8>>,
+    ) -> Result<Self, Error> {
+        let model = lottier_format::parse(bytes, options)?;
+        Self::from_model(model, options, Some(&mut image))
     }
 
     /// Reads animation `id` of a dotLottie archive, with the limits the archive was read with.
@@ -132,18 +161,24 @@ impl Composition {
     #[cfg(feature = "dotlottie")]
     pub fn from_dotlottie(archive: &DotLottie<'_>, id: &str) -> Result<Self, Error> {
         let model = archive.composition(id)?;
-        Ok(Self::from_model(model, archive.options()))
+        Self::from_model(model, archive.options(), None)
     }
 
-    fn from_model(model: lottier_format::Composition, options: &LoadOptions) -> Self {
-        let program = Program::compile(&model);
-        Self {
+    fn from_model(
+        mut model: lottier_format::Composition,
+        options: &LoadOptions,
+        resolver: Option<images::Resolver<'_>>,
+    ) -> Result<Self, Error> {
+        let images = images::decode(&mut model, options, resolver)?;
+        let program = Program::compile_with(&model, &images);
+        Ok(Self {
             inner: Arc::new(Inner {
                 model,
                 options: *options,
                 program,
+                images,
             }),
-        }
+        })
     }
 
     /// Width of the composition, in its own units (pixels at 100%).
@@ -252,7 +287,7 @@ impl Player {
         let format = surface.format();
         let empty = Surface::new(&mut [], 0, 0, 0, format)?;
         let taken = core::mem::replace(surface, empty);
-        *surface = self.backend.draw(&self.list, taken);
+        *surface = self.backend.draw(&self.list, &inner.images, taken);
         Ok(())
     }
 }

@@ -31,11 +31,12 @@ use alloc::vec::Vec;
 use lottier_format::model::{BlendMode as LottieBlend, FillRule as LottieRule, MatteMode};
 use lottier_geom::{Affine, LineCap, LineJoin, Path, Point, Rect, StrokeStyle, Stroker};
 use lottier_raster::{
-    BlendMode, Canvas, Color, ColorStop, ColorTable, DEFAULT_TOLERANCE, FillRule, Layers,
-    LinearGradient, MaskMode, MaskOp, MatteKind, OpacityStop, Paint, RadialGradient, Rasterizer,
-    Spans, Surface,
+    BlendMode, Canvas, Color, ColorStop, ColorTable, DEFAULT_TOLERANCE, FillRule, Image,
+    ImagePaint, Layers, LinearGradient, MaskMode, MaskOp, MatteKind, OpacityStop, Paint,
+    RadialGradient, Rasterizer, Spans, Surface,
 };
 
+use crate::images::Images;
 use cache::{Budget, Clip, Clips, Draws, Kind, MaskKey, Masks};
 
 use crate::scene::display::{
@@ -115,7 +116,12 @@ pub(crate) struct RasterBackend {
 
 impl RasterBackend {
     /// Clears `surface` to transparent and draws `list` into it.
-    pub(crate) fn draw<'s>(&mut self, list: &DisplayList, mut surface: Surface<'s>) -> Surface<'s> {
+    pub(crate) fn draw<'s>(
+        &mut self,
+        list: &DisplayList,
+        images: &Images,
+        mut surface: Surface<'s>,
+    ) -> Surface<'s> {
         let (w, h) = (surface.width(), surface.height());
         // A first drawing that paints every pixel opaque leaves nothing of what was there.
         if !first_covers_surface(list, w, h) {
@@ -204,6 +210,7 @@ impl RasterBackend {
                     };
                     let Some(paint) = prepare(
                         list,
+                        images,
                         &paint,
                         transform,
                         tables,
@@ -248,6 +255,7 @@ impl RasterBackend {
                     }
                     let Some(paint) = prepare(
                         list,
+                        images,
                         &paint,
                         transform,
                         tables,
@@ -518,13 +526,15 @@ fn exact_bounds(path: &Path, m: &Affine) -> Option<Rect> {
 /// Takes `paint`'s gradient table slot without drawing, so the slots of the drawings after it
 /// stay what they were last frame (each keeps its table unless its stops change).
 fn skip_slot(paint: &ScenePaint, next: &mut usize) {
-    if !matches!(paint, ScenePaint::Solid(_)) {
+    if matches!(paint, ScenePaint::Linear { .. } | ScenePaint::Radial { .. }) {
         *next += 1;
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn prepare<'t>(
     list: &DisplayList,
+    images: &'t Images,
     paint: &ScenePaint,
     transform: Affine,
     tables: &'t mut Vec<Table>,
@@ -535,6 +545,30 @@ fn prepare<'t>(
     let stops = match paint {
         ScenePaint::Solid(c) => return Some(Paint::Solid(Color::new(c.r, c.g, c.b, 1.0))),
         ScenePaint::Linear { stops, .. } | ScenePaint::Radial { stops, .. } => *stops,
+        ScenePaint::Image {
+            asset,
+            placement,
+            source,
+        } => {
+            let d = images.get(*asset)?;
+            let m = placement.then(transform);
+            // Surface pixels per image pixel (the square root of the area scale).
+            let scale = crate::math::sqrt64(f64::from((m.a * m.d - m.b * m.c).abs())) as f32;
+            let (w, h, px) = d.level(scale);
+            let image = Image::new(px, w, h)?;
+            // Level pixels to full-image pixels, then on as before.
+            let (sx, sy) = (d.width as f32 / w as f32, d.height as f32 / h as f32);
+            return Some(Paint::Image(ImagePaint {
+                image,
+                transform: Affine::scale(sx, sy).then(m),
+                source: Some(Rect::new(
+                    source.x0 / sx,
+                    source.y0 / sy,
+                    source.x1 / sx,
+                    source.y1 / sy,
+                )),
+            }));
+        }
     };
     let slot = *next;
     *next += 1;
@@ -545,7 +579,7 @@ fn prepare<'t>(
     update_table(list, stops, t, color_stops, opacity_stops);
     let table = &t.table;
     Some(match *paint {
-        ScenePaint::Solid(_) => return None,
+        ScenePaint::Solid(_) | ScenePaint::Image { .. } => return None,
         ScenePaint::Linear { start, end, .. } => Paint::LinearGradient(LinearGradient {
             table,
             start,

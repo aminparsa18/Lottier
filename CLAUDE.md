@@ -71,6 +71,7 @@ crates/lottier-raster   rasterizer (M3 done; R1-R7 in planning.md): coverage ras
                         check NEON with `cargo clippy --target aarch64-unknown-linux-gnu`). tests/common: the exact f64 coverage reference (D17) every
                         pixel test compares with; tests/exit.rs: M3's exit over every primitive; benches/raster.rs (divan, coverage, paint, mask and layer rate)
 crates/lottier          public facade: Composition, Player, Error (first API, M4 S3; final in M6);
+                        images.rs decodes image assets at load (PNG, JPEG, WebP; mipmaps; D39, D45);
                         backend.rs draws a DisplayList with lottier-raster (D25; layer masks combined
                         with Spans::combine when a layer pops, D31);
                         backend/cache.rs keeps each fill's, stroke's, clip's and layer mask's

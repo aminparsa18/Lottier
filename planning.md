@@ -1054,6 +1054,36 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   clips, masks, mattes and layers need nothing new (D25). Whether downscaled images need
   Chrome's mipmaps is left to M7.4's golden fixtures.
 
+- **D45. Image layers follow lottie-web's SVG `<image>`** (decided 2026-12-31, in M7.4).
+  - The image is fitted to its asset's `w` x `h` box by `pr` as SVG's `preserveAspectRatio`;
+    without `pr`, lottie-web's renderer default `xMidYMid slice` (`SVGRenderer.js`; not SVG's
+    own `xMidYMid meet`, which applies only to a `pr` the browser cannot read). Only the part of
+    the box the picture covers is drawn: a `meet` fit leaves the rest empty, a `slice` fit is cut
+    to the box. The fill is that rectangle with the image paint, so layer transforms, opacity,
+    masks and mattes need nothing new (D25).
+  - A cut image samples only its visible part, clamped half a pixel inside (Chrome draws with
+    Skia's strict source rectangle; `scene-image-fit` showed texels beyond the cut blending in
+    otherwise).
+  - Shrunk images are sampled from mipmaps (D44's open question): a chain of half-size copies
+    by 2x2 box average, made at load; the level is `floor(log2(1 / scale))` of the transform's
+    area scale. It took `29056-nepenthe` (43 images at a third of their size) from 0.0288 to
+    0.017 and left the fixtures as they were. The chain adds a third to each image's memory;
+    `max_image_pixels` counts the full-size pixels only.
+  - Images are decoded at load, so a player renders without allocating; only images an image
+    layer uses. The format comes from the bytes, not the media type. A damaged, unknown
+    (GIF, SVG) or not-built-in image draws nothing with `BadImage`; an external image the caller
+    does not provide, with `MissingImage`. Over `max_image_pixels` the load fails (a limit, like
+    the others): the default, 32 Mi pixels (128 MiB), rejects one corpus file of 87 Mi pixels.
+  - Lottier never opens files: external images come from the caller's callback. The CLI's reads
+    files beside the animation and refuses paths that leave its directory.
+
+- **D46. `rz` on a 2D layer: open** (recorded 2026-12-31, in M7.4; the owner decides). The parser
+  takes `r`, else `rz`, as the rotation on every layer (D23). lottie-web reads `rz` only in a 3D
+  transform, one with `rx` (`TransformProperty.js`), so it does not turn a 2D layer that has only
+  `rz`; lottie-ios does since its pull request 1930. `lottie-ios/.../pr_1930_rz.json` (the only
+  corpus file with it, in scope since M7.4) is excluded until this is settled: following
+  lottie-web means using `rz` only when `rx` is present.
+
 ## 8. Open decisions
 
 Each has a recommendation; confirm or change before the milestone that needs it.
@@ -2140,7 +2170,7 @@ rendering changes.
     weights in 1/256 (as pixman and Skia) were each measured and gave nothing, so the plain
     `f32` version stays (§6). Left for later, with a profile of real image layers (M7.4's
     corpus files): a SIMD sampler, or an identity-scale fast path.
-- **M7.4. Image layers.** In `lottier` (D39): features `png`, `jpeg`, `webp` and `images`; images
+- **M7.4. Image layers.** ✅ Done. In `lottier` (D39): features `png`, `jpeg`, `webp` and `images`; images
   decoded when the `Composition` is built, with `LoadOptions::max_image_pixels` (per image and
   in total) checked against the header before decoding; an image that fails to decode draws
   nothing, with a warning. External images (`AssetSource::External`) come from the caller: a
@@ -2154,6 +2184,35 @@ rendering changes.
   with `pr` set. Corpus: the files that were out of scope only for images (65 in M5.2's count)
   come into scope; the step reports the new pass rate and keeps D27's 90%. `tests/alloc.rs`:
   an image layer renders a second time allocating nothing.
+  Landed (rules in D45):
+  - `lottier/src/images.rs`: PNG (`png`), JPEG (`zune-jpeg`) and WebP (`image-webp`) told
+    apart by their first bytes, decoded when the `Composition` is built into premultiplied
+    RGBA8 with a mipmap chain; only assets an image layer uses. Features `png`, `jpeg`, `webp`
+    and `images` (default). `LoadOptions::max_image_pixels` (32 Mi over a composition,
+    checked against each header first); `WarningKind::BadImage` and `MissingImage`;
+    `FeatureReport::add_warning`.
+  - `Composition::from_slice_with_images(bytes, options, |u, p| ...)` for external images;
+    `lottier render` reads them beside the animation, inside its directory only.
+  - Scene: `NodeKind::Image` (compiled once: the `pr` fit, the drawn rectangle, the visible
+    part of the image), drawn as a `Fill` of that rectangle with the new `Paint::Image`; the
+    backend picks the mipmap level from the transform. `lottier-raster`: `ImagePaint::source`,
+    samples clamped half a pixel inside a source rectangle (Skia's strict source rectangle).
+    The model keeps `pr` (`AssetKind::Image::fit`).
+  - Golden fixtures (`make_fixtures.py`, with Pillow; images also in `tests/fixtures/images/`):
+    `scene-image` (PNG 1:1, JPEG scaled, WebP turning and growing; 0.003), `scene-image-fit`
+    (four `pr` values; 0.025, threshold 0.03 with a reason), `scene-image-masked` (mask and
+    matte; 0.009).
+  - Tests: `lottier/tests/images.rs` (5: exact pixels at 1:1, every format and PNG colour type
+    against the drawing's formula, the pixel limit shared by two images, damaged and unknown
+    images, unused assets, external images with and without a resolver); unit tests for the
+    fit, mipmaps and level choice, premultiplication; `lottier-raster/tests/image.rs` gains
+    source rectangles; `tests/alloc.rs` renders the three fixtures twice, allocating nothing.
+    Fuzz `render` (the fixtures are seeds): 15 550 runs clean.
+  - **Corpus: 251 of 273 counted files pass (91.9%)** (from 245 of 267). Eight files came in
+    (six pass); two are excluded with reasons (`embedded-image`: no picture in its data URL;
+    `pr_1930_rz`: D46). `issue_1403` (144 images of 828 x 734, 87 Mi pixels) is now rejected
+    by `max_image_pixels`. External images stay out of scope (14 files): the corpus does not
+    hold their files.
 - **M7.5. CLI output.** `lottier render` gains `--frames A..B[:STEP]` (default the whole
   animation) and `--format png|apng|gif|webp` (from `-o`'s extension by default). PNG writes a
   sequence (`-o out-%04d.png`); APNG, GIF and WebP one file timed at the composition's frame

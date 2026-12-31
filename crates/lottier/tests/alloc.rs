@@ -473,3 +473,26 @@ fn a_second_pass_of_repeaters_and_round_corners_allocates_nothing() {
     }
     assert_ne!(first[0], first[frames.len() - 1]);
 }
+
+#[cfg(feature = "images")]
+#[test]
+fn a_second_pass_of_image_layers_allocates_nothing() {
+    // Image layers (planning.md M7.4): the image golden fixtures, a scaling and turning WebP
+    // and a matted, masked JPEG; images are decoded when the composition is built.
+    for name in ["scene-image", "scene-image-masked", "scene-image-fit"] {
+        let json = std::fs::read(format!("../../tests/fixtures/{name}.json")).unwrap();
+        let comp = Composition::from_slice(&json).unwrap();
+        let mut player = Player::new(comp);
+        let mut px = vec![0_u8; 120 * 120 * 4];
+        let mut surface =
+            Surface::new(&mut px, 120, 120, 120 * 4, PixelFormat::Rgba8Premul).unwrap();
+        let frames: Vec<f32> = (0..=40).map(|i| i as f32 * 0.5).collect();
+        for &f in &frames {
+            player.render(f, &mut surface).unwrap();
+        }
+        for &f in &frames {
+            let n = count(|| player.render(f, &mut surface).unwrap());
+            assert_eq!(n, 0, "{name}: allocations rendering frame {f} again");
+        }
+    }
+}

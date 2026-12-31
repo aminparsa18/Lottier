@@ -27,6 +27,10 @@ pub struct LoadOptions {
     pub max_decompressed_bytes: usize,
     /// Most entries in a dotLottie archive's directory. Default 10 000.
     pub max_archive_entries: usize,
+    /// Most image pixels decoded for one composition, over all its images (`lottier`'s
+    /// `images` feature; 4 bytes each). Checked against each image's header before it is
+    /// decoded. Default 32 Mi (128 MiB of pixels).
+    pub max_image_pixels: usize,
     /// Most layers, counting every precomposition's layers. Default 10 000.
     pub max_layers: usize,
     /// Most shape items, counting every group's children and glyph outlines. Default 200 000.
@@ -71,6 +75,7 @@ impl Default for LoadOptions {
             max_input_bytes: 64 << 20,
             max_decompressed_bytes: 64 << 20,
             max_archive_entries: 10_000,
+            max_image_pixels: 32 << 20,
             max_layers: 10_000,
             max_shapes: 200_000,
             max_keyframes: 1_000_000,
@@ -100,6 +105,8 @@ pub enum Limit {
     DecompressedBytes,
     /// [`LoadOptions::max_archive_entries`].
     ArchiveEntries,
+    /// [`LoadOptions::max_image_pixels`].
+    ImagePixels,
     /// [`LoadOptions::max_layers`].
     Layers,
     /// [`LoadOptions::max_shapes`].
@@ -137,6 +144,7 @@ impl Limit {
             Self::InputBytes => o.max_input_bytes,
             Self::DecompressedBytes => o.max_decompressed_bytes,
             Self::ArchiveEntries => o.max_archive_entries,
+            Self::ImagePixels => o.max_image_pixels,
             Self::Layers => o.max_layers,
             Self::Shapes => o.max_shapes,
             Self::Keyframes => o.max_keyframes,
@@ -160,6 +168,7 @@ impl Limit {
             Self::InputBytes => "input bytes",
             Self::DecompressedBytes => "decompressed bytes",
             Self::ArchiveEntries => "archive entries",
+            Self::ImagePixels => "image pixels",
             Self::Layers => "layers",
             Self::Shapes => "shape items",
             Self::Keyframes => "keyframes",

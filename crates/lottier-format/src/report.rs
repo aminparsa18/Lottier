@@ -263,6 +263,11 @@ pub enum WarningKind {
     DotLottieExtras,
     /// An image a dotLottie animation names is not in the archive; it stays external.
     MissingArchiveImage,
+    /// An image could not be decoded (unknown format, damaged, or its decoder not built in);
+    /// it draws nothing.
+    BadImage,
+    /// An external image was not provided by the caller; it draws nothing.
+    MissingImage,
 }
 
 impl WarningKind {
@@ -302,6 +307,8 @@ impl WarningKind {
             Self::MissingInitialAnimation => "initial animation not found; the first is used",
             Self::DotLottieExtras => "dotLottie themes or state machines ignored",
             Self::MissingArchiveImage => "image not found in the dotLottie archive",
+            Self::BadImage => "image could not be decoded; not drawn",
+            Self::MissingImage => "external image not provided; not drawn",
         }
     }
 }
@@ -360,6 +367,12 @@ impl FeatureReport {
     /// The warning of a kind, if it happened.
     pub fn warning(&self, kind: WarningKind) -> Option<&Warning> {
         self.warnings.iter().find(|w| w.kind == kind)
+    }
+
+    /// Records a warning found after parsing, such as by a renderer decoding the file's images.
+    /// Counted with the warnings of its kind; `path` is kept if it is the first.
+    pub fn add_warning(&mut self, kind: WarningKind, path: &str) {
+        self.warn(kind, || String::from(path));
     }
 
     pub(crate) fn warn(&mut self, kind: WarningKind, path: impl FnOnce() -> String) {

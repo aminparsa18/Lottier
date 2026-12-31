@@ -188,6 +188,7 @@ fn paint_image(bencher: Bencher, size: u32) {
     let paint = Paint::Image(ImagePaint {
         image,
         transform: Affine::scale(k, k),
+        source: None,
     });
     bench_paint_with(bencher, size, &paint);
 }
@@ -206,7 +207,11 @@ fn paint_image_rotated(bencher: Bencher, size: u32) {
     bench_paint_with(
         bencher,
         size,
-        &Paint::Image(ImagePaint { image, transform }),
+        &Paint::Image(ImagePaint {
+            image,
+            transform,
+            source: None,
+        }),
     );
 }
 

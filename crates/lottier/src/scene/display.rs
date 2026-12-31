@@ -56,6 +56,16 @@ pub(crate) enum Paint {
         /// The stops.
         stops: GradientStops,
     },
+    /// The decoded image of asset `asset` (planning.md M7.4), placed in path space by
+    /// `placement` (from image pixels).
+    Image {
+        /// Index of the asset.
+        asset: u32,
+        /// Image pixels to path space.
+        placement: Affine,
+        /// The part of the image that may be sampled (the rest is cut off by the fill).
+        source: Rect,
+    },
 }
 
 /// How a mask combines with the coverage of the masks before it (planning.md D19, D31).
