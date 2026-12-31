@@ -98,6 +98,25 @@ pub(crate) fn blend_opaque_partial(px: &mut [[u8; 4]], color: [u8; 4], c: u8) {
     }
 }
 
+/// Gradient table indices of the positions `t`, into `out` (as many as the shorter holds):
+/// `gradient::table_index_branchless` of each. The compiler converts a float to an integer one
+/// at a time here (Rust's `as` saturates and maps NaN to 0, which it does not vectorize), so
+/// the SIMD versions do four at a time: `max` with 0 first, which also turns NaN into 0 (it
+/// returns its second operand when either is NaN), then `min` with the last index, then the
+/// truncating conversion, exact on the clamped value.
+#[inline]
+pub(crate) fn table_indices(t: &[f32], out: &mut [u32]) {
+    #[cfg(target_arch = "x86_64")]
+    // SAFETY: SSE2 is part of the x86_64 baseline: every x86_64 CPU has it.
+    unsafe {
+        x86::table_indices_sse2(t, out)
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        scalar::table_indices(t, out)
+    }
+}
+
 /// The reference versions, and what every SIMD version does with the pixels left over after
 /// its last full vector.
 pub(crate) mod scalar {
@@ -124,6 +143,13 @@ pub(crate) mod scalar {
             for (d, s) in p.iter_mut().zip(color) {
                 *d = ((s as u32 * c * 255 + *d as u32 * inv + 32512) / 65025) as u8;
             }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn table_indices(t: &[f32], out: &mut [u32]) {
+        for (o, &t) in out.iter_mut().zip(t) {
+            *o = crate::gradient::table_index_branchless(t) as u32;
         }
     }
 
@@ -211,6 +237,32 @@ pub(crate) mod x86 {
             let x = div255_sse2(_mm_add_epi16(sc, _mm_mullo_epi16(d, k)));
             *p = _mm_cvtsi128_si32(_mm_packus_epi16(x, x)).to_le_bytes();
         }
+    }
+
+    /// # Safety
+    /// The CPU must support SSE2 (every x86_64 CPU does).
+    #[target_feature(enable = "sse2")]
+    #[inline]
+    pub(crate) unsafe fn table_indices_sse2(t: &[f32], out: &mut [u32]) {
+        let n = t.len().min(out.len());
+        let (Some(t), Some(out)) = (t.get(..n), out.get_mut(..n)) else {
+            return;
+        };
+        let (t_chunks, t_rest) = t.as_chunks::<4>();
+        let (o_chunks, o_rest) = out.as_chunks_mut::<4>();
+        let max = (crate::gradient::TABLE_SIZE - 1) as f32;
+        let (k_max, half, zero) = (_mm_set1_ps(max), _mm_set1_ps(0.5), _mm_setzero_ps());
+        for (tc, oc) in t_chunks.iter().zip(o_chunks.iter_mut()) {
+            // SAFETY: `tc` is 16 readable bytes and `oc` 16 writable ones; unaligned loads
+            // and stores are allowed.
+            unsafe {
+                let v = _mm_add_ps(_mm_mul_ps(_mm_loadu_ps(tc.as_ptr()), k_max), half);
+                // `max(v, 0)` returns 0 when `v` is NaN (its second operand), as `as` does.
+                let v = _mm_min_ps(_mm_max_ps(v, zero), k_max);
+                _mm_storeu_si128(oc.as_mut_ptr().cast(), _mm_cvttps_epi32(v));
+            }
+        }
+        scalar::table_indices(t_rest, o_rest);
     }
 
     /// # Safety
@@ -493,6 +545,77 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn table_index_versions() -> Vec<(&'static str, fn(&[f32], &mut [u32]))> {
+        alloc::vec![
+            ("dispatch", table_indices),
+            #[cfg(target_arch = "x86_64")]
+            ("sse2", |t, out| {
+                // SAFETY: every x86_64 CPU has SSE2.
+                unsafe { x86::table_indices_sse2(t, out) }
+            }),
+        ]
+    }
+
+    /// Positions around and inside the table (both ends, the half-way points between entries),
+    /// and the special values, at every length and start: the same indices as
+    /// `table_index_branchless`.
+    #[test]
+    fn table_index_versions_equal_scalar() {
+        let special = [
+            f32::NAN,
+            -f32::NAN,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            0.0,
+            -0.0,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            1.0,
+            f32::MAX,
+            f32::MIN,
+            0.5 / 255.0,
+            1.5 / 255.0,
+            254.5 / 255.0,
+            -0.5 / 255.0,
+        ];
+        let mut rng = Lcg(4);
+        for (name, f) in table_index_versions() {
+            for len in 0..=67 {
+                for start in 0..3 {
+                    for round in 0..6 {
+                        let t: Vec<f32> = (0..len + start)
+                            .map(|i| match (round + i) % 5 {
+                                0 => special[(rng.byte() as usize) % special.len()],
+                                // Near a step: k + ½ entries, give or take a few ulps.
+                                1 => f32::from_bits(
+                                    ((rng.byte() as f32 + 0.5) / 255.0).to_bits() - 2
+                                        + (rng.byte() % 5) as u32,
+                                ),
+                                _ => {
+                                    let w = u16::from_le_bytes([rng.byte(), rng.byte()]);
+                                    w as f32 / 65535.0 * 1.6 - 0.3
+                                }
+                            })
+                            .collect();
+                        let mut want = alloc::vec![7_u32; len + start];
+                        scalar::table_indices(&t[start..], &mut want[start..]);
+                        let mut got = alloc::vec![7_u32; len + start];
+                        f(&t[start..], &mut got[start..]);
+                        assert_eq!(got, want, "{name} len {len} start {start} {t:?}");
+                    }
+                }
+            }
+            // Only as many as the shorter slice holds.
+            let mut out = [9_u32; 3];
+            f(&[0.0, 1.0, 0.5, 0.25, 0.75], &mut out);
+            assert_eq!(out, [0, 255, 128]);
+            let mut out = [9_u32; 6];
+            f(&[1.0; 5], &mut out);
+            assert_eq!(out, [255, 255, 255, 255, 255, 9]);
         }
     }
 
