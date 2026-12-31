@@ -1,9 +1,12 @@
-//! `lottier render <file> [--frame N] [--size WxH] [--background COLOR] -o <out.png>`.
+//! `lottier render <file> -o <out> [--frame N | --frames A..B[:STEP]] [--format F] [--size WxH]
+//! [--background COLOR]`: one frame to a PNG, or a range of frames to a PNG sequence, APNG, GIF
+//! or WebP (planning.md M7.5).
 
-use std::io::BufWriter;
 use std::process::ExitCode;
 
 use lottier::{Composition, LoadOptions, PixelFormat, Player, Surface};
+
+use crate::encode::{self, Format, FrameRange};
 
 /// What `render` was asked to do.
 #[derive(Debug, PartialEq)]
@@ -11,6 +14,8 @@ pub(crate) struct Args {
     pub(crate) file: String,
     pub(crate) output: String,
     pub(crate) frame: Option<f32>,
+    pub(crate) frames: Option<FrameRange>,
+    pub(crate) format: Option<Format>,
     pub(crate) size: Option<(u32, u32)>,
     /// Straight RGBA, 8 bits per channel.
     pub(crate) background: Option<[u8; 4]>,
@@ -21,6 +26,8 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Args, String> {
     let mut file = None;
     let mut output = None;
     let mut frame = None;
+    let mut frames = None;
+    let mut format = None;
     let mut size = None;
     let mut background = None;
     let mut it = args.iter();
@@ -39,6 +46,20 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Args, String> {
                     return Err(format!("bad frame `{v}`"));
                 }
                 frame = Some(f);
+            }
+            "--frames" => {
+                let v = value(a)?;
+                frames = Some(
+                    FrameRange::parse(&v)
+                        .ok_or_else(|| format!("bad frame range `{v}` (A..B or A..B:STEP)"))?,
+                );
+            }
+            "--format" => {
+                let v = value(a)?;
+                format = Some(
+                    Format::parse(&v)
+                        .ok_or_else(|| format!("bad format `{v}` (png, apng, gif or webp)"))?,
+                );
             }
             "--size" => {
                 let v = value(a)?;
@@ -59,10 +80,15 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Args, String> {
             }
         }
     }
+    if frame.is_some() && frames.is_some() {
+        return Err("--frame and --frames cannot both be given".into());
+    }
     Ok(Args {
         file: file.ok_or("missing file")?,
-        output: output.ok_or("missing -o <out.png>")?,
+        output: output.ok_or("missing -o <out>")?,
         frame,
+        frames,
+        format,
         size,
         background,
     })
@@ -115,19 +141,49 @@ fn render(args: &Args) -> Result<(), String> {
             "{file}: the composition has no size; pass --size WxH"
         ));
     }
-    let frame = args.frame.unwrap_or(comp.in_point());
+    let format = match args.format {
+        Some(f) => f,
+        None => Format::from_path(&args.output).ok_or_else(|| {
+            format!(
+                "{}: unknown format; name it .png, .apng, .gif or .webp, or pass --format",
+                args.output
+            )
+        })?,
+    };
+    // One frame for a PNG unless a range or a numbered name asks for more; the whole animation
+    // for the animated formats.
+    let whole = FrameRange {
+        start: None,
+        end: None,
+        step: 1.0,
+    };
+    let frames = match (args.frame, args.frames) {
+        (Some(f), _) => vec![f],
+        (None, Some(r)) => r.frames(comp.in_point(), comp.out_point())?,
+        (None, None) if format == Format::Png && encode::numbered(&args.output, 0).is_none() => {
+            vec![comp.in_point()]
+        }
+        (None, None) => whole.frames(comp.in_point(), comp.out_point())?,
+    };
+    let step = args.frames.map_or(1.0, |r| r.step);
+    let delay = step / comp.frame_rate();
     let (stride, len) = (w as usize)
         .checked_mul(4)
         .and_then(|s| Some((s, s.checked_mul(h as usize)?)))
         .ok_or("size too large")?;
     let mut px = vec![0_u8; len];
-    let mut surface = Surface::new(&mut px, w, h, stride, PixelFormat::Rgba8Premul)
-        .map_err(|e| format!("size {w}x{h}: {e}"))?;
-    Player::new(comp)
-        .render(frame, &mut surface)
-        .map_err(|e| format!("{file}: {e}"))?;
-    to_straight(&mut px, args.background);
-    write_png(&args.output, w, h, &px).map_err(|e| format!("{}: {e}", args.output))
+    let mut sink = encode::sink(format, &args.output, w, h, frames.len(), delay)?;
+    let mut player = Player::new(comp);
+    for &frame in &frames {
+        let mut surface = Surface::new(&mut px, w, h, stride, PixelFormat::Rgba8Premul)
+            .map_err(|e| format!("size {w}x{h}: {e}"))?;
+        player
+            .render(frame, &mut surface)
+            .map_err(|e| format!("{file}: {e}"))?;
+        to_straight(&mut px, args.background);
+        sink.frame(&mut px)?;
+    }
+    sink.finish()
 }
 
 /// The bytes of an external image (`u` a directory, `p` a file name) next to the animation
@@ -189,18 +245,6 @@ pub(crate) fn unpremultiply(p: [u8; 4]) -> [u8; 4] {
     [u(p[0]), u(p[1]), u(p[2]), p[3]]
 }
 
-fn write_png(path: &str, w: u32, h: u32, straight: &[u8]) -> Result<(), String> {
-    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut enc = png::Encoder::new(BufWriter::new(file), w, h);
-    enc.set_color(png::ColorType::Rgba);
-    enc.set_depth(png::BitDepth::Eight);
-    let mut writer = enc.write_header().map_err(|e| e.to_string())?;
-    writer
-        .write_image_data(straight)
-        .map_err(|e| e.to_string())?;
-    writer.finish().map_err(|e| e.to_string())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -219,6 +263,8 @@ mod tests {
                 file: "a.json".into(),
                 output: "b.png".into(),
                 frame: Some(2.5),
+                frames: None,
+                format: None,
                 size: Some((30, 20)),
                 background: Some([255, 128, 0, 128]),
             })
@@ -238,6 +284,10 @@ mod tests {
             "a.json -o b.png --size 0x3",
             "a.json -o b.png --size 30",
             "a.json -o b.png --frame nan",
+            "a.json -o b.png --frame 1 --frames 0..3",
+            "a.json -o b.png --frames 3",
+            "a.json -o b.png --frames 0..3:0",
+            "a.json -o b.png --format bmp",
             "a.json -o b.png --frame x",
             "a.json -o b.png --wat",
             "a.json c.json -o b.png",
