@@ -20,7 +20,7 @@ doc = false
 
 [dependencies]
 # Renamed: the library itself is called `lottier`.
-facade = { package = "lottier", path = "../lottier", version = "0.0.0" }
+facade = { package = "lottier", path = "../lottier", version = "0.1.0" }
 
 [lints]
 workspace = true

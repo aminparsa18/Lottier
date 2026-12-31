@@ -1,0 +1,119 @@
+name: Release
+
+# On a version tag (v0.1.0…): builds the C libraries for each platform and the npm package, and
+# attaches them to a *draft* GitHub release for the owner to review and publish (planning.md
+# D53, D55; docs/release.md). Publishing to crates.io and npm is done by hand, not here.
+
+on:
+  push:
+    tags: ["v*"]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: tag matches the version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: v
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME does not match the workspace version $version" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  capi:
+    name: C library (${{ matrix.target }})
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - run: cargo build -p lottier-capi --release --target ${{ matrix.target }}
+      - name: archive
+        shell: bash
+        run: |
+          name="lottier-capi-${{ needs.version.outputs.version }}-${{ matrix.target }}"
+          out="target/${{ matrix.target }}/release"
+          mkdir -p "$name/include" "$name/lib"
+          cp crates/lottier-capi/include/lottier.h "$name/include/"
+          cp LICENSE crates/lottier-capi/README.md "$name/"
+          case "${{ matrix.target }}" in
+            *linux*) cp "$out/liblottier.so" "$out/liblottier.a" "$name/lib/" ;;
+            *apple*) cp "$out/liblottier.dylib" "$out/liblottier.a" "$name/lib/" ;;
+            *windows*) cp "$out/lottier.dll" "$out/lottier.dll.lib" "$out/lottier.lib" "$name/lib/" ;;
+          esac
+          if [ "${{ runner.os }}" = Windows ]; then
+            7z a "$name.zip" "$name" > /dev/null
+          else
+            tar czf "$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capi-${{ matrix.target }}
+          path: lottier-capi-*.*z*
+
+  npm:
+    name: npm package
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - id: bindgen-version
+        run: echo "v=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')" >> "$GITHUB_OUTPUT"
+      - run: cargo install wasm-bindgen-cli --version "${{ steps.bindgen-version.outputs.v }}" --locked
+      # Built and checked against native renders, then packed as npm would publish it.
+      - run: cargo xtask wasm --test
+      - run: npm pack --pack-destination "$GITHUB_WORKSPACE"
+        working-directory: out/wasm/npm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm
+          path: lottier-*.tgz
+
+  release:
+    name: draft release
+    needs: [version, capi, npm]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+          merge-multiple: true
+      - name: draft release with the assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${{ needs.version.outputs.version }}"
+          # The CHANGELOG section of this version, up to its development history.
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && (/^## / || /^### Development history/) { exit }
+            on { print }' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" assets/* --draft --title "Lottier $version" \
+            --notes-file notes.md

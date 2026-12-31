@@ -2592,6 +2592,23 @@ Found while planning (2026-12-31):
   lottier, then `lottier-cli`), a tag; prebuilt C libraries on the GitHub release (D53);
   the npm package by the owner (D54). Then, with the owner's go-ahead, the publish itself.
   **Exit**: published crates, C and wasm examples built in CI.
+  Prepared (2026-12-31; the tag and the publishes wait for the owner's go-ahead):
+  - Version 0.1.0 everywhere (workspace, its dependency entries, path dependencies).
+    `lottier-cli` publishable (D55), its binary `doc = false` (its rustdoc page collided with
+    the `lottier` library's).
+  - `CHANGELOG.md`: `[0.1.0] - unreleased` with a summary of what ships; the entries written
+    while building it kept below as "Development history".
+  - `docs/release.md`: the checklist (prepare, tag, publish, after), commands included.
+  - `.github/workflows/release.yml`: on a `v*` tag, checks it against the version, builds
+    `liblottier` and `lottier.h` for Linux x86_64, macOS arm64 and x86_64 and Windows x86_64
+    (shared and static, with LICENSE and README), runs the Node check and packs the npm
+    tarball, and makes a **draft** GitHub release with them and the CHANGELOG section as
+    notes. Nothing in it publishes to crates.io or npm.
+  - `cargo publish --dry-run` of the five crates together: each packaged and built from the
+    others' packages, uploads aborted. Packages 50-125 KB.
+  - The repository was already public when M8.6 started (checked 2026-12-31): no tracked
+    secrets or large files.
+
 
 ### M9. After v1
 - Text layers, layer effects, remaining modifiers and blend modes, mask feather.

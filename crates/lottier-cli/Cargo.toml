@@ -1,6 +1,6 @@
 [package]
 name = "lottier-cli"
-description = "Command line tool for Lottier: inspect Lottie files and render frames"
+description = "The lottier command: inspect Lottie files, render frames and animations (PNG, APNG, GIF, WebP), compare renders"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,7 +9,6 @@ rust-version.workspace = true
 readme = "README.md"
 keywords = ["lottie", "animation", "render", "cli", "tgs"]
 categories = ["command-line-utilities", "multimedia::images"]
-publish = false
 
 [lib]
 name = "lottier_cli"
@@ -17,12 +16,14 @@ path = "src/lib.rs"
 
 [[bin]]
 name = "lottier"
+# Its docs would land on the `lottier` library's (same name); the library target is documented.
+doc = false
 path = "src/main.rs"
 
 [dependencies]
 gif = "0.14.2"
 image-webp = "0.2.5"
-lottier = { path = "../lottier", version = "0.0.0" }
+lottier = { path = "../lottier", version = "0.1.0" }
 lottier-format = { workspace = true, features = ["std", "gzip", "dotlottie"] }
 # PNG output for `lottier render` (planning.md D21).
 png = "0.18.1"

@@ -14,7 +14,7 @@ members = [
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "0.0.0"
+version = "0.1.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/aminparsa18/Lottier"
@@ -22,9 +22,9 @@ repository = "https://github.com/aminparsa18/Lottier"
 rust-version = "1.88"
 
 [workspace.dependencies]
-lottier-geom = { path = "crates/lottier-geom", version = "0.0.0", default-features = false }
-lottier-format = { path = "crates/lottier-format", version = "0.0.0", default-features = false }
-lottier-raster = { path = "crates/lottier-raster", version = "0.0.0", default-features = false }
+lottier-geom = { path = "crates/lottier-geom", version = "0.1.0", default-features = false }
+lottier-format = { path = "crates/lottier-format", version = "0.1.0", default-features = false }
+lottier-raster = { path = "crates/lottier-raster", version = "0.1.0", default-features = false }
 
 [workspace.lints.rust]
 missing_docs = "deny"
