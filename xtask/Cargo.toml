@@ -11,10 +11,10 @@ workspace = true
 
 [dependencies]
 # Renders for `golden` (planning.md D21).
-lottier = { path = "../crates/lottier", version = "0.0.0" }
+lottier = { path = "../crates/lottier", version = "0.1.0" }
 lottier-format = { workspace = true, features = ["std"] }
 # FLIP (planning.md D21), shared with `lottier diff` (M7.6).
-lottier-cli = { path = "../crates/lottier-cli", version = "0.0.0" }
+lottier-cli = { path = "../crates/lottier-cli", version = "0.1.0" }
 # Reads references and writes report images for `golden` (D21).
 png = "0.18.1"
 serde_json = "1.0.157"

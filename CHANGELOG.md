@@ -4,9 +4,37 @@ All notable changes to Lottier's public API are recorded here. The format follow
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## [0.1.0] - unreleased
 
-### Changed
+The first release. The date is set when it is published (docs/release.md).
+
+- `lottier`: parse Lottie JSON, Telegram `.tgs` stickers and dotLottie archives into a
+  `Composition` (immutable, shared between threads) and render any frame with a `Player` into
+  premultiplied RGBA8 or BGRA8 `Surface`s, getting back the dirty rectangle. Shape, solid,
+  image, null and precomposition layers; fills, strokes with dashes, linear and radial
+  gradients; trim paths, repeaters, round corners; masks, track mattes; normal, multiply and
+  screen blend modes; time remapping and stretch; markers; PNG, JPEG and WebP images (embedded,
+  in an archive, or from a callback). A `FeatureReport` lists what a file uses and cannot be
+  drawn (text, effects, expressions…) and recoverable problems. `LoadOptions` bounds everything
+  a file can make grow. No panics on bad input, no global state, no threads, no allocation per
+  frame once warmed up; `no_std` with `alloc`.
+- `lottier-format`: the data model and parser, with its own gzip and zip readers.
+- `lottier-geom`: `f32` paths, beziers, flattening, stroking, dashing, trimming, shapes.
+- `lottier-raster`: the coverage rasterizer and compositor (SSE2, AVX2 and NEON blends).
+- `lottier-cli`: `lottier info`, `lottier render` (PNG, PNG sequences, APNG, GIF, WebP) and
+  `lottier diff` (FLIP).
+- Outside crates.io: the C API (`liblottier`, `lottier.h`) and the npm package `lottier`
+  (WebAssembly), built from `crates/lottier-capi` and `crates/lottier-wasm`.
+
+Rust 1.88 or later.
+
+### Development history
+
+What changed in the public API while it was built, before the first release; kept for
+reference (planning.md has the milestones).
+
+
+#### Changed
 - `lottier`: `Player::render` returns the frame's dirty rectangle, a `PixelRect` (was `()`):
   every pixel outside it is as the player's previous frame left it; the whole surface for a
   first frame or a new size or format. Code that used the result as `()` needs a change.
@@ -19,7 +47,7 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - `lottier-raster`: `Paint` has a new variant, `Paint::Image`, so a `match` on it needs an arm
   for it.
 
-### Added
+#### Added
 - `lottier-wasm`: WebAssembly bindings and the npm package `lottier` (built by `cargo xtask
   wasm`, not published yet): `loadAnimation` with an async external-image resolver and limits,
   `openDotLottie`, `Animation.render` (a view of the module's memory, straight or premultiplied
@@ -150,7 +178,7 @@ All notable changes to Lottier's public API are recorded here. The format follow
   with no public API yet.
 - `lottier-format`: `WarningKind::InvalidUtf8`.
 
-### Changed
+#### Changed
 - `lottier`: `Player::render` fits the canvas size as written, fractions included (as
   lottie-web's `viewBox`), instead of the size rounded down: a 100 x 58.84 animation is no
   longer stretched by 1.4%.
@@ -219,6 +247,6 @@ All notable changes to Lottier's public API are recorded here. The format follow
   - JSON nesting is limited to 127 levels where the parser reads values ("recursion limit
     exceeded", as before); values it skips (unknown keys) have no depth limit.
 
-### Fixed
+#### Fixed
 - `lottier-format`: a legacy text document (`t.d` without `k`) with a key Lottier does not read
   was rejected with a syntax error; the key is now skipped.

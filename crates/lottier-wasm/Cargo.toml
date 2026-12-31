@@ -20,7 +20,7 @@ default = ["images"]
 images = ["lottier/images"]
 
 [dependencies]
-lottier = { path = "../lottier", version = "0.0.0", default-features = false, features = ["std", "gzip", "dotlottie"] }
+lottier = { path = "../lottier", version = "0.1.0", default-features = false, features = ["std", "gzip", "dotlottie"] }
 # JS bindings (MIT OR Apache-2.0; D54). `wasm-bindgen-cli` must be this exact version:
 # `cargo xtask wasm` checks it.
 wasm-bindgen = "=0.2.132"

@@ -157,6 +157,8 @@ examples/c/             render.c: one frame to PPM through the C API, with an im
                         README.md has the build lines CI uses (Linux, ASan, MSVC)
 docs/guide.md           the user guide (Rust, CLI, C, JavaScript); its Rust examples run as doc tests
                         of `lottier` (lib.rs GuideExamples)
+docs/release.md         the release checklist (D55); .github/workflows/release.yml builds the C libraries and
+                        the npm tarball into a draft GitHub release on a v* tag
 docs/benchmarks.md      parse speed and memory comparison with rlottie and tlottie (method, machine, numbers)
 docs/adr/               architecture decision records
 ```

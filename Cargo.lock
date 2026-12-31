@@ -387,7 +387,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lottier"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "divan",
  "image-webp",
@@ -402,14 +402,14 @@ dependencies = [
 
 [[package]]
 name = "lottier-capi"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lottier",
 ]
 
 [[package]]
 name = "lottier-cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "gif",
  "image-webp",
@@ -421,7 +421,7 @@ dependencies = [
 
 [[package]]
 name = "lottier-format"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "divan",
  "lottier-format",
@@ -431,7 +431,7 @@ dependencies = [
 
 [[package]]
 name = "lottier-geom"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libm",
  "proptest",
@@ -440,7 +440,7 @@ dependencies = [
 
 [[package]]
 name = "lottier-raster"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "divan",
  "libm",
@@ -450,7 +450,7 @@ dependencies = [
 
 [[package]]
 name = "lottier-wasm"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lottier",
  "wasm-bindgen",
@@ -957,7 +957,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "lottier",
  "lottier-cli",
