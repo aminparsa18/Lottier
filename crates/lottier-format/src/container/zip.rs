@@ -54,6 +54,10 @@ pub(crate) struct Entry {
 pub(crate) struct Archive<'a> {
     data: &'a [u8],
     entries: Vec<Entry>,
+    /// How far the directory was from where the end record said (it is read from right before
+    /// the end record): 0 for a sound archive. Local headers are looked for where their entry
+    /// says first, then moved by this much (planning.md D48).
+    shift: i64,
 }
 
 fn damaged(offset: usize, message: impl Into<String>) -> Error {
@@ -115,14 +119,28 @@ impl<'a> Archive<'a> {
                 path: String::new(),
             });
         }
-        let cd_at = cd_at as usize;
-        let cd_end = cd_at.saturating_add(cd_size as usize);
-        if cd_end > end {
-            return Err(damaged(
-                end + 12,
-                "zip central directory overlaps its end record",
-            ));
+        // The directory ends where the end record starts. When the stated offset disagrees but
+        // a directory entry starts right before the end record, the directory is read from
+        // there (planning.md D48): writers that add data in front move every offset by the same
+        // amount (what Info-ZIP's `unzip` assumes), others only misstate the directory's.
+        let cd_size = cd_size as usize;
+        let mut cd_at = cd_at as usize;
+        let mut shift: i64 = 0;
+        if cd_at.checked_add(cd_size) != Some(end) {
+            match end.checked_sub(cd_size) {
+                Some(a) if count == 0 || u32_at(data, a) == Some(CENTRAL_SIG) => {
+                    shift = a as i64 - cd_at as i64;
+                    cd_at = a;
+                }
+                _ => {
+                    return Err(damaged(
+                        end + 12,
+                        "zip central directory does not end at its end record",
+                    ));
+                }
+            }
         }
+        let cd_end = end;
         let mut entries = Vec::with_capacity(count);
         let mut at = cd_at;
         for _ in 0..count {
@@ -153,7 +171,32 @@ impl<'a> Archive<'a> {
             });
             at = next;
         }
-        Ok(Self { data, entries })
+        Ok(Self {
+            data,
+            entries,
+            shift,
+        })
+    }
+
+    /// Whether the directory was not where the end record said.
+    pub(crate) fn shifted(&self) -> bool {
+        self.shift != 0
+    }
+
+    /// Where an entry's local header is: where the entry says, or moved by the directory's
+    /// shift when only that holds one.
+    fn local_header(&self, e: &Entry) -> usize {
+        let at_sig = |at: usize| u32_at(self.data, at) == Some(LOCAL_SIG);
+        if self.shift != 0 && !at_sig(e.local) {
+            let moved = i64::try_from(e.local)
+                .ok()
+                .and_then(|l| l.checked_add(self.shift))
+                .and_then(|l| usize::try_from(l).ok());
+            if let Some(m) = moved.filter(|&m| at_sig(m)) {
+                return m;
+            }
+        }
+        e.local
     }
 
     /// An entry's name, as stored.
@@ -185,7 +228,7 @@ impl<'a> Archive<'a> {
         options: &LoadOptions,
     ) -> Result<Vec<u8>, Error> {
         let data = self.data;
-        let at = e.local;
+        let at = self.local_header(e);
         if e.flags & ENCRYPTED != 0 {
             return Err(damaged(e.central + 8, "encrypted zip entries are not read"));
         }

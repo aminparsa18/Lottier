@@ -425,7 +425,7 @@ fn directory_errors() {
     expect_damaged(read(&set16(end + 4, 1)), end + 4, "multi-disk");
     expect_damaged(read(&set16(end + 10, 0xFFFF)), end, "zip64");
     expect_damaged(read(&set32(end + 16, 0xFFFF_FFFF)), end, "zip64");
-    expect_damaged(read(&set32(end + 12, 1000)), end + 12, "overlaps");
+    expect_damaged(read(&set32(end + 12, 1000)), end + 12, "does not end at");
     expect_damaged(read(&set32(central, 0)), central, "central directory entry");
     expect_damaged(read(&set16(end + 10, 2)), central + 46 + 17, "ends early");
     // A comment after the end record is fine; one longer than the file hides the record.
@@ -549,4 +549,49 @@ fn limits() {
             ..
         })
     ));
+}
+
+#[test]
+fn a_misplaced_directory_is_found_before_its_end_record() {
+    let (bytes, _, _, end) = one();
+    // Only the directory's offset is wrong (dotlottie-web's `multi.lottie` states it 16 bytes
+    // too far): the entries' own offsets are right.
+    let mut misstated = bytes.clone();
+    let cd = u32::from_le_bytes(bytes[end + 16..end + 20].try_into().unwrap());
+    misstated[end + 16..end + 20].copy_from_slice(&(cd + 16).to_le_bytes());
+    // Data added in front: every offset is off by the same amount.
+    let mut prefixed = b"0123456789".to_vec();
+    prefixed.extend_from_slice(&bytes);
+    for (name, archive) in [("misstated", misstated), ("prefixed", prefixed)] {
+        let dl = read(&archive).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let comp = dl.initial().unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(comp.name.as_deref(), Some("a"), "{name}");
+        assert!(
+            comp.report.warning(WarningKind::ShiftedArchive).is_some(),
+            "{name}"
+        );
+    }
+    // A sound archive gets no warning.
+    let comp = read(&bytes).unwrap().initial().unwrap();
+    assert!(
+        comp.report
+            .warnings
+            .iter()
+            .all(|w| w.kind != WarningKind::ShiftedArchive)
+    );
+}
+
+#[test]
+fn raw_json_and_images_for_other_players() {
+    let json = anim("a", &image("/images/", "img.png"));
+    let bytes = Zip::default()
+        .add("animations/a.json", json.as_bytes())
+        .add("images/img.png", PNG)
+        .finish();
+    let dl = read(&bytes).unwrap();
+    assert_eq!(dl.animation_json("a").unwrap(), json.as_bytes());
+    assert!(dl.animation_json("b").is_err());
+    assert_eq!(dl.image("/images/", "img.png").unwrap().unwrap(), PNG);
+    assert_eq!(dl.image("", "img.png").unwrap().unwrap(), PNG);
+    assert!(dl.image("", "nope.png").is_none());
 }

@@ -266,3 +266,11 @@ fn errors_inside_carry_json_offsets() {
 fn zip_is_not_gzip() {
     expect_damaged(b"PK\x03\x04rest", 8, "end of central directory");
 }
+
+#[test]
+fn gunzip_gives_the_json() {
+    let input = gzip(STICKER.as_bytes());
+    let json = lottier_format::gunzip(&input, &LoadOptions::default()).unwrap();
+    assert_eq!(json, STICKER.as_bytes());
+    assert!(lottier_format::gunzip(b"{}", &LoadOptions::default()).is_err());
+}

@@ -259,3 +259,34 @@ reason = "a hard-edged 16 x 12 checker magnified 2.5-3.3 times: Chrome's image f
 file = "tests/fixtures/scene-image-masked.json"
 frames = [0]
 size = [200, 200]
+
+# Containers (M7.7): Lottier reads the container; lottie-web is given the JSON taken out of it,
+# with archive images inlined.
+[[case]]
+file = "tests/fixtures/containers/sticker.tgs"
+frames = [0, 60, 120]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/containers/v1.lottie"
+animation = "basic"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/containers/v1.lottie"
+animation = "photo"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/containers/v2.lottie"
+animation = "basic"
+frames = [0]
+size = [200, 200]
+
+[[case]]
+file = "tests/fixtures/containers/v2.lottie"
+animation = "badge"
+frames = [0, 15]
+size = [200, 200]

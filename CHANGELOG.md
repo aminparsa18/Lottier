@@ -11,6 +11,9 @@ All notable changes to Lottier's public API are recorded here. The format follow
   for it.
 
 ### Added
+- `lottier-format`: `gunzip` (the JSON inside a `.tgs`), `DotLottie::animation_json(id)` and
+  `DotLottie::image(u, p)` (raw data for other players), and the `ShiftedArchive` warning: a
+  zip directory misplaced by its end record is read from where it is.
 - `lottier`: image layers (features `png`, `jpeg`, `webp`, and `images` for all three, on by
   default): images decoded once when a `Composition` is built, fitted by the asset's `pr`.
   `Composition::from_slice_with_images(bytes, options, resolver)` takes external images from

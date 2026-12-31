@@ -1021,4 +1021,77 @@ write("scene-image-masked", [
     image_asset("badge", BADGE, "image/webp", 16, 16),
 ])
 
+# Containers (M7.7): our own `.tgs` and dotLottie files, written deterministically (no
+# timestamps) into tests/fixtures/containers/.
+import gzip
+import zipfile
+
+CONTAINERS = os.path.join(OUT, "containers")
+os.makedirs(CONTAINERS, exist_ok=True)
+
+
+def doc(name, layers, w=100, h=100, assets=(), op=30, fr=30, **extra):
+    d = {"v": "5.7.4", "fr": fr, "ip": 0, "op": op, "w": w, "h": h, "nm": name, "ddd": 0,
+         "assets": list(assets), "layers": layers}
+    d.update(extra)
+    return json.dumps(d, separators=(",", ":")).encode()
+
+
+# A sticker in Telegram's profile: 512 x 512, 60 fps, 3 s, `tgs: 1`; a star turning and a disc
+# moving and fading.
+sticker = doc("sticker", [
+    shape_layer(1, "star", [star((0, 0), 150, 70, 5), fill(YELLOW), stroke(DARK, 12, lc=2, lj=2)],
+                k={**ks(p=(256, 256)), "r": anim(kf(0, 0), kf(180, 144, last=True))}, op=180),
+    shape_layer(2, "disc", [ellipse((0, 0), (120, 120)), fill(BLUE)],
+                k={**ks(), "p": anim(kf(0, [100, 400]), kf(90, [412, 400]), kf(180, [100, 400], last=True)),
+                   "o": anim(kf(0, 100), kf(90, 30), kf(180, 100, last=True))}, op=180),
+], w=512, h=512, op=180, fr=60, tgs=1)
+with open(os.path.join(CONTAINERS, "sticker.tgs"), "wb") as f:
+    f.write(gzip.compress(sticker, mtime=0))
+
+
+def archive(name, files):
+    with zipfile.ZipFile(os.path.join(CONTAINERS, name), "w") as z:
+        for path, data, method in files:
+            info = zipfile.ZipInfo(path, (1980, 1, 1, 0, 0, 0))
+            info.compress_type = method
+            z.writestr(info, data)
+
+
+D, S = zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED
+basic = open(os.path.join(OUT, "scene-basic.json"), "rb").read()
+
+
+def with_external(asset_id, data, mime, w, h, u, p):
+    return {"id": asset_id, "w": w, "h": h, "u": u, "p": p, "e": 0}
+
+
+# Version 1: two animations (the second shown first), the checker as an image file in images/.
+photo_v1 = doc("photo", [image_layer(1, "png", "checker", k=ks(p=(10, 10), s=(400, 400))),
+                         solid_layer(2, "backdrop", "#bfbfbf", 100, 100)],
+               assets=[with_external("checker", CHECKER, "image/png", 16, 12, "/images/", "checker.png")])
+archive("v1.lottie", [
+    ("manifest.json", json.dumps({"version": "1", "generator": "make_fixtures.py",
+                                  "animations": [{"id": "basic"}, {"id": "photo", "loop": True}],
+                                  "activeAnimationId": "photo"}).encode(), D),
+    ("animations/basic.json", basic, D),
+    ("animations/photo.json", photo_v1, D),
+    ("images/checker.png", CHECKER, S),
+])
+
+# Version 2: a/ and i/, the WebP badge named by file name only, an empty themes list.
+badge_v2 = doc("badge", [image_layer(1, "webp", "badge", k={**ks(p=(50, 50), a=(8, 8)),
+                                                             "r": anim(kf(0, 0), kf(30, 90, last=True)),
+                                                             "s": prop([400, 400])}),
+                         solid_layer(2, "backdrop", "#bfbfbf", 100, 100)],
+               assets=[with_external("badge", BADGE, "image/webp", 16, 16, "", "badge.webp")])
+archive("v2.lottie", [
+    ("manifest.json", json.dumps({"version": "2", "generator": "make_fixtures.py",
+                                  "animations": [{"id": "basic"}, {"id": "badge"}],
+                                  "themes": [], "initial": {"animation": "badge"}}).encode(), D),
+    ("a/basic.json", basic, D),
+    ("a/badge.json", badge_v2, D),
+    ("i/badge.webp", BADGE, S),
+])
+
 print("wrote fixtures to", os.path.normpath(OUT))

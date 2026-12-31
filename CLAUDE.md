@@ -112,7 +112,8 @@ xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compar
                         out/golden/; --corpus in src/golden_corpus.rs: D27's exit over the corpus,
                         exceptions in tests/golden/corpus.toml, refs in corpus/cache/golden/) with our own FLIP (lottier-cli's src/flip.rs since M7.6, checked
                         against NVIDIA's values on crates/lottier-cli/tests/flip/)
-tools/golden/           Node + Playwright + lottie-web 5.13.0 (render.mjs) for `golden --update` only;
+tools/golden/           Node + Playwright + lottie-web 5.13.0 (render.mjs) for `golden --update` only
+                        (containers are unpacked for it into out/golden/unpacked/, M7.7);
                         records lottie-web's errors, including those it catches itself while rendering (D35)
 tools/parse-compare/    timing programs for bench-compare (Lottier, rlottie, tlottie) and the heap
                         allocation counter (alloc-count.c, macOS), built by the xtask outside the
@@ -124,7 +125,8 @@ tests/fixtures/         hand-written one-feature Lottie files (our own; no licen
                         are the golden-image fixtures, written by tests/golden/make_fixtures.py
 tests/golden/           manifest.toml (cases, thresholds), refs/ (lottie-web PNGs, committed) and
                         corpus.toml (per-file corpus exceptions, each with a reason)
-corpus/manifest.toml    public animations pinned by commit + SHA-256; corpus/files/ committed (spec
+corpus/manifest.toml    public animations pinned by commit + SHA-256 (dotLottie archives too, one
+                        golden entry per animation, `path#id`); corpus/files/ committed (spec
                         samples), everything else downloaded into corpus/cache/ (gitignored)
 fuzz/                   cargo-fuzz targets parse (raw bytes, or a generated Lottie document when the
                         first byte is >= 0x80: src/lottie_gen.rs), parse_json, container (.tgs and

@@ -51,6 +51,7 @@ impl<'a> DotLottie<'a> {
         }
         let archive = Archive::open(input, options)?;
         let mut warnings = Vec::new();
+        let shifted = archive.shifted();
         let mut manifest = match archive.find("manifest.json") {
             Some(e) => {
                 let mut budget = options.max_decompressed_bytes;
@@ -65,6 +66,9 @@ impl<'a> DotLottie<'a> {
                 Manifest::default()
             }
         };
+        if shifted {
+            push(&mut warnings, WarningKind::ShiftedArchive, String::new());
+        }
         if manifest.animations.is_empty() {
             manifest.animations = listed_animations(&archive);
         }
@@ -138,6 +142,25 @@ impl<'a> DotLottie<'a> {
         }
         self.resolve_images(&mut comp, &mut budget)?;
         Ok(comp)
+    }
+
+    /// The JSON of animation `id` as stored in the archive, decompressed (bounded by
+    /// [`LoadOptions::max_decompressed_bytes`]), for tools that hand it to another player.
+    pub fn animation_json(&self, id: &str) -> Result<Vec<u8>, Error> {
+        let (_, entry) = self.animation_entry(id).ok_or_else(|| Error::Container {
+            offset: 0,
+            message: format!("animation `{id}` is not in the dotLottie archive"),
+        })?;
+        let mut budget = self.options.max_decompressed_bytes;
+        self.archive.read(entry, &mut budget, &self.options)
+    }
+
+    /// The bytes of the archive file an image asset names (`u` and `p` as in the animation),
+    /// found as [`DotLottie::composition`] finds it; `None` when the archive has no such file.
+    pub fn image(&self, dir: &str, file: &str) -> Option<Result<Vec<u8>, Error>> {
+        let entry = self.image_entry(dir, file)?;
+        let mut budget = self.options.max_decompressed_bytes;
+        Some(self.archive.read(entry, &mut budget, &self.options))
     }
 
     /// The archive entry of animation `id`, and its name.
