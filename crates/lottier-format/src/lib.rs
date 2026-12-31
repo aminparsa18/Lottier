@@ -13,8 +13,8 @@
 //! # Ok::<(), lottier_format::Error>(())
 //! ```
 //!
-//! [`parse`] also reads Telegram's `.tgs` stickers (gzip, feature `gzip`); dotLottie archives
-//! (zip, feature `dotlottie`) come in milestone M7.2.
+//! [`parse`] also reads Telegram's `.tgs` stickers (gzip, feature `gzip`) and dotLottie
+//! archives (zip, feature `dotlottie`: their initial animation; [`DotLottie`] reads the others).
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -41,6 +41,8 @@ pub use error::Error;
 pub mod __test_support {
     pub use crate::parse::check::{check_offsets, value_offsets};
 }
+#[cfg(feature = "dotlottie")]
+pub use container::dotlottie::DotLottie;
 pub use model::Composition;
 pub use options::{Limit, LoadOptions};
 pub use report::{Feature, FeatureReport, Warning, WarningKind};

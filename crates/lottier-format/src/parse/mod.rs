@@ -32,6 +32,8 @@ mod composition;
 #[cfg(any(test, feature = "test-support"))]
 mod json_check;
 mod layer;
+#[cfg(feature = "dotlottie")]
+pub(crate) mod manifest;
 mod prim;
 mod property;
 mod reader;
@@ -69,6 +71,16 @@ pub(crate) fn parse_unbounded(
     input: &[u8],
     options: &LoadOptions,
 ) -> core::result::Result<Composition, Error> {
+    read_document::<RawRoot, _>(input, options, crate::validate::finish)
+}
+
+/// Reads a whole JSON document as a `T`, then hands it with the context to `finish`. Errors
+/// get the same offsets and paths whatever `T` is (PD3).
+pub(crate) fn read_document<T: Read, U>(
+    input: &[u8],
+    options: &LoadOptions,
+    finish: impl FnOnce(Ctx, T) -> core::result::Result<U, Error>,
+) -> core::result::Result<U, Error> {
     let (body, skipped) = strip_bom(input);
     let mut cx = Ctx::new(*options);
     // The whole input is checked for UTF-8 once, so the reader can hand out string slices
@@ -93,12 +105,12 @@ pub(crate) fn parse_unbounded(
     };
     let mut r = Reader::new(text);
     let root_start = r.value_start();
-    let result = at(&mut cx, root_start, |cx| read::<RawRoot>(cx, &mut r)).and_then(|root| {
+    let result = at(&mut cx, root_start, |cx| read::<T>(cx, &mut r)).and_then(|root| {
         r.end()?;
         Ok(root)
     });
     match result {
-        Ok(root) => crate::validate::finish(cx, root),
+        Ok(root) => finish(cx, root),
         Err(e) => Err(error(&mut cx, e, root_start, r.offset(), skipped)),
     }
 }

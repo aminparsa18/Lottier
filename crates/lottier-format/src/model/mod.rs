@@ -8,6 +8,7 @@
 
 mod asset;
 mod layer;
+mod manifest;
 mod property;
 mod shape;
 mod text;
@@ -22,6 +23,7 @@ pub use layer::{
     BlendMode, Effect, EffectValue, Layer, LayerKind, LayerStyle, Mask, MaskMode, MatteMode,
     Position, TrackMatte, Transform,
 };
+pub use manifest::{Loop, Manifest, ManifestAnimation};
 pub use property::{CubicEase, Easing, Property, SpatialTangents, Track};
 pub use shape::{
     Dash, DashKind, Direction, Fill, FillRule, Gradient, GradientFill, GradientKind,

@@ -172,6 +172,10 @@ impl FeatureSet {
         self.0 & (1u128 << (f as u8)) != 0
     }
 
+    pub(crate) fn remove(&mut self, f: Feature) {
+        self.0 &= !(1u128 << (f as u8));
+    }
+
     /// Whether the set is empty.
     pub fn is_empty(&self) -> bool {
         self.0 == 0
@@ -249,6 +253,15 @@ pub enum WarningKind {
     /// 64 KB compressed); the path names the field, or is empty for the file size. It is
     /// rendered as it is.
     NotStickerProfile,
+    /// A dotLottie archive has no `manifest.json`; the `.json` files in its animation folder
+    /// are used instead.
+    MissingManifest,
+    /// A dotLottie manifest's initial animation names no animation; the first is used.
+    MissingInitialAnimation,
+    /// A dotLottie archive has themes or state machines, which Lottier does not apply yet.
+    DotLottieExtras,
+    /// An image a dotLottie animation names is not in the archive; it stays external.
+    MissingArchiveImage,
 }
 
 impl WarningKind {
@@ -284,6 +297,10 @@ impl WarningKind {
             Self::InvalidUtf8 => "invalid UTF-8; invalid bytes read as '?'",
             Self::TrailingData => "data after the end of the container ignored",
             Self::NotStickerProfile => "outside Telegram's sticker limits",
+            Self::MissingManifest => "no manifest.json; animations found by name",
+            Self::MissingInitialAnimation => "initial animation not found; the first is used",
+            Self::DotLottieExtras => "dotLottie themes or state machines ignored",
+            Self::MissingArchiveImage => "image not found in the dotLottie archive",
         }
     }
 }

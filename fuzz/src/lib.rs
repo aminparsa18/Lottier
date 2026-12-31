@@ -1,6 +1,8 @@
 //! Shared checks for the fuzz targets.
 
+mod container_gen;
 mod lottie_gen;
+pub use container_gen::container;
 pub use lottie_gen::lottie;
 
 use lottier_format::model::{AssetKind, Composition, LayerKind, ShapeKind};
@@ -43,6 +45,20 @@ pub fn parse_and_check(data: &[u8]) -> Result<Composition, Error> {
         }
     }
     result
+}
+
+/// [`parse_and_check`] on a container, then every animation of a dotLottie archive read and
+/// checked.
+pub fn check_container(data: &[u8]) {
+    let _ = parse_and_check(data);
+    if let Ok(archive) = lottier_format::DotLottie::read(data, &options()) {
+        assert!(!archive.manifest().animations.is_empty());
+        for a in &archive.manifest().animations {
+            if let Ok(c) = archive.composition(&a.id) {
+                check(&c);
+            }
+        }
+    }
 }
 
 /// [`parse_and_check`], plus the rules for error offsets (planning-parser.md, PD3): a syntax

@@ -7,10 +7,12 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["std", "gzip"]
+default = ["std", "gzip", "dotlottie"]
 std = []
 # Telegram `.tgs` stickers: gzip around the JSON (planning.md D38).
 gzip = ["dep:miniz_oxide"]
+# dotLottie (`.lottie`) archives: zip around the JSON and its images (planning.md D38).
+dotlottie = ["dep:miniz_oxide"]
 # Error-offset checks for this crate's integration tests and the fuzz targets
 # (`__test_support`); not part of the API.
 test-support = []

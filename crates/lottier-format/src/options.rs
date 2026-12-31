@@ -25,6 +25,8 @@ pub struct LoadOptions {
     /// Most bytes a container (`.tgs`, dotLottie) may decompress to. Checked while
     /// decompressing, so a compression bomb stops at this size. Default 64 MiB.
     pub max_decompressed_bytes: usize,
+    /// Most entries in a dotLottie archive's directory. Default 10 000.
+    pub max_archive_entries: usize,
     /// Most layers, counting every precomposition's layers. Default 10 000.
     pub max_layers: usize,
     /// Most shape items, counting every group's children and glyph outlines. Default 200 000.
@@ -68,6 +70,7 @@ impl Default for LoadOptions {
         Self {
             max_input_bytes: 64 << 20,
             max_decompressed_bytes: 64 << 20,
+            max_archive_entries: 10_000,
             max_layers: 10_000,
             max_shapes: 200_000,
             max_keyframes: 1_000_000,
@@ -95,6 +98,8 @@ pub enum Limit {
     InputBytes,
     /// [`LoadOptions::max_decompressed_bytes`].
     DecompressedBytes,
+    /// [`LoadOptions::max_archive_entries`].
+    ArchiveEntries,
     /// [`LoadOptions::max_layers`].
     Layers,
     /// [`LoadOptions::max_shapes`].
@@ -131,6 +136,7 @@ impl Limit {
         let v = match self {
             Self::InputBytes => o.max_input_bytes,
             Self::DecompressedBytes => o.max_decompressed_bytes,
+            Self::ArchiveEntries => o.max_archive_entries,
             Self::Layers => o.max_layers,
             Self::Shapes => o.max_shapes,
             Self::Keyframes => o.max_keyframes,
@@ -153,6 +159,7 @@ impl Limit {
         match self {
             Self::InputBytes => "input bytes",
             Self::DecompressedBytes => "decompressed bytes",
+            Self::ArchiveEntries => "archive entries",
             Self::Layers => "layers",
             Self::Shapes => "shape items",
             Self::Keyframes => "keyframes",

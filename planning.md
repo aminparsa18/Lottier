@@ -1016,6 +1016,32 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   (`NotStickerProfile`, naming the first field that breaks it): other players read `.tgs`
   files that break it, and the renderer does not depend on it.
 
+- **D43. How dotLottie archives are read** (decided 2026-12-31, in M7.2).
+  - Entry sizes, CRC and offsets come from the central directory; local headers are only
+    checked for their signature and name. Data descriptors then need no reading.
+  - No per-entry compression ratio limit, unlike the plan: an entry's declared size is checked
+    against what is left of `max_decompressed_bytes` before inflating, and inflating stops at
+    that size, so a bomb costs at most the budget, and a ratio would only refuse honest
+    archives of very repetitive JSON. The budget covers one animation and its images
+    (`DotLottie::composition`); the manifest has its own.
+  - Names are not rejected, unlike the plan: nothing is written to disk, so a name like
+    `../x` cannot escape anything. They are compared as bytes with what is looked up, and a
+    lookup through a `..` component is never made.
+  - The animation is `animations/<id>.json` or `a/<id>.json` (version 2 looks in `a/` first).
+    No manifest, or one listing no animations, falls back to the `.json` files directly in
+    those folders (`MissingManifest`). The initial animation is `initial.animation`, else
+    `activeAnimationId`, else the first; one that names nothing warns
+    (`MissingInitialAnimation`) and the first is used.
+  - An external image asset is looked up as `u` + `p` from the root (leading `/` and `./`
+    removed), then by its file name in `images/` and `i/`, as lottie-web's `getAssetsPath`
+    does when a player sets an assets path. Found, it becomes an embedded image with a media
+    type from its extension; not found, it stays external with `MissingArchiveImage`.
+  - The manifest's playback fields (speed, loop, direction, autoplay, play mode) are kept for
+    the caller and not acted on; themes and state machines are ignored with
+    `DotLottieExtras` (M9).
+  - Errors in a JSON file of the archive keep the JSON's offset; their path starts with the
+    file's name (`animations/a.json: layers[0]`).
+
 ## 8. Open decisions
 
 Each has a recommendation; confirm or change before the milestone that needs it.
@@ -2036,7 +2062,7 @@ rendering changes.
   - Not covered: the self dev-dependency in `lottier-format` turns default features on in its
     tests, so `--no-default-features` tests still have `gzip` (and `std`); the no-gzip path is
     checked by clippy and the wasm build only.
-- **M7.2. dotLottie.** A zip reader in `lottier-format` (feature `dotlottie`, D38): end of
+- **M7.2. dotLottie.** ✅ Done. A zip reader in `lottier-format` (feature `dotlottie`, D38): end of
   central directory searched within the last 64 KB + 22 bytes, central entries checked against
   their local headers, stored and deflate only, no zip64, encryption or data descriptors beyond
   what the spec's writers produce; names compared as bytes, `..` and absolute paths rejected.
@@ -2052,6 +2078,29 @@ rendering changes.
   missing manifest (first animation file, with a warning), names that escape, a bomb, an archive
   over the entry limit. Fuzz: a `container` target generating archives around generated Lottie
   documents (as `src/lottie_gen.rs` does for JSON).
+  Landed (rules in D43):
+  - `container/zip.rs` (the directory, entries checked against their local headers when read,
+    stored and deflate, CRC-32 and size checked; zip64, encryption, multi-disk and other
+    methods refused), `container/dotlottie.rs` (`DotLottie`: `read`, `manifest`, `initial_id`,
+    `initial`, `composition(id)`), `parse/manifest.rs` (the manifest through the same JSON
+    reader: `parse::read_document` is now generic over what it reads) and `model::Manifest`,
+    `ManifestAnimation`, `Loop`. Feature `dotlottie`, on by default; builds for `wasm32`
+    without std. `LoadOptions::max_archive_entries` (default 10 000).
+  - `lottier::Composition::from_dotlottie(&archive, id)`; `from_slice` reads the initial
+    animation. `lottier info` lists the archive's animations and marks the one shown.
+  - Two departures from the plan: no per-entry ratio limit, and names are not rejected (D43).
+  - Tests: `lottier-format/tests/dotlottie.rs` (10, with their own zip writer: both manifest
+    versions, the initial animation, no manifest, five image path forms, `..`, a missing
+    image, data descriptors, errors naming their file with the JSON's own offset and path, every
+    directory and entry error at its offset, the entry limit, one budget for an animation and
+    its images); `lottier/tests/containers.rs` (two animations of an archive render byte for
+    byte as their JSON). rlottie's `1st_animation.lottie` reads and renders.
+  - Fuzz: `container` target (`fuzz/src/container_gen.rs`: gzip and zip around generated
+    documents, any manifest or none, images, stored and deflate entries, data descriptors, then
+    one byte changed or the file cut), added to CI. Its first minute found a central entry
+    pointing its local header past the end of the file, reported at that made-up offset; now
+    reported at the entry's field (a test covers it). 85 000 runs clean after that; a `.lottie`
+    seed.
 - **M7.3. Image drawing in `lottier-raster`.** An image paint: premultiplied RGBA8 pixels, an
   inverse transform from device to image space, sampled bilinearly at pixel centres, clamped
   at the image's edges, times the paint's opacity. An image is drawn as a fill of its rectangle

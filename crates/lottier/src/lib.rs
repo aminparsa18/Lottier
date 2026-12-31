@@ -40,6 +40,8 @@ mod scene;
 use alloc::sync::Arc;
 use core::fmt;
 
+#[cfg(feature = "dotlottie")]
+pub use lottier_format::DotLottie;
 pub use lottier_format::model::Marker;
 pub use lottier_format::{FeatureReport, LoadOptions};
 pub use lottier_raster::{PixelFormat, Surface, SurfaceError};
@@ -104,9 +106,9 @@ pub struct Composition {
 }
 
 impl Composition {
-    /// Parses a Lottie file with the default [`LoadOptions`]: JSON, or a Telegram `.tgs`
-    /// sticker (feature `gzip`), told apart by its first bytes. (dotLottie archives come in
-    /// milestone M7.2.)
+    /// Parses a Lottie file with the default [`LoadOptions`]: JSON, a Telegram `.tgs` sticker
+    /// (feature `gzip`) or a dotLottie archive's initial animation (feature `dotlottie`; see
+    /// [`Composition::from_dotlottie`] for the others), told apart by its first bytes.
     pub fn from_slice(bytes: &[u8]) -> Result<Self, Error> {
         Self::from_slice_with(bytes, &LoadOptions::default())
     }
@@ -114,14 +116,34 @@ impl Composition {
     /// Parses a Lottie file, as [`Composition::from_slice`], with the given limits.
     pub fn from_slice_with(bytes: &[u8], options: &LoadOptions) -> Result<Self, Error> {
         let model = lottier_format::parse(bytes, options)?;
+        Ok(Self::from_model(model, options))
+    }
+
+    /// Reads animation `id` of a dotLottie archive, with the limits the archive was read with.
+    ///
+    /// ```no_run
+    /// # fn main() -> Result<(), lottier::Error> {
+    /// let bytes = std::fs::read("anim.lottie").unwrap();
+    /// let archive = lottier::DotLottie::read(&bytes, &Default::default())?;
+    /// let second = &archive.manifest().animations[1].id;
+    /// let comp = lottier::Composition::from_dotlottie(&archive, second)?;
+    /// # Ok(()) }
+    /// ```
+    #[cfg(feature = "dotlottie")]
+    pub fn from_dotlottie(archive: &DotLottie<'_>, id: &str) -> Result<Self, Error> {
+        let model = archive.composition(id)?;
+        Ok(Self::from_model(model, archive.options()))
+    }
+
+    fn from_model(model: lottier_format::Composition, options: &LoadOptions) -> Self {
         let program = Program::compile(&model);
-        Ok(Self {
+        Self {
             inner: Arc::new(Inner {
                 model,
                 options: *options,
                 program,
             }),
-        })
+        }
     }
 
     /// Width of the composition, in its own units (pixels at 100%).

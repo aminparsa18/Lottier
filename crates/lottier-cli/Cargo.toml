@@ -13,7 +13,7 @@ path = "src/main.rs"
 
 [dependencies]
 lottier = { path = "../lottier", version = "0.0.0" }
-lottier-format = { workspace = true, features = ["std"] }
+lottier-format = { workspace = true, features = ["std", "gzip", "dotlottie"] }
 # PNG output for `lottier render` (planning.md D21).
 png = "0.18.1"
 serde_json = "1.0.157"
