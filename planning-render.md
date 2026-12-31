@@ -1,12 +1,13 @@
-# Lottier: render optimization plan
+# Lottier: render optimization plan ✅ Done (2026-12-31)
 
 This file is the source of truth for making rendering (`lottier`'s scene and backend,
 `lottier-raster`, `lottier-geom`) as fast as we can, the performance half of M6.
 [planning.md](planning.md) stays the source of truth for everything else; the parser has its
 own finished plan, [planning-parser.md](planning-parser.md), which this one is modelled on.
 
-Written at the end of M5 (2026-12-27); M6 started the same day with A1. The exit criteria (§1)
-and the task order (§4) are proposals until the owner settles them (§5 "Open decisions").
+Written at the end of M5 (2026-12-27); M6 started the same day with A1. **Finished
+2026-12-31**: every RD9 bar holds after D1j (§2), D1 closed by the stop rule (RD12), the
+results in docs/benchmarks.md (E1). D2 and D3 moved to planning.md M9.
 
 Keep this file current in the same change as the work: mark a finished task "✅ Done" with its
 result (don't delete it), move a settled open decision to "Decisions" with its reason, and add
@@ -39,7 +40,8 @@ total, by bucket) with 3 and 4; tlottie's numbers are reported in docs/benchmark
 bar (it draws a shape-only subset and copies a kept frame for static compositions). The steady
 frame is D27's three frames (RD10); files the drawing check flags stay in, named (RD11).
 
-When they hold: mark this plan done in planning.md (M6), update docs/benchmarks.md.
+When they hold: mark this plan done in planning.md (M6), update docs/benchmarks.md. **Done
+2026-12-31** (E1, E2).
 
 ---
 
@@ -466,9 +468,10 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   the median corpus file takes 116 µs a steady frame; 15 files take 1 ms or more (52% of the
   total time), 2 take 5 ms or more (23%); handing bands to threads costs tens of µs a frame, and
   the §1 criteria compare per-core speed (RD1).
-- **D3. Clearing only what the last frame drew** (chosen by the owner 2026-12-30 to plan;
-  not started). `Surface::clear` is 8.4% of a typical frame after D1i, at memory speed (D1c
-  already skips it under a full opaque first drawing). A player that knows the caller's buffer
+- **D3. Not in M6** (the owner, 2026-12-31; moved to planning.md M9, with O3). Clearing only
+  what the last frame drew (chosen by the owner 2026-12-30 to plan; not started).
+  `Surface::clear` is 8.4% of a typical frame after D1i, at memory speed (D1c already skips it
+  under a full opaque first drawing). A player that knows the caller's buffer
   still holds its last frame could clear only the pixels that frame drew (the union of its
   drawings' bounds, which the backend has for culling) instead of the whole surface. That
   changes what the caller's buffer may hold between frames: today every `render` rewrites
@@ -477,8 +480,14 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   surface the last frame's drawings cover over the corpus, which bounds the gain.
 
 ### Phase E: close-out
-- **E1.** docs/benchmarks.md gains the render comparison (method, machine, numbers).
-- **E2.** Mark this plan done in planning.md.
+- **E1. ✅ Done** (2026-12-31): docs/benchmarks.md gains the render comparison (method,
+  machine, numbers), from the run after D1j (out/bench-compare/20261231-153118): summary,
+  totals and per-file ratios, buckets, the heaviest files, the files that are not like for
+  like (RD11), every three-way run since A1, and the per-fixture divan numbers again.
+- **E2. ✅ Done** (2026-12-31): this plan marked done in planning.md M6. M6 itself stays
+  open: the final API (dynamic properties, dirty rectangles) and its exit on aarch64, which
+  has not been measured (D1i's and D1j's SIMD fall back to scalar there). Still to run, by
+  the owner on a faster machine: Miri over D1i's and D1j's SIMD code (§1 criterion 3).
 
 ---
 
@@ -554,12 +563,8 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
 
 ## Open decisions
 
-- **O3. D3's contract.** How a caller says its buffer still holds the last frame: an opt-in
-  on `Player` (the default keeps rewriting every pixel), a separate render call, or the
-  default behaviour (a breaking change to what `render` promises). Under RD2 each engine is
-  timed with its defaults, so an opt-in would not show in §1's numbers unless the comparison
-  opts in too; also what happens when the size or the surface changes between frames (clear
-  everything once).
+None. O3 (D3's contract: how a caller says its buffer still holds the last frame) moved
+to planning.md M9 with D3 (the owner, 2026-12-31).
 
 ---
 
@@ -638,6 +643,13 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   44 tests passed, not yet the SIMD ones): the owner runs it on a faster one. Two tests run
   fewer rounds under Miri now (`fill_opaque_row_equals_fill_solid_row` 40,
   `fill_table_row_equals_the_pixel_by_pixel_loop` 20).
+- 2026-12-31, E1: the render comparison in docs/benchmarks.md (no change to rendering).
+  `cargo bench -p lottier --bench render` again (fastest of 100, load about 3), against §2:
+  every fixture faster (`gradient-fill-linear` 85.4 → 40.5 µs, `shape-stroke-dashes` 49.1 →
+  31.4 µs, `layer-solid` 39.8 → 33.8 µs); `keyframes` 2 / 1000 35.2 / 41.0 → 37.8 / 43.4 µs
+  (every frame differs, nothing reused; one run, not looked into). The bench-compare report's
+  exit criteria now check RD9's bars (median, total and buckets against rlottie) and report
+  tlottie without one; the 1.5x bound is gone. D3 and O3 moved to planning.md M9; E2.
 - 2026-12-31, three-way after D1j (run by the owner, load 1.7-2.2): §2; every RD9 bar holds
   (no change to rendering).
 - 2026-12-31, D1j (gradient indices through SSE2): **kept**. The gradient files slower than

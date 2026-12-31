@@ -1529,13 +1529,14 @@ fn drawing_check(r: &mut String, state: &State, s: &live::Summary) {
     }
 }
 
-/// planning-render.md §1, criteria 1 and 2 (3 and 4 are checked outside this run).
+/// planning-render.md §1 as settled in RD9: criteria 1 and 2 against rlottie (3 and 4 are
+/// checked outside this run); tlottie's numbers reported without a bar.
 fn render_exit_criteria(r: &mut String, state: &State, s: &live::Summary) {
     let find = |name: &str| {
         let c = state.columns.iter().position(|x| x == name)?;
         s.versus.iter().find(|v| v.col == c)
     };
-    let (Some(rl), Some(tl)) = (find("rlottie"), find("tlottie")) else {
+    let Some(rl) = find("rlottie") else {
         return;
     };
     let total = |name: &str| {
@@ -1549,7 +1550,7 @@ fn render_exit_criteria(r: &mut String, state: &State, s: &live::Summary) {
     };
     let _ = writeln!(
         r,
-        "\n## Exit criteria (planning-render.md §1, proposed; steady frames)\n"
+        "\n## Exit criteria (planning-render.md §1, RD9; steady frames)\n"
     );
     let _ = writeln!(
         r,
@@ -1558,22 +1559,13 @@ fn render_exit_criteria(r: &mut String, state: &State, s: &live::Summary) {
         rl.median,
         interval(rl)
     );
-    let _ = writeln!(
-        r,
-        "- {} median Lottier/tlottie ≤ 1.0: {:.3}{} (on every file all three render; tlottie \
-         may draw less on some)",
-        mark(tl.median <= 1.0),
-        tl.median,
-        interval(tl)
-    );
-    if let (Some(l), Some(a), Some(b)) = (total("lottier"), total("rlottie"), total("tlottie")) {
+    if let (Some(l), Some(a)) = (total("lottier"), total("rlottie")) {
         let _ = writeln!(
             r,
-            "- {} total lower than both: {} vs {} and {}",
-            mark(l < a && l < b),
+            "- {} total lower than rlottie's: {} vs {}",
+            mark(l < a),
             live::ms(l),
-            live::ms(a),
-            live::ms(b)
+            live::ms(a)
         );
     }
     let buckets: Vec<String> = rl
@@ -1589,36 +1581,19 @@ fn render_exit_criteria(r: &mut String, state: &State, s: &live::Summary) {
         mark(all),
         buckets.join(", ")
     );
-    let ns = |c: usize, p: &str| {
-        let x = state.best.get(c)?.get(p)?;
-        (x.ok && x.ns > 0).then_some(x.ns as f64)
-    };
-    let others: Vec<usize> = [rl.col, tl.col].into();
-    let mut over: Vec<(f64, String)> = s
-        .common
-        .iter()
-        .filter_map(|p| {
-            let faster = others
-                .iter()
-                .filter_map(|&c| ns(c, p))
-                .min_by(f64::total_cmp)?;
-            let x = ns(state.subject, p)? / faster;
-            (x > 1.5).then(|| (x, format!("`{}` {x:.2}", state.short(p))))
-        })
-        .collect();
-    over.sort_by(|a, b| b.0.total_cmp(&a.0));
-    let _ = writeln!(
-        r,
-        "- {} no file slower than 1.5x the faster reference: {} over{}{}",
-        mark(over.is_empty()),
-        over.len(),
-        if over.is_empty() { "" } else { ": " },
-        over.iter()
-            .take(12)
-            .map(|x| x.1.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    );
+    if let Some(tl) = find("tlottie") {
+        let tot = match (total("lottier"), total("tlottie")) {
+            (Some(l), Some(t)) => format!(", total {} vs {}", live::ms(l), live::ms(t)),
+            _ => String::new(),
+        };
+        let _ = writeln!(
+            r,
+            "\nReported, no bar (RD9: tlottie draws a shape-only subset and copies a kept frame \
+             for static compositions): median Lottier/tlottie {:.3}{}{tot}.",
+            tl.median,
+            interval(tl)
+        );
+    }
 }
 
 fn verdict_text(v: Option<Verdict>) -> &'static str {

@@ -1,9 +1,161 @@
 # Benchmarks
 
+**Latest render comparison:** [M6, 2026-12-31](#render-time-against-rlottie-and-tlottie-m6-2026-12-31).
+Steady frame per-file median 0.878x rlottie (total 0.574x), every feature bucket below 1.0;
+1.81x tlottie, which draws a shape-only subset.
 **Latest parse comparison:** [the final measurement](#final-measurement-2026-12-26-d2).
+Per-file median 0.752x rlottie and 0.807x tlottie.
 **Rasterizer fill rates (M3):** [below](#rasterizer-fill-rates-m3-2026-12-26).
-Per-file median 0.752x rlottie and 0.807x tlottie. The sections below are in the order they were
-measured.
+
+After the render comparison, the sections below are in the order they were measured.
+
+## Render time against rlottie and tlottie (M6, 2026-12-31)
+
+The result of M6's render speed work (planning-render.md, exit criteria in its §1, settled in
+RD9-RD11). Regenerate with `cargo xtask bench-compare --render`; this run is
+`out/bench-compare/20261231-153118/` (report.md, summary.svg), main at `60b431e` (after D1j).
+
+### Summary
+
+- **Lottier renders faster than rlottie.** Steady frame, per file: median Lottier/rlottie
+  **0.878** (95% interval 0.790-0.965; each round 0.897, 0.875, 0.845), total **0.574**
+  (68.8 ms against 119.8 ms over 271 files). Lottier is slower on 93 of 271 files.
+- **No feature is a weak spot against rlottie**: every bucket's median is below 1.0, in each
+  round alone too (table below).
+- **First frame** (a new player): median 0.906 against rlottie, 0.894 against tlottie; total
+  82.3 ms against 104.5 ms (rlottie) and 93.5 ms (tlottie).
+- **tlottie is faster in steady state**: median Lottier/tlottie 1.809 (1.598-2.020), total
+  1.96. That comparison has no bar (RD9): tlottie draws a shape-only subset, and for a
+  composition with no animated property it copies a frame it kept (about 90 of the 271 files,
+  about 33 µs each at 512 px), which Lottier does not do.
+- **Where it started** (A1, 2026-12-27, same files and method): median 3.53x rlottie and 7.08x
+  tlottie, total 288.4 ms. The steps between are in the table below and in planning-render.md §6.
+
+### Results
+
+Corpus: the 286 files Lottier fully renders (D27's counted scope); rlottie rejects 11 (one by
+looping for ever in its rasterizer: `repro_infinite_loop.json`, stopped after 60 s), tlottie 8.
+The numbers cover the 271 files all three render. Times per frame, 512 px on the longer side.
+
+| | Steady frame, total | Steady frame, median file | First frame, total | First frame, median file |
+|---|---:|---:|---:|---:|
+| Lottier | 68.8 ms | 0.11 ms | 82.3 ms | 0.13 ms |
+| rlottie | 119.8 ms | 0.13 ms | 104.5 ms | 0.15 ms |
+| tlottie | 35.2 ms | 0.05 ms | 93.5 ms | 0.16 ms |
+
+Per-file ratio, Lottier time / other time, steady frame (below 1: Lottier is faster). The
+intervals combine a bootstrap over the files with the spread of the rounds (xtask/src/stats.rs):
+
+| | Median (95% interval) | Total ratio (95% interval) | 10th pct | 90th pct | Lottier slower on |
+|---|---:|---:|---:|---:|---:|
+| Lottier / rlottie | 0.878 (0.790-0.965) | 0.574 (0.388-0.760) | 0.290 | 1.664 | 93 of 271 |
+| Lottier / tlottie | 1.809 (1.598-2.020) | 1.957 (1.693-2.222) | 0.887 | 4.294 | 226 of 271 |
+
+Median ratio by feature, steady frame (a file counts in every bucket whose feature it uses):
+
+| Feature | Files | Lottier / rlottie | Lottier / tlottie |
+|---|---:|---:|---:|
+| plain shapes | 100 | 0.952 | 1.594 |
+| gradients | 35 | 0.660 | 2.728 |
+| masks | 40 | 0.921 | 1.218 |
+| mattes | 31 | 0.588 | 1.809 |
+| trims | 62 | 0.952 | 2.011 |
+| repeaters | 8 | 0.812 | 1.484 |
+| precomps | 66 | 0.823 | 2.003 |
+
+The heaviest files (steady frame, µs; 13 files take 1 ms or more in Lottier, 40% of its total):
+
+| File | Lottier | rlottie | tlottie |
+|---|---:|---:|---:|
+| `rlottie/example/resource/confetti.json` | 513 | 19,903 | 250 |
+| `lottie-ios/Tests/Samples/Issues/issue_1762.json` | 2,875 | 7,676 | 993 |
+| `lottie-ios/Tests/Samples/Issues/issue_1732.json` | 6,743 | 7,235 | 3,345 |
+| `rlottie/example/resource/1667-firework.json` | 2,510 | 3,135 | 144 |
+| `skia/resources/skottie/skottie-mergepaths-effect.json` | 1,922 | 2,787 | 870 |
+| `skia/resources/skottie/skottie-chained-mattes.json` | 2,569 | 669 | 1,312 |
+| `rlottie/example/resource/tractor.json` | 422 | 2,467 | 200 |
+| `rlottie/example/resource/heart.json` | 135 | 2,353 | 78 |
+| `lottie-ios/Tests/Samples/Issues/issue_769.json` | 515 | 2,028 | 195 |
+| `lottie-ios/Tests/Samples/Issues/issue_2055.json` | 1,773 | 1,867 | 1,022 |
+| `rlottie/example/resource/waves_.json` | 1,014 | 1,840 | 238 |
+
+**Files that are not like for like** (RD11: they stay in every number above). The drawing check
+compares the sum of the first frame's alpha with Lottier's; 14 files differ by more than 10%
+for rlottie and 6 for tlottie (the list is in report.md). The highest ratios against rlottie
+are among them or similar: `pr_2478` 14.1x, `skottie_sample_search` 6.2x (rlottie draws
+nothing on either) and `skottie-gradient-opacity` 6.2x (rlottie draws none of its gradients).
+Then come `pr_1604_2` 8.1x, `bacon` 5.6x, `happy2016` 4.1x and `skottie-chained-mattes` 3.8x,
+which the check does not flag and which have not been looked into. Against tlottie the
+highest are `1667-firework` 17.4x (rlottie draws 0.45 of its alpha too), `issue_1887` 13.2x
+and `blend-mode` 9.4x.
+
+### How it got there
+
+Every three-way run on the same 271 files, steady frame (planning-render.md §2):
+
+| Run (main at) | After | Lottier total | median vs rlottie | total vs rlottie | median vs tlottie |
+|---|---|---:|---:|---:|---:|
+| 2026-12-27 (89e93da) | baseline (A1) | 288.4 ms | 3.53 | 2.28 | 7.08 |
+| 2026-12-27 (3ff7575) | B2 coverage cache, C4 mattes, D1a | 128.4 ms | 1.104 | 1.034 | 2.363 |
+| 2026-12-28 (aae954d) | D1b-D1d | 104.6 ms | 1.036 | 0.865 | 2.162 |
+| 2026-12-28 (eafc0c3) | D1e-D1g | 84.2 ms | 0.941 | 0.695 | 1.877 |
+| 2026-12-31 (36a4c33) | D1h, D1i (busy machine) | 90.0 ms | 0.969 | 0.718 | 1.978 |
+| 2026-12-31 (60b431e) | D1j | 68.8 ms | 0.878 | 0.574 | 1.809 |
+
+What made the difference: keeping each drawing's coverage for the next frame when its path,
+transform and style are equal (B2, RD7, RD8), which is what static and slowly changing files
+needed; mattes applied row by row (C4); then the rasterizer's empty cells skipped in runs
+(D1a, D1f), masks combined over covered rows only (D1d), opaque edge pixels blended in SIMD
+(D1i), and gradients: linear run by run (D1e) and in chunks (D1h), radial and linear table
+indices converted four at a time (D1g, D1j). Tried and not kept: span masks without a layer
+(C1), per-row span writers, and other variants listed in planning-render.md §6.
+
+### Method
+
+- **Input.** `cargo xtask bench-compare --render` writes `render-list.txt`: the corpus files
+  Lottier fully renders (D27's scope), each at its aspect ratio with the longer side 512 px
+  (RD3; tlottie stretches to the buffer, the others fit, so at the composition's own ratio all
+  three draw the same pixels), at D27's three frames (in-point, ½ and ¾ of a pass).
+- **Steady frame** (RD10): one player that has rendered the three frames renders them again in
+  turn; time per frame. **First frame**: a new player for the parsed composition renders the
+  in-point. Each is the fastest of runs repeated until 30 ms and at least 5 runs; three rounds,
+  the best per file. Parsing is outside every timing; the caller's buffer is sized first, and
+  every engine clears it itself.
+- **Each engine at its defaults** (RD2): curve tolerance 0.25 px for Lottier, 0.125 px for
+  tlottie. **One thread each** (RD1): rlottie is built a second time with `LOTTIE_THREAD=OFF`,
+  since with threads even `renderSync` rasterizes on a pool.
+- The timing programs are in `tools/render-compare/` (README there); rlottie and tlottie are
+  built from `reference/`, outside the workspace, never dependencies.
+- Machine: the parse comparison's (Intel Core i5-1038NG7, 4 cores, 8 threads, AVX2; macOS
+  26.5.2, x86_64), plugged in; load average 2.1, 1.7, 2.2 at the rounds' ends (the report flags
+  163 of Lottier's 286 files as noisy, so single files move by 10-20% between runs; medians and
+  totals are steadier). Lottier: rustc 1.100.1, workspace release profile (fat LTO, one codegen
+  unit), no `target-cpu`, so SSE2 (AVX2 chosen at run time where `simd.rs` has it). rlottie
+  Samsung v0.2-92-gea06d2f, Apple clang 21.0.0, CMake 4.5.1, `-O3`; tlottie v1.0.7-4-gb648861
+  (features `std`, `cpu`), same rustc and profile.
+- **Not measured:** aarch64 (NEON code paths exist; D1i's and D1j's SIMD have only scalar
+  versions there), and sizes other than 512 px.
+
+### Per fixture (divan)
+
+`cargo bench -p lottier --bench render`, a warmed player, frame 0 of a 100x100 fixture into a
+512x512 surface, fastest of 100: at the start of M6 (planning-render.md §2, 2026-12-27) and now
+(2026-12-31, load about 3, one run). Most of what is left is clearing the 1 MiB surface (about
+26 µs, `clear_surface` in the raster bench), since a static fixture's coverage is reused. The
+keyframe cases are different: 40 rectangles whose colour, opacity, position and rotation
+change every frame, at 64x64, a new frame each iteration, so nothing is reused. They did not
+get faster (one run on a busier machine; not looked into).
+
+| Fixture | Start of M6 | Now |
+|---|---:|---:|
+| `layer-solid` | 39.8 µs | 33.8 µs |
+| `shape-ellipse` | 32.3 µs | 28.5 µs |
+| `shape-polystar` | 38.7 µs | 30.6 µs |
+| `shape-nested-groups` | 30.6 µs | 28.4 µs |
+| `shape-stroke-dashes` | 49.1 µs | 31.4 µs |
+| `gradient-fill-linear` | 85.4 µs | 40.5 µs |
+| `gradient-stroke-radial` | 77.8 µs | 41.6 µs |
+| keyframes, 2 / 1000 per track | 35.2 / 41.0 µs | 37.8 / 43.4 µs |
 
 ## Parse time against rlottie and tlottie (M1, 2026-12-24)
 
