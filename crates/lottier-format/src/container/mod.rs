@@ -48,6 +48,13 @@ pub(crate) fn parse(input: &[u8], options: &LoadOptions) -> Result<Composition, 
     }
 }
 
+/// The JSON inside a `.tgs` file (its first gzip member), decompressed and checked, bounded
+/// by [`LoadOptions::max_decompressed_bytes`].
+#[cfg(feature = "gzip")]
+pub(crate) fn gunzip(input: &[u8], options: &LoadOptions) -> Result<alloc::vec::Vec<u8>, Error> {
+    gzip::gunzip(input, options).map(|g| g.data)
+}
+
 #[cfg(not(feature = "dotlottie"))]
 fn parse_dotlottie(_input: &[u8], _options: &LoadOptions) -> Result<Composition, Error> {
     Err(Error::Container {

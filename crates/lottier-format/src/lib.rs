@@ -57,6 +57,14 @@ pub fn parse(input: &[u8], options: &LoadOptions) -> Result<Composition, Error> 
     container::parse(input, options)
 }
 
+/// The JSON inside a Telegram `.tgs` sticker (gzip), decompressed and checked, without parsing
+/// it: for tools that hand it to another player. Bounded by
+/// [`LoadOptions::max_decompressed_bytes`].
+#[cfg(feature = "gzip")]
+pub fn gunzip(input: &[u8], options: &LoadOptions) -> Result<alloc::vec::Vec<u8>, Error> {
+    container::gunzip(input, options)
+}
+
 /// Parses and validates a Lottie JSON file.
 ///
 /// The input must be UTF-8 JSON (a leading byte order mark is skipped). Limits from `options`

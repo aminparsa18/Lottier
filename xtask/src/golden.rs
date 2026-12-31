@@ -46,14 +46,21 @@ struct Case {
     threshold: Option<f32>,
     /// Why the threshold is above the default (required then).
     reason: Option<String>,
+    /// For a dotLottie file: which animation (its initial one when missing).
+    animation: Option<String>,
 }
 
 impl Case {
-    fn stem(&self) -> &str {
-        Path::new(&self.file)
+    /// The case's name: the file's stem, and the animation after `#` when one is named.
+    fn stem(&self) -> String {
+        let file = Path::new(&self.file)
             .file_stem()
             .and_then(|s| s.to_str())
-            .unwrap_or("case")
+            .unwrap_or("case");
+        match &self.animation {
+            Some(a) => format!("{file}#{a}"),
+            None => file.to_owned(),
+        }
     }
 }
 
@@ -62,6 +69,8 @@ pub(crate) struct Job {
     /// Names the frame in output and report files (no `/`).
     pub(crate) name: String,
     pub(crate) input: PathBuf,
+    /// For a dotLottie input: which animation (the initial one when `None`).
+    pub(crate) animation: Option<String>,
     pub(crate) frame: f32,
     pub(crate) width: u32,
     pub(crate) height: u32,
@@ -135,6 +144,7 @@ fn jobs(root: &Path, names: &[String]) -> Result<Vec<Job>, String> {
     let mut jobs = Vec::new();
     for case in &manifest.cases {
         let stem = case.stem();
+        let stem = stem.as_str();
         if !names.is_empty() && !names.iter().any(|n| n == stem) {
             continue;
         }
@@ -148,9 +158,7 @@ fn jobs(root: &Path, names: &[String]) -> Result<Vec<Job>, String> {
         let [width, height] = match case.size {
             Some(s) => s,
             None => {
-                let bytes = std::fs::read(&input).map_err(|e| format!("{}: {e}", case.file))?;
-                let comp =
-                    Composition::from_slice(&bytes).map_err(|e| format!("{}: {e}", case.file))?;
+                let comp = load(&input, case.animation.as_deref())?;
                 [comp.width(), comp.height()]
             }
         };
@@ -164,6 +172,7 @@ fn jobs(root: &Path, names: &[String]) -> Result<Vec<Job>, String> {
                 error_file: None,
                 name,
                 input: input.clone(),
+                animation: case.animation.clone(),
                 frame,
                 width,
                 height,
@@ -187,19 +196,19 @@ pub(crate) fn update_refs(root: &Path, jobs: &[Job]) -> Result<bool, String> {
     }
     let out = root.join("out/golden");
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let list: Vec<serde_json::Value> = jobs
-        .iter()
-        .map(|j| {
-            let mut v = serde_json::json!({
-                "input": j.input, "frame": j.frame, "width": j.width,
-                "height": j.height, "output": j.reference,
-            });
-            if let (Some(e), Some(map)) = (&j.error_file, v.as_object_mut()) {
-                map.insert("error_file".into(), serde_json::json!(e));
-            }
-            v
-        })
-        .collect();
+    let unpacked = out.join("unpacked");
+    let mut list: Vec<serde_json::Value> = Vec::with_capacity(jobs.len());
+    for j in jobs {
+        let input = lottie_web_input(j, &unpacked)?;
+        let mut v = serde_json::json!({
+            "input": input, "frame": j.frame, "width": j.width,
+            "height": j.height, "output": j.reference,
+        });
+        if let (Some(e), Some(map)) = (&j.error_file, v.as_object_mut()) {
+            map.insert("error_file".into(), serde_json::json!(e));
+        }
+        list.push(v);
+    }
     let jobs_file = out.join("jobs.json");
     std::fs::write(&jobs_file, serde_json::Value::Array(list).to_string())
         .map_err(|e| format!("{}: {e}", jobs_file.display()))?;
@@ -329,11 +338,110 @@ pub(crate) fn compare_one(job: &Job, out: &Path) -> Result<Outcome, String> {
     })
 }
 
+/// Loads a Lottie file through Lottier's own readers: JSON, `.tgs`, or animation `animation`
+/// of a dotLottie archive (its initial one when `None`).
+pub(crate) fn load(input: &Path, animation: Option<&str>) -> Result<Composition, String> {
+    let shown = input.display();
+    let bytes = std::fs::read(input).map_err(|e| format!("{shown}: {e}"))?;
+    let comp = match animation {
+        Some(id) => {
+            let dl = lottier::DotLottie::read(&bytes, &Default::default())
+                .map_err(|e| format!("{shown}: {e}"))?;
+            Composition::from_dotlottie(&dl, id)
+        }
+        None => Composition::from_slice(&bytes),
+    };
+    comp.map_err(|e| match animation {
+        Some(id) => format!("{shown}#{id}: {e}"),
+        None => format!("{shown}: {e}"),
+    })
+}
+
+/// What lottie-web is given for a job: the JSON itself, or for a container the JSON taken out
+/// of it, with a dotLottie archive's images inlined as data URLs (lottie-web reads neither
+/// container), written to `dir`.
+fn lottie_web_input(job: &Job, dir: &Path) -> Result<PathBuf, String> {
+    let shown = job.input.display();
+    let bytes = std::fs::read(&job.input).map_err(|e| format!("{shown}: {e}"))?;
+    let options = lottier::LoadOptions::default();
+    let json = if bytes.starts_with(&[0x1F, 0x8B]) {
+        lottier_format::gunzip(&bytes, &options).map_err(|e| format!("{shown}: {e}"))?
+    } else if bytes.starts_with(b"PK\x03\x04") {
+        let dl = lottier::DotLottie::read(&bytes, &options).map_err(|e| format!("{shown}: {e}"))?;
+        let id = job.animation.as_deref().unwrap_or(dl.initial_id());
+        let raw = dl
+            .animation_json(id)
+            .map_err(|e| format!("{shown}#{id}: {e}"))?;
+        let mut doc: serde_json::Value =
+            serde_json::from_slice(&raw).map_err(|e| format!("{shown}#{id}: {e}"))?;
+        if let Some(assets) = doc.get_mut("assets").and_then(|a| a.as_array_mut()) {
+            for a in assets {
+                let p = a.get("p").and_then(|p| p.as_str()).unwrap_or("");
+                if p.is_empty() || p.starts_with("data:") {
+                    continue;
+                }
+                let u = a.get("u").and_then(|u| u.as_str()).unwrap_or("");
+                let Some(Ok(image)) = dl.image(u, p) else {
+                    continue;
+                };
+                let url = format!("data:{};base64,{}", mime(p), base64(&image));
+                a["p"] = url.into();
+                a["u"] = "".into();
+                a["e"] = 1.into();
+            }
+        }
+        doc.to_string().into_bytes()
+    } else {
+        return Ok(job.input.clone());
+    };
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let out = dir.join(format!("{}.json", job.name));
+    std::fs::write(&out, json).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(out)
+}
+
+fn mime(file: &str) -> &'static str {
+    match file
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Standard base64 with padding.
+fn base64(data: &[u8]) -> String {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let b = |i: usize| u32::from(c.get(i).copied().unwrap_or(0));
+        let n = (b(0) << 16) | (b(1) << 8) | b(2);
+        for k in 0..4 {
+            out.push(if k <= c.len() {
+                char::from(
+                    A.get((n >> (18 - 6 * k) & 63) as usize)
+                        .copied()
+                        .unwrap_or(b'='),
+                )
+            } else {
+                '='
+            });
+        }
+    }
+    out
+}
+
 /// Lottier's premultiplied RGBA render of a job.
 fn render(job: &Job) -> Result<Vec<u8>, String> {
-    let bytes = std::fs::read(&job.input).map_err(|e| format!("{}: {e}", job.input.display()))?;
-    let comp =
-        Composition::from_slice(&bytes).map_err(|e| format!("{}: {e}", job.input.display()))?;
+    let comp = load(&job.input, job.animation.as_deref())?;
     let (w, h) = (job.width as usize, job.height as usize);
     let mut px = vec![0; w * h * 4];
     let mut surface = Surface::new(

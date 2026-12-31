@@ -1100,6 +1100,17 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   - WebP frames are whole-canvas lossless frames that replace the canvas (no blending, no
     disposal); the canvas starts transparent.
 
+- **D48. A zip directory that is not where its end record says is read from right before
+  that record** (decided 2026-12-31, in M7.7). The directory must end where the end record
+  starts. When its stated offset disagrees but an entry starts at `end - size`, it is read from
+  there (warning `ShiftedArchive`). Each entry's local header is looked for where the entry says
+  first, then moved by the same difference: writers that add data in front shift every offset
+  (Info-ZIP's `unzip` and the `zip` crate assume that), others only misstate the directory's
+  (dotlottie-web's `multi.lottie`: 16 bytes). Found by the corpus. That file is otherwise damaged
+  (from its sixth entry on, headers drift by a few bytes; Info-ZIP and Python's `zipfile` fail
+  on 60 of 63 entries) and is left out of the corpus: what cannot be found is an error, not
+  searched for.
+
 ## 8. Open decisions
 
 Each has a recommendation; confirm or change before the milestone that needs it.
@@ -2076,7 +2087,7 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
 - Exit: goal 2 met against rlottie on aarch64 and x86_64; tlottie's numbers reported, without a
   bar (planning-render.md RD9).
 
-### M7. Containers, images, CLI
+### M7. Containers, images, CLI ✅ Done
 - `.tgs` and dotLottie support, image layers, the `images` feature.
 - CLI: render a frame range to PNG sequence, APNG, GIF or WebP; `diff` between two renders.
 - Exit: Telegram sticker samples and dotLottie samples render correctly.
@@ -2274,12 +2285,35 @@ rendering changes.
     setting the status and a heat map of the image's size; two animations over a range at a
     chosen size with numbered heat maps; mixed inputs, sizes that differ, animation options on
     PNGs, a missing file and one input exit with 2.
-- **M7.7. Exit.** The samples of D41 go into `corpus/manifest.toml` (dotLottie sources pinned
+- **M7.7. Exit.** ✅ Done. The samples of D41 go into `corpus/manifest.toml` (dotLottie sources pinned
   by commit and SHA-256) and `tests/fixtures/containers/` (our own `.tgs` and `.lottie` files,
   made by `make_fixtures.py`). `cargo xtask golden --corpus` reads containers: references are
   rendered by lottie-web from the unpacked JSON with archive images inlined as data URLs. Exit:
   every `.tgs` and dotLottie sample in scope passes its threshold, each exception recorded in
   `tests/golden/corpus.toml` with a reason, and the corpus pass rate stays at or above D27's 90%.
+  Landed (D48):
+  - `corpus/manifest.toml`: sources `dotlottie-rs` and `dotlottie-web` (both MIT, D41), 30
+    archives pinned by commit and SHA-256, cache only. Left out: five scripting examples with
+    no animation, and `multi.lottie`, a damaged zip that Info-ZIP and Python cannot read either.
+    No real Telegram sticker could be pinned to a public commit with a clear licence, so the
+    `.tgs` samples are our own.
+  - `tests/fixtures/containers/` (written by `make_fixtures.py`): `sticker.tgs` (Telegram's
+    profile: 512 x 512, 60 fps, 3 s, `tgs: 1`), `v1.lottie` (two animations, the second shown
+    first, a PNG in `images/`) and `v2.lottie` (`a/`, `i/`, a WebP named by file name, an
+    empty themes list). Golden cases for every animation: 8 frames, FLIP 0.002-0.012.
+  - The golden tools read containers. A manifest case may name a dotLottie `animation`; corpus
+    archives count once per animation (`path#id`). Lottier renders through `from_slice` or
+    `from_dotlottie`; lottie-web is given the JSON taken out (`out/golden/unpacked/`), with
+    archive images inlined as data URLs. `cargo xtask corpus --check` parses through `parse`;
+    the speed tools (bench-compare, the parse bench) keep to JSON files.
+  - `lottier-format`: `gunzip`, `DotLottie::animation_json` and `DotLottie::image`, the raw
+    data for other players; a misplaced zip directory is read from before its end record
+    (D48, `ShiftedArchive`).
+  - Tests: both kinds of directory damage, the raw-data methods, `gunzip`.
+  - **Exit met.** Corpus: **329 of 351 counted entries pass (93.7%)**. All 78 in-scope dotLottie
+    animations pass, one (`emojis.lottie#relaxed`, edges and Chrome's gradient dither, D36)
+    with a recorded threshold of 0.031. 14 are out of scope (slots, audio, text, 3D, effects).
+    The 22 failures are the JSON files that failed before.
 
 ### M8. Bindings and first release
 - C API with `cbindgen` header and a small C example; WebAssembly package with a JS demo page.

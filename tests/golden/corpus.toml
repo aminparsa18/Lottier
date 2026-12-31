@@ -148,3 +148,11 @@ reason = "the image data is not an image (/InvalidImageBits): Chrome errors, Lot
 path = "lottie-ios/Tests/Samples/Issues/pr_1930_rz.json"
 exclude = true
 reason = "rz on a 2D layer: lottie-web ignores it, Lottier and lottie-ios rotate (D46)"
+
+# dotLottie archives (planning.md M7.7). An emoji drawn with gradient fills and soft outlines:
+# its differences are along edges and inside the gradients (Chrome dithers gradients, D36);
+# shapes, positions and colours match at every frame.
+[[file]]
+path = "dotlottie-rs/dotlottie-rs/assets/animations/dotlottie/v1/emojis.lottie#relaxed"
+threshold = 0.031
+reason = "edges and Chrome's gradient dither only (D36); 0.0297-0.0305 at the three frames"

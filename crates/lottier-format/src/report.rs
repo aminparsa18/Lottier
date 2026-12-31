@@ -263,6 +263,9 @@ pub enum WarningKind {
     DotLottieExtras,
     /// An image a dotLottie animation names is not in the archive; it stays external.
     MissingArchiveImage,
+    /// A dotLottie archive's offsets are all off by the same amount (its central directory is
+    /// not where its end record says, but right before it); they are corrected.
+    ShiftedArchive,
     /// An image could not be decoded (unknown format, damaged, or its decoder not built in);
     /// it draws nothing.
     BadImage,
@@ -307,6 +310,7 @@ impl WarningKind {
             Self::MissingInitialAnimation => "initial animation not found; the first is used",
             Self::DotLottieExtras => "dotLottie themes or state machines ignored",
             Self::MissingArchiveImage => "image not found in the dotLottie archive",
+            Self::ShiftedArchive => "zip offsets shifted; corrected",
             Self::BadImage => "image could not be decoded; not drawn",
             Self::MissingImage => "external image not provided; not drawn",
         }

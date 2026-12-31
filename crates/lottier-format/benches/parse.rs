@@ -82,6 +82,10 @@ fn load_corpus() -> Corpus {
     let mut missing = 0;
     for f in array("file") {
         let (source, path) = (str_of(&f, "source"), str_of(&f, "path"));
+        // JSON parse speed: the dotLottie archives (M7.7) are left out.
+        if !path.ends_with(".json") {
+            continue;
+        }
         let committed = sources
             .iter()
             .find(|(name, _)| *name == source)

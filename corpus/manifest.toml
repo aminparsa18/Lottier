@@ -45,6 +45,22 @@ license = "BSD-3-Clause"
 committed = false
 note = "Skottie test resources from Skia (repository licence BSD-3-Clause)."
 
+[[source]]
+name = "dotlottie-rs"
+repository = "LottieFiles/dotlottie-rs"
+commit = "7503b1e4f1eafbcd7b4c4602d9454e5e4ee8e05b"
+license = "MIT"
+committed = false
+note = "dotLottie test archives from LottieFiles' dotlottie-rs (repository licence MIT), versions 1 and 2 (planning.md D41, M7.7)."
+
+[[source]]
+name = "dotlottie-web"
+repository = "LottieFiles/dotlottie-web"
+commit = "665f17ec6f5ed3add6c4ec0737cbf633a1f04469"
+license = "MIT"
+committed = false
+note = "dotLottie fixtures from LottieFiles' dotlottie-web (repository licence MIT). Left out: its scripting examples (card, chart, glide, ink, particles), which hold no animation, and multi.lottie, a damaged zip (Info-ZIP and Python's zipfile fail on 60 of its 63 entries; its emojis are dotlottie-rs's emojis.lottie) (planning.md D41, D48, M7.7)."
+
 [[file]]
 source = "lottie-spec"
 path = "docs/static/examples/blend-mode.json"
@@ -2699,3 +2715,153 @@ sha256 = "383126fef6cf995ffa3f99484680470f6f51b3d2c74cf3540b0bf8707905585f"
 source = "skia"
 path = "resources/skottie/skottie_sample_webfont.json"
 sha256 = "6a91ac6ca704e7ecbc58b4042a7e2b3071f398bb03a9dec22718f19e4ff9627e"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v1/emojis.lottie"
+sha256 = "35ad13db73a5cb9a95b78c0002a8b7143c930d1958517ff1b4bb07d2508c62a7"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v1/smiley-slider.lottie"
+sha256 = "813527a3d23a6fa4b55e953d816789743dadfb683bfea7a2e7818042bd8de153"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v1/star_rating.lottie"
+sha256 = "ff56fd39864af4017308e01edc260a7d828dcd76c4283efc8c6cc86ed8153c1b"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v1/traffic_lights.lottie"
+sha256 = "0414eb22824bf6f0b7a10c1f8ce33ea6c0f915a435d23803b7c9c6607c656203"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v2/audio_formats.lottie"
+sha256 = "43548dee9aeb1e6c45183f8094ae72f2744d7e0c17061a85c68b822885be20af"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v2/elapsed_time.lottie"
+sha256 = "9e0098f6737873b60112229e5bfcb8b83df3ecdbd3705ba64b44057368b5af4f"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v2/happy_birthday_audio.lottie"
+sha256 = "54afb111e17f0ed579a5e127c0a99a44b31577bb91eb951f6299314b280967da"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v2/image.lottie"
+sha256 = "7dfd08f794a7577138aab110a2d0d681d286ec48a2e2348f9e5769e4e1a7c168"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v2/multi_anim_theme.lottie"
+sha256 = "1fe91b6053c2474303589496f45299016346fcd92093d33c68b2ca88938b37cc"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v2/multi_themes.lottie"
+sha256 = "937a929417e5434cfd5c0b58150a98c72e6430ef8feb093a63d6e449ecb6febc"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v2/pigeon.lottie"
+sha256 = "8ba2a093039ba633b004a6cc3b44df8b7311826278bbacd2c963c93aecae63a5"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v2/set_random.lottie"
+sha256 = "96c5aeb111cfb546156227b8bf86da7f73eed19779835cf0666bb91877479676"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v2/sm-tween.lottie"
+sha256 = "5d7403573b5f8bb124e68def3e8b643f67c156a6950a0dedca0f2c3bf93baae9"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v2/test.lottie"
+sha256 = "87b8c436bb435bc3e055e2024e97b5e1961876c362a7812113a466958b8be579"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/animations/dotlottie/v2/themed.lottie"
+sha256 = "86e23bf68832a376daff36be275c9b4e6326f2cdb8721b2531c06554140a29ed"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/statemachines/normal_usecases/sm_exploding_pigeon.lottie"
+sha256 = "7d5510baff66689cef2368164f40e90493028d0a291ae3064f0e39bcab140005"
+
+[[file]]
+source = "dotlottie-rs"
+path = "dotlottie-rs/assets/statemachines/normal_usecases/tween_poses.lottie"
+sha256 = "2190efbb2115cd8f1bdb8cb875a8223f4e5899aea03b560591075c750b19ed1f"
+
+[[file]]
+source = "dotlottie-web"
+path = "fixtures/exploding_pigeon.lottie"
+sha256 = "5a4985203d583511e33016c79dcd424e7d4bc93ca716601301daffc65a95edc0"
+
+[[file]]
+source = "dotlottie-web"
+path = "fixtures/hamster.lottie"
+sha256 = "9f2af3215a9f692dddb9c4ab7a29a1a10331c45111184aba044763a6154ae239"
+
+[[file]]
+source = "dotlottie-web"
+path = "fixtures/layout_example.lottie"
+sha256 = "b64046cc292e842361e4a71da1d0d60e47b96c40a94e012e911aa068ef29535c"
+
+[[file]]
+source = "dotlottie-web"
+path = "fixtures/markers_example.lottie"
+sha256 = "7f56da8dedb687343a508fa09ae09da8a8a88e7e8f2f6ad5eec6b2d8b4f1c36a"
+
+[[file]]
+source = "dotlottie-web"
+path = "fixtures/multi_themes.lottie"
+sha256 = "937a929417e5434cfd5c0b58150a98c72e6430ef8feb093a63d6e449ecb6febc"
+
+[[file]]
+source = "dotlottie-web"
+path = "fixtures/scripting-examples/glass.lottie"
+sha256 = "753a9bfd58f7230e050a3e2c44b72ad7c0ae35378a77e36b25713208fdc34cf3"
+
+[[file]]
+source = "dotlottie-web"
+path = "fixtures/sm.lottie"
+sha256 = "ac0a59fb0a8e0c34fdcba92d429030b1001013c0fa6da448573c9ba8810dfbce"
+
+[[file]]
+source = "dotlottie-web"
+path = "fixtures/sm/hover.lottie"
+sha256 = "1b33fdeaae83cbdcb42b7d08251a7175ac5d9cb9c7d51235416957842cc4dabc"
+
+[[file]]
+source = "dotlottie-web"
+path = "fixtures/sm/smiley_slider.lottie"
+sha256 = "0ccc8fe1075f9993f4907ccf52b7b3f1665fc0291b0c4c6166661adaee6b3590"
+
+[[file]]
+source = "dotlottie-web"
+path = "fixtures/sm/star-rating.lottie"
+sha256 = "f6113e172310db668ecd89602f48462f4f5c8d9ab0abfa1d311b8dd06b2d3a5c"
+
+[[file]]
+source = "dotlottie-web"
+path = "fixtures/sm/toggle.lottie"
+sha256 = "47aab54699066d27eed2e674e4c9e5f279fc5e15bf1cc7c3b7fe833d7c13c0ef"
+
+[[file]]
+source = "dotlottie-web"
+path = "fixtures/test.lottie"
+sha256 = "cd9c5d9611775bb8ff06c4907df3400bae5b73d0e99e54ae9be18a7069c99ac2"
+
+[[file]]
+source = "dotlottie-web"
+path = "fixtures/toggle.lottie"
+sha256 = "cd296da434d047a1c02fb909794e28a10850f185fbe0c0e37ab375f8999f7f6a"

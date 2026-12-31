@@ -116,7 +116,9 @@ fn corpus_files(root: &Path) -> Result<Vec<String>, String> {
     let manifest: Manifest =
         toml::from_str(&text).map_err(|e| format!("corpus/manifest.toml: {e}"))?;
     let mut files = Vec::new();
-    for file in &manifest.file {
+    // Speed is compared on JSON, which every engine reads: the dotLottie archives (M7.7) are
+    // left out.
+    for file in manifest.file.iter().filter(|f| f.path.ends_with(".json")) {
         let source = manifest
             .source
             .iter()
@@ -306,7 +308,8 @@ fn check_parse(root: &Path, manifest: &Manifest) -> ExitCode {
             rejected.push(format!("{}/{}: unreadable", source.name, file.path));
             continue;
         };
-        match lottier_format::parse_json(&bytes, &options) {
+        // JSON, `.tgs` or dotLottie (its initial animation).
+        match lottier_format::parse(&bytes, &options) {
             Ok(c) => {
                 loaded += 1;
                 for f in c.report.unsupported() {

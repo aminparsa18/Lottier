@@ -29,7 +29,6 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use lottier::Composition;
 use lottier_format::Feature;
 use serde::Deserialize;
 
@@ -75,9 +74,11 @@ enum Scope {
 }
 
 struct Entry {
-    /// `source/path`.
+    /// `source/path`, and `#id` for an animation of a dotLottie archive.
     label: String,
     input: PathBuf,
+    /// For a dotLottie archive: which animation.
+    animation: Option<String>,
     scope: Scope,
     frames: Vec<f32>,
     width: u32,
@@ -151,43 +152,61 @@ fn entries(root: &Path, filters: &[String]) -> Result<Vec<Entry>, String> {
             .find(|s| s.name == file.source)
             .ok_or(format!("{label}: unknown source"))?;
         let input = crate::local_path(root, source, file);
-        let exception = exceptions.iter().find(|e| e.path == label);
-        let threshold = exception.and_then(|e| e.threshold).unwrap_or(default);
-        let mut entry = Entry {
-            label,
-            input,
-            scope: Scope::Counted,
-            frames: Vec::new(),
-            width: 0,
-            height: 0,
-            threshold,
-        };
-        let bytes = std::fs::read(&entry.input).map_err(|e| {
-            format!(
-                "{}: {e} (run `cargo xtask corpus` first)",
-                entry.input.display()
-            )
-        })?;
-        let comp = match Composition::from_slice(&bytes) {
-            Ok(c) => c,
-            Err(e) => {
-                entry.scope = Scope::Rejected(e.to_string());
-                out.push(entry);
-                continue;
+        let bytes = std::fs::read(&input)
+            .map_err(|e| format!("{}: {e} (run `cargo xtask corpus` first)", input.display()))?;
+        // A dotLottie archive counts once per animation, as `path#id`, rendered through
+        // `Composition::from_dotlottie` (planning.md M7.7).
+        let animations: Vec<Option<String>> = if bytes.starts_with(b"PK\x03\x04") {
+            match lottier::DotLottie::read(&bytes, &Default::default()) {
+                Ok(dl) => dl
+                    .manifest()
+                    .animations
+                    .iter()
+                    .map(|a| Some(a.id.clone()))
+                    .collect(),
+                Err(_) => vec![None],
             }
+        } else {
+            vec![None]
         };
-        (entry.width, entry.height) = fit(comp.width(), comp.height());
-        entry.frames = frames(comp.in_point(), comp.out_point());
-        let report = comp.feature_report();
-        // Embedded images are drawn since M7.4; external ones stay out (`unsupported`): the
-        // corpus does not hold their files.
-        let beyond: Vec<&'static str> = report.unsupported().map(Feature::name).collect();
-        entry.scope = match exception {
-            Some(e) if e.exclude => Scope::Excluded(e.reason.clone()),
-            _ if !beyond.is_empty() => Scope::Beyond(beyond),
-            _ => Scope::Counted,
-        };
-        out.push(entry);
+        for animation in animations {
+            let label = match &animation {
+                Some(id) => format!("{label}#{id}"),
+                None => label.clone(),
+            };
+            let exception = exceptions.iter().find(|e| e.path == label);
+            let threshold = exception.and_then(|e| e.threshold).unwrap_or(default);
+            let mut entry = Entry {
+                label,
+                input: input.clone(),
+                animation: animation.clone(),
+                scope: Scope::Counted,
+                frames: Vec::new(),
+                width: 0,
+                height: 0,
+                threshold,
+            };
+            let comp = match golden::load(&input, animation.as_deref()) {
+                Ok(c) => c,
+                Err(e) => {
+                    entry.scope = Scope::Rejected(e);
+                    out.push(entry);
+                    continue;
+                }
+            };
+            (entry.width, entry.height) = fit(comp.width(), comp.height());
+            entry.frames = frames(comp.in_point(), comp.out_point());
+            let report = comp.feature_report();
+            // Embedded images are drawn since M7.4; external ones stay out (`unsupported`):
+            // the corpus does not hold their files.
+            let beyond: Vec<&'static str> = report.unsupported().map(Feature::name).collect();
+            entry.scope = match exception {
+                Some(e) if e.exclude => Scope::Excluded(e.reason.clone()),
+                _ if !beyond.is_empty() => Scope::Beyond(beyond),
+                _ => Scope::Counted,
+            };
+            out.push(entry);
+        }
     }
     // An exception naming no corpus file is stale (only checked over the whole corpus).
     if filters.is_empty()
@@ -271,6 +290,7 @@ fn jobs(root: &Path, e: &Entry) -> Vec<Job> {
             Job {
                 name: format!("{}{suffix}", file_name(stem)),
                 input: e.input.clone(),
+                animation: e.animation.clone(),
                 frame,
                 width: e.width,
                 height: e.height,
