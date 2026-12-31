@@ -1042,6 +1042,18 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   - Errors in a JSON file of the archive keep the JSON's offset; their path starts with the
     file's name (`animations/a.json: layers[0]`).
 
+- **D44. Images are sampled bilinearly at pixel centres, clamped at the edges, and rounded
+  once** (decided 2026-12-31, in M7.3). Image pixel (x, y) covers [x, x+1] x [y, y+1]; each
+  surface pixel centre is mapped back by the inverse transform and the four texels around it
+  (texel centres at half-integers) are mixed by distance in `f32`, positions outside clamped to
+  the edge texel, so a fill wider than the image stretches its border (what Chrome's SVG
+  `<image>` does at its edges, and lottie-web draws images through SVG). The colour times the
+  fill's opacity is rounded to 8 bits once, its colour channels kept at or below alpha, then
+  composited with the pixel's coverage as a solid colour is: the same two roundings as a
+  gradient's table (D18). An image is drawn as a fill of the area it covers with this paint, so
+  clips, masks, mattes and layers need nothing new (D25). Whether downscaled images need
+  Chrome's mipmaps is left to M7.4's golden fixtures.
+
 ## 8. Open decisions
 
 Each has a recommendation; confirm or change before the milestone that needs it.
@@ -2101,7 +2113,7 @@ rendering changes.
     pointing its local header past the end of the file, reported at that made-up offset; now
     reported at the entry's field (a test covers it). 85 000 runs clean after that; a `.lottie`
     seed.
-- **M7.3. Image drawing in `lottier-raster`.** An image paint: premultiplied RGBA8 pixels, an
+- **M7.3. Image drawing in `lottier-raster`.** ✅ Done. An image paint: premultiplied RGBA8 pixels, an
   inverse transform from device to image space, sampled bilinearly at pixel centres, clamped
   at the image's edges, times the paint's opacity. An image is drawn as a fill of its rectangle
   with that paint, so coverage, masks, clips, mattes and layers work unchanged (D25). Which
@@ -2110,6 +2122,24 @@ rendering changes.
   Tests: against an exact `f64` bilinear reference (tests/common) at identity, scale up, scale
   down, rotation and subpixel offsets; opacity; a 1x1 image; edges. Benchmark: image fill rate
   at 64-1024 px.
+  Landed (rules in D44):
+  - `src/image.rs`: `Image` (premultiplied RGBA8, checked size), `ImagePaint` (image and
+    transform), and the private `Sampler` (inverse transform, opacity, channel order);
+    `Paint::Image`; `composite::fill_image_row` maps each span's first pixel centre and steps
+    along it. Layers, masks and mattes take it unchanged through `Pixels::fill`.
+  - Tests: `tests/image.rs` (6) against an independent `f64` bilinear reference over the exact
+    coverage, within 1/255 of the colour as stored, exact where texel centres fall on pixel
+    centres; identity and whole-pixel offsets, subpixel offsets, scaled up, down and mirrored,
+    rotated and skewed, opacity, BGRA, edge clamping past the image, a 1x1 image, singular and
+    non-finite transforms. Shifting the sample point by 0.1 px fails five of them. Three unit
+    tests in `image.rs`.
+  - Speed (`paint_image`, `paint_image_rotated`; x86_64, a 256 px opaque image over the
+    ellipse): about 70-80 Mpixel/s at every size (3.5 ms at 512 px), against 1.4 Gpixel/s for
+    a linear gradient. The loop without the sampling takes 0.2 ms at 512 px, so the cost is
+    the sampling. Clamping the 2x2 block once, a floor without the library call, and integer
+    weights in 1/256 (as pixman and Skia) were each measured and gave nothing, so the plain
+    `f32` version stays (§6). Left for later, with a profile of real image layers (M7.4's
+    corpus files): a SIMD sampler, or an identity-scale fast path.
 - **M7.4. Image layers.** In `lottier` (D39): features `png`, `jpeg`, `webp` and `images`; images
   decoded when the `Composition` is built, with `LoadOptions::max_image_pixels` (per image and
   in total) checked against the header before decoding; an image that fails to decode draws

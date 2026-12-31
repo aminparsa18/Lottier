@@ -6,7 +6,14 @@ All notable changes to Lottier's public API are recorded here. The format follow
 
 ## Unreleased
 
+### Changed
+- `lottier-raster`: `Paint` has a new variant, `Paint::Image`, so a `match` on it needs an arm
+  for it.
+
 ### Added
+- `lottier-raster`: `Image` (premultiplied RGBA8 pixels, `Image::new(data, width, height)`) and
+  `ImagePaint` (an image and the transform from its pixels to the surface), painted through
+  `Paint::Image` with bilinear sampling, edge clamping and the fill's opacity.
 - `lottier-format`: `parse(bytes, options)`, which reads JSON or a Telegram `.tgs` sticker
   (gzip, new default feature `gzip`), chosen from the first bytes; `parse_json` is unchanged.
   `LoadOptions::max_decompressed_bytes` (default 64 MiB, `Limit::DecompressedBytes`) bounds

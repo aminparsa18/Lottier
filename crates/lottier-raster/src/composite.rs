@@ -9,7 +9,10 @@
 //!
 //! The channel order does not matter here: the paint colour is given in the surface's order.
 
+use lottier_geom::Point;
+
 use crate::gradient::{self, Shader, TABLE_SIZE, table_index, table_index_branchless};
+use crate::image::Sampler;
 use crate::paint::Premul;
 use crate::simd;
 use crate::spans::Span;
@@ -62,6 +65,29 @@ pub(crate) fn span_pixels<'r>(
         return None;
     }
     px.get_mut(a..b).map(|p| (start, p))
+}
+
+/// Paints an image through `spans` (one row) into `row`, the first pixel at surface column
+/// `x0`; `y` is the surface row. Each pixel centre is mapped into the image by stepping the
+/// inverse transform along the span.
+pub(crate) fn fill_image_row(row: &mut [u8], x0: u32, spans: &[Span], y: u32, s: &Sampler<'_>) {
+    let py = y as f32 + 0.5;
+    for span in spans {
+        let Some((first, px)) = span_pixels(row, x0, span) else {
+            continue;
+        };
+        let (start, step) = s.map(first as f32 + 0.5, py);
+        for (k, p) in px.iter_mut().enumerate() {
+            // From the span's start, not accumulated, so error does not grow along it.
+            let k = k as f32;
+            let c = s.sample(Point::new(start.x + step.x * k, start.y + step.y * k));
+            if span.coverage == 255 && c.0[3] == 255 {
+                *p = c.0;
+            } else if c.0[3] != 0 {
+                blend_pixel(p, c, span.coverage);
+            }
+        }
+    }
 }
 
 /// Paints `color` through `spans` (one row) into `row`, the row's pixels, 4 bytes each, the

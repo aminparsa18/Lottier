@@ -13,8 +13,9 @@ use lottier_geom::{
     Affine, Direction, LineCap, LineJoin, Path, Point, Polystar, PolystarKind, StrokeStyle, Stroker,
 };
 use lottier_raster::{
-    BlendMode, Canvas, Color, ColorStop, ColorTable, FillRule, Layers, LinearGradient, MaskMode,
-    MaskOp, MatteKind, OpacityStop, Paint, PixelFormat, RadialGradient, Rasterizer, Spans, Surface,
+    BlendMode, Canvas, Color, ColorStop, ColorTable, FillRule, Image, ImagePaint, Layers,
+    LinearGradient, MaskMode, MaskOp, MatteKind, OpacityStop, Paint, PixelFormat, RadialGradient,
+    Rasterizer, Spans, Surface,
 };
 
 const SIZES: &[u32] = &[64, 256, 512, 1024];
@@ -164,6 +165,49 @@ fn paint_stroked_ellipse(bencher: Bencher, size: u32) {
 #[divan::bench(args = SIZES)]
 fn paint_translucent(bencher: Bencher, size: u32) {
     bench_paint(bencher, size, Color::new(0.9, 0.3, 0.2, 0.5));
+}
+
+/// A 256 x 256 opaque image of smooth colours (M7.3).
+fn image_pixels() -> Vec<u8> {
+    let mut px = Vec::with_capacity(256 * 256 * 4);
+    for y in 0..256_u32 {
+        for x in 0..256_u32 {
+            px.extend_from_slice(&[x as u8, y as u8, ((x + y) / 2) as u8, 255]);
+        }
+    }
+    px
+}
+
+/// An image stretched over the ellipse's square (M7.3): bilinear sampling per pixel. Scaled up
+/// at 512 and 1024 px, down at 64.
+#[divan::bench(args = SIZES)]
+fn paint_image(bencher: Bencher, size: u32) {
+    let px = image_pixels();
+    let image = Image::new(&px, 256, 256).unwrap();
+    let k = size as f32 / 256.0;
+    let paint = Paint::Image(ImagePaint {
+        image,
+        transform: Affine::scale(k, k),
+    });
+    bench_paint_with(bencher, size, &paint);
+}
+
+/// The same image rotated by 30 degrees about the surface's centre.
+#[divan::bench(args = SIZES)]
+fn paint_image_rotated(bencher: Bencher, size: u32) {
+    let px = image_pixels();
+    let image = Image::new(&px, 256, 256).unwrap();
+    let k = size as f32 / 256.0;
+    let c = size as f32 / 2.0;
+    let transform = Affine::scale(k, k)
+        .then(Affine::translate(-c, -c))
+        .then(Affine::rotate_degrees(30.0))
+        .then(Affine::translate(c, c));
+    bench_paint_with(
+        bencher,
+        size,
+        &Paint::Image(ImagePaint { image, transform }),
+    );
 }
 
 fn table() -> ColorTable {

@@ -1,6 +1,7 @@
 //! Colours and paint.
 
 use crate::gradient::{LinearGradient, RadialGradient};
+use crate::image::ImagePaint;
 
 /// A colour with straight (not premultiplied) alpha, each channel from 0 to 1, in the stored
 /// (sRGB-encoded) values, as Lottie files give them.
@@ -45,7 +46,7 @@ impl Color {
 }
 
 /// `v` clamped to [0, 1], NaN as 0 (`f32::clamp` would keep NaN).
-fn unit(v: f32) -> f32 {
+pub(crate) fn unit(v: f32) -> f32 {
     if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) }
 }
 
@@ -76,6 +77,8 @@ pub enum Paint<'a> {
     LinearGradient(LinearGradient<'a>),
     /// A radial gradient, with an optional highlight (focal point).
     RadialGradient(RadialGradient<'a>),
+    /// An image, sampled bilinearly.
+    Image(ImagePaint<'a>),
 }
 
 #[cfg(test)]
