@@ -7,6 +7,12 @@ All notable changes to Lottier's public API are recorded here. The format follow
 ## Unreleased
 
 ### Changed
+- `lottier`: `Player::render` returns the frame's dirty rectangle, a `PixelRect` (was `()`):
+  every pixel outside it is as the player's previous frame left it; the whole surface for a
+  first frame or a new size or format. Code that used the result as `()` needs a change.
+- `lottier-raster`: `Paint`, `BlendMode`, `PixelFormat`, `SurfaceError` and `LayerError` are
+  `#[non_exhaustive]`: a `match` on them outside the crate needs a wildcard arm.
+- All crates: `rust-version` 1.88 (the oldest toolchain that builds them).
 - `lottier-format`: a transform turns by `rz` only when it is 3D (has `rx`), and then ignores
   `r`, as lottie-web does: a 2D layer or shape group with only `rz` no longer rotates, and a 3D
   one with both `r` and `rz` turns by `rz` (`r` if it has no `rz`).
@@ -14,6 +20,10 @@ All notable changes to Lottier's public API are recorded here. The format follow
   for it.
 
 ### Added
+- `lottier`: `PixelRect` (`x`, `y`, `width`, `height`, `is_empty`). Re-exports for what the
+  facade's own types hand out: `lottier::format` (the `lottier-format` crate, whose model
+  `Composition::model` returns), `Feature`, `Warning`, `WarningKind`, `Limit`, and with
+  `dotlottie` `Manifest`, `ManifestAnimation` and `Loop`.
 - `lottier-format`: `gunzip` (the JSON inside a `.tgs`), `DotLottie::animation_json(id)` and
   `DotLottie::image(u, p)` (raw data for other players), and the `ShiftedArchive` warning: a
   zip directory misplaced by its end record is read from where it is.

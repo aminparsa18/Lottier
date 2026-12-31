@@ -499,6 +499,7 @@ fn fill_table_row_with(
 /// How a layer combines with what is under it (planning.md §4: normal, multiply and screen in
 /// v1). The formulas are the W3C compositing ones on premultiplied colour, then source-over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum BlendMode {
     /// Source-over.
     #[default]

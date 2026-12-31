@@ -68,6 +68,8 @@ fn blend_f64(mode: BlendMode, s: [u8; 4], d: [u8; 4], f: u8) -> [u8; 4] {
             BlendMode::Normal => sv + dv * (1.0 - sa),
             BlendMode::Screen => sv + dv - sv * dv / 255.0,
             BlendMode::Multiply => sv * dv / 255.0 + sv * (1.0 - da) + dv * (1.0 - sa),
+            // `BlendMode` is non-exhaustive: a new mode needs its formula here.
+            other => panic!("no reference for {other:?}"),
         };
         out[ch] = v.round() as u8;
     }

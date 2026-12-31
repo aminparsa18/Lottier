@@ -54,11 +54,13 @@ unsafe impl GlobalAlloc for Counting {
 static GLOBAL: Counting = Counting;
 
 /// Allocations made by `f` on this thread.
-fn count(f: impl FnOnce()) -> usize {
+/// What `f` allocates. Its result is dropped after counting stops.
+fn count<T>(f: impl FnOnce() -> T) -> usize {
     COUNT.with(|n| n.set(0));
     COUNTING.with(|on| on.set(true));
-    f();
+    let result = f();
     COUNTING.with(|on| on.set(false));
+    drop(result);
     COUNT.with(Cell::get)
 }
 

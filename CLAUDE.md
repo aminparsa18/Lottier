@@ -73,7 +73,8 @@ crates/lottier-raster   rasterizer (M3 done; R1-R7 in planning.md): coverage ras
                         src/simd.rs (SSE2/AVX2/NEON blends, each tested equal to its scalar version;
                         check NEON with `cargo clippy --target aarch64-unknown-linux-gnu`). tests/common: the exact f64 coverage reference (D17) every
                         pixel test compares with; tests/exit.rs: M3's exit over every primitive; benches/raster.rs (divan, coverage, paint, mask and layer rate)
-crates/lottier          public facade: Composition, Player, Error (first API, M4 S3; final in M6);
+crates/lottier          public facade: Composition, Player (render returns a dirty PixelRect, D50),
+                        Error; re-exports lottier_format as `lottier::format` (the 0.1.0 API, M8.2);
                         images.rs decodes image assets at load (PNG, JPEG, WebP; mipmaps; D39, D45);
                         backend.rs draws a DisplayList with lottier-raster (D25; layer masks combined
                         with Spans::combine when a layer pops, D31);
@@ -101,7 +102,8 @@ crates/lottier          public facade: Composition, Player, Error (first API, M4
                         mask_tests.rs, matte_tests.rs, trim_tests.rs, repeater_tests.rs. tests/render.rs (vs the
                         exact reference, sharing lottier-raster/tests/common), tests/alloc.rs
                         (counting allocator: a second render, and a second pass of an animation,
-                        allocate nothing), benches/render.rs (per fixture; keyframe lookup cost);
+                        allocate nothing), tests/dirty.rs (nothing changes outside the dirty
+                        rectangle, over every fixture), benches/render.rs (per fixture; keyframe lookup cost);
                         examples/render_loop.rs (files or a render-list.txt in a loop: profiling
                         with `--sample`, allocation counts with `--allocs`; planning-render.md §3);
                         src/math.rs (float functions: std or libm, D28)
@@ -138,6 +140,9 @@ docs/benchmarks.md      parse speed and memory comparison with rlottie and tlott
 docs/adr/               architecture decision records
 ```
 
+Each published crate has its own README.md (shown on crates.io) and a copy of LICENSE: a package
+holds only its crate's directory.
+
 Planned:
 ```
 crates/lottier-scene    load-time compile + per-frame evaluation -> backend-neutral display list
@@ -160,6 +165,9 @@ cargo +nightly miri test -p lottier-raster --lib -- --skip blend_equals_rounded 
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all
 cargo deny check                           # licences, advisories, sources (deny.toml)
+cargo +1.88 check -p lottier-geom -p lottier-format -p lottier-raster -p lottier -p lottier-cli
+                                           # MSRV (D55); without -D warnings (1.88 lint noise)
+cargo package -p lottier-geom -p lottier-format -p lottier-raster -p lottier   # as CI's package job
 cargo build --target wasm32-unknown-unknown --no-default-features \
   -p lottier-geom -p lottier-format -p lottier-raster -p lottier   # proves the no_std build
 cd fuzz && cargo +nightly fuzz run parse corpus/parse ../tests/fixtures seeds   # or parse_json, container, render

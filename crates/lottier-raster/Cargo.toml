@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+documentation = "https://docs.rs/lottier-raster"
+keywords = ["lottie", "rasterizer", "antialiasing", "compositing", "simd"]
+categories = ["graphics", "rendering", "no-std"]
 
 [features]
 default = ["std"]
@@ -29,3 +34,7 @@ divan = "0.1.21"
 [[bench]]
 name = "raster"
 harness = false
+
+[package.metadata.docs.rs]
+# Every feature, so every item shows (planning.md M8.2).
+all-features = true

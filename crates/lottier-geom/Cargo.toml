@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+documentation = "https://docs.rs/lottier-geom"
+keywords = ["lottie", "geometry", "bezier", "stroke", "path"]
+categories = ["graphics", "mathematics", "no-std"]
 
 [features]
 default = ["std"]
@@ -23,3 +28,7 @@ libm = { version = "0.2.16", default-features = false }
 proptest = "1.12.0"
 # Second opinion on stroke output: M2 exit criterion (tests/tiny_skia.rs; D14, BSD-3-Clause).
 tiny-skia = { version = "0.12.0", default-features = false, features = ["std"] }
+
+[package.metadata.docs.rs]
+# Every feature, so every item shows (planning.md M8.2).
+all-features = true

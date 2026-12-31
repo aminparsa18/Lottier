@@ -11,6 +11,7 @@ use crate::spans::Spans;
 
 /// How a [`Surface`] stores its pixels: 4 bytes each, premultiplied alpha (planning.md D16).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum PixelFormat {
     /// Red, green, blue, alpha, in that byte order.
     #[default]
@@ -22,6 +23,7 @@ pub enum PixelFormat {
 
 /// Why a buffer cannot be used as a [`Surface`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum SurfaceError {
     /// The width or height is above [`MAX_DIMENSION`].
     TooLarge,

@@ -115,13 +115,17 @@ pub(crate) struct RasterBackend {
 }
 
 impl RasterBackend {
-    /// Clears `surface` to transparent and draws `list` into it.
+    /// Clears `surface` to transparent and draws `list` into it. Returns the surface and the
+    /// bounds of every pixel a drawing can have changed (`None` when nothing was drawn): each
+    /// fill's and stroke's surface bounds, one pixel wider for anti-aliasing, cut to its clip.
+    /// Layers, masks and mattes composite only inside what their drawings cover, so every
+    /// other pixel is transparent (D50).
     pub(crate) fn draw<'s>(
         &mut self,
         list: &DisplayList,
         images: &Images,
         mut surface: Surface<'s>,
-    ) -> Surface<'s> {
+    ) -> (Surface<'s>, Option<Rect>) {
         let (w, h) = (surface.width(), surface.height());
         // A first drawing that paints every pixel opaque leaves nothing of what was there.
         if !first_covers_surface(list, w, h) {
@@ -150,7 +154,7 @@ impl RasterBackend {
         let surface_rect = Rect::new(0.0, 0.0, w as f32, h as f32);
         let clip_rect = intersect(list.clip, surface_rect);
         let Some(clip_rect) = clip_rect else {
-            return surface;
+            return (surface, None);
         };
         // The viewport's clip only matters when it cuts into the surface.
         clip_stack.clear();
@@ -182,6 +186,7 @@ impl RasterBackend {
         }
 
         let mut canvas = Canvas::new(surface, layers);
+        let mut drawn: Option<Rect> = None;
         pushed.clear();
         let mut gradient = 0_usize;
         // The cache slots of the next fill or stroke, clip (after the viewport's) and masked
@@ -200,10 +205,10 @@ impl RasterBackend {
                     slot += 1;
                     let Some(p) = list.path(path) else { continue };
                     let clip_rect = clip_stack.last().map_or(clip_rect, |l| l.rect);
-                    if !can_cover(p, &transform, 0.0, clip_rect) {
+                    let Some(covers) = cover(p, &transform, 0.0, clip_rect) else {
                         skip_slot(&paint, &mut gradient);
                         continue;
-                    }
+                    };
                     let rule = match rule {
                         LottieRule::NonZero => FillRule::NonZero,
                         LottieRule::EvenOdd => FillRule::EvenOdd,
@@ -227,6 +232,7 @@ impl RasterBackend {
                         });
                     canvas.fill(cov, &paint, opacity);
                     draws.done(this, budget);
+                    drawn = Some(drawn.map_or(covers, |d| d.union(&covers)));
                 }
                 Command::Stroke {
                     path,
@@ -249,10 +255,10 @@ impl RasterBackend {
                         continue;
                     }
                     let clip_rect = clip_stack.last().map_or(clip_rect, |l| l.rect);
-                    if !can_cover(p, &transform, stroke_reach(&style), clip_rect) {
+                    let Some(covers) = cover(p, &transform, stroke_reach(&style), clip_rect) else {
                         skip_slot(&paint, &mut gradient);
                         continue;
-                    }
+                    };
                     let Some(paint) = prepare(
                         list,
                         images,
@@ -275,6 +281,7 @@ impl RasterBackend {
                         });
                     canvas.fill(cov, &paint, opacity);
                     draws.done(this, budget);
+                    drawn = Some(drawn.map_or(covers, |d| d.union(&covers)));
                 }
                 Command::PushClip { path, transform } => {
                     let Some(&top) = clip_stack.last() else {
@@ -373,7 +380,7 @@ impl RasterBackend {
                 }
             }
         }
-        canvas.finish()
+        (canvas.finish(), drawn)
     }
 }
 
@@ -871,21 +878,19 @@ fn stroke_reach(style: &StrokeStyle) -> f32 {
     0.5 * style.width * style.miter_limit.max(1.5)
 }
 
-/// Whether drawing `path` (grown by `grow` in its own space) under `m` can change a pixel
-/// inside `clip`. It cannot when its surface bounds miss the clip, or when the parallelogram
-/// its bounds map to covers less than 1/1024 of a pixel: no pixel's coverage then reaches a
-/// quarter of a level, so compositing (rounded once) leaves every byte as it was. Skipping
-/// those saves outlining and flattening geometry that is off the surface or collapsed to a
-/// line, which repeaters with compounding scales make in bulk.
-fn can_cover(path: &Path, m: &Affine, grow: f32, clip: Rect) -> bool {
-    let Some(b) = path.bounds() else {
-        return false;
-    };
+/// The part of `clip` where drawing `path` (grown by `grow` in its own space) under `m` can
+/// change a pixel, `None` when it can change none. It cannot when its surface bounds miss the
+/// clip, or when the parallelogram its bounds map to covers less than 1/1024 of a pixel: no
+/// pixel's coverage then reaches a quarter of a level, so compositing (rounded once) leaves
+/// every byte as it was. Skipping those saves outlining and flattening geometry that is off
+/// the surface or collapsed to a line, which repeaters with compounding scales make in bulk.
+fn cover(path: &Path, m: &Affine, grow: f32, clip: Rect) -> Option<Rect> {
+    let b = path.bounds()?;
     let area = (b.x1 - b.x0 + 2.0 * grow) * (b.y1 - b.y0 + 2.0 * grow) * m.determinant().abs();
     if area.is_nan() || area < 1.0 / 1024.0 {
-        return false;
+        return None;
     }
-    device_bounds(path, m, grow).is_some_and(|r| intersect(r, clip).is_some())
+    device_bounds(path, m, grow).and_then(|r| intersect(r, clip))
 }
 
 /// The bounds of `path` grown by `grow` in its own space, mapped by `m`, plus one pixel for

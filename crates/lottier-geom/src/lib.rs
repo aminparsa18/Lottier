@@ -1,12 +1,20 @@
 //! Geometry for Lottier, in `f32` (planning.md D14).
 //!
-//! Points ([`Point`]), affine transforms ([`Affine`]), rectangles ([`Rect`]) and paths of lines
-//! and cubic beziers ([`Path`]), including building a path from Lottie's vertex-and-tangent form
-//! ([`Path::push_bezier`]).
+//! - Points ([`Point`]), affine transforms ([`Affine`]), rectangles ([`Rect`]) and paths of
+//!   lines and cubic beziers ([`Path`]), including building a path from Lottie's
+//!   vertex-and-tangent form ([`Path::push_bezier`]).
+//! - Bezier maths ([`CubicBez`]) and flattening within a tolerance ([`Path::flatten`]).
+//! - Lottie's shapes with lottie-web's point placement: [`Path::push_rect`],
+//!   [`Path::push_ellipse`], [`Path::push_polystar`].
+//! - Measuring and cutting paths: [`PathMeasure`], trim paths ([`TrimRange`]) and dashes
+//!   ([`PathMeasure::dash`]).
+//! - Stroke outlines ([`Stroker`]: caps, joins, miter limit) and round corners
+//!   ([`CornerRounder`]).
 //!
-//! Still to come in milestone M2 (`planning.md`): bezier maths and adaptive flattening, path
-//! measuring and trimming, the shape builders for rectangles, ellipses and polystars, stroking
-//! (caps, joins, miter limit) and dashing.
+//! Nothing here allocates per call once its buffers have grown: builders append to a `Path`
+//! the caller keeps, and the stateful tools keep their scratch space between calls. It is
+//! `no_std` (with `alloc`); without the default `std` feature the float functions come from
+//! `libm`.
 
 #![no_std]
 #![forbid(unsafe_code)]

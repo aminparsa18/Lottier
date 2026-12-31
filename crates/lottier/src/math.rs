@@ -21,6 +21,10 @@ mod imp {
     pub(crate) fn floor(x: f32) -> f32 {
         x.floor()
     }
+
+    pub(crate) fn ceil(x: f32) -> f32 {
+        x.ceil()
+    }
 }
 
 #[cfg(not(feature = "std"))]
@@ -40,9 +44,13 @@ mod imp {
     pub(crate) fn floor(x: f32) -> f32 {
         libm::floorf(x)
     }
+
+    pub(crate) fn ceil(x: f32) -> f32 {
+        libm::ceilf(x)
+    }
 }
 
-pub(crate) use imp::{abs64, atan2, floor, sqrt64};
+pub(crate) use imp::{abs64, atan2, ceil, floor, sqrt64};
 
 /// `x` to the power `n`, by repeated squaring (`f32::powi` needs std).
 pub(crate) fn powi(x: f32, n: u32) -> f32 {

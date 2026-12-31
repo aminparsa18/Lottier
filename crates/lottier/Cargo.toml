@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+documentation = "https://docs.rs/lottier"
+keywords = ["lottie", "animation", "renderer", "tgs", "dotlottie"]
+categories = ["graphics", "rendering", "multimedia::images", "no-std"]
 
 [features]
 default = ["std", "gzip", "dotlottie", "images"]
@@ -44,3 +49,7 @@ miniz_oxide = "0.8.9"
 [[bench]]
 name = "render"
 harness = false
+
+[package.metadata.docs.rs]
+# Every feature, so every item shows (planning.md M8.2).
+all-features = true
