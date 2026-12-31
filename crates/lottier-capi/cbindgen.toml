@@ -1,0 +1,26 @@
+# Makes include/lottier.h from this crate (planning.md D52): cbindgen runs as a tool, not a
+# dependency. After changing the API:
+#   cbindgen --config crates/lottier-capi/cbindgen.toml --crate lottier-capi \
+#     --output crates/lottier-capi/include/lottier.h
+# CI fails when the committed header differs from a fresh one.
+language = "C"
+header = """/* Lottier C API: a Lottie animation renderer (https://github.com/aminparsa18/Lottier).
+ * MIT licence. Made by cbindgen from crates/lottier-capi/src; do not edit by hand.
+ *
+ * Handles are made by Lottier and freed by their _free function (NULL is accepted). Calls that
+ * can fail return a lottier_status and fill an optional lottier_error the caller owns; there is
+ * no global state. A lottier_composition may be shared between threads; a lottier_player is
+ * used by one thread at a time. Strings are UTF-8 and owned by the handle they came from. */"""
+include_guard = "LOTTIER_H"
+cpp_compat = true
+documentation = true
+documentation_style = "c99"
+style = "both"
+usize_is_size_t = true
+sort_by = "None"
+
+[parse]
+parse_deps = false
+
+[enum]
+rename_variants = "None"

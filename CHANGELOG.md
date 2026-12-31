@@ -20,6 +20,10 @@ All notable changes to Lottier's public API are recorded here. The format follow
   for it.
 
 ### Added
+- `lottier-capi`: the C API, `liblottier` with `lottier.h` (not published to crates.io): load
+  JSON, `.tgs` and `.lottie` with limits and an external-image callback, read dotLottie
+  archives by animation id, query a composition, render into RGBA8 or BGRA8 buffers with a
+  dirty rectangle. See `examples/c`.
 - `lottier`: `PixelRect` (`x`, `y`, `width`, `height`, `is_empty`). Re-exports for what the
   facade's own types hand out: `lottier::format` (the `lottier-format` crate, whose model
   `Composition::model` returns), `Feature`, `Warning`, `WarningKind`, `Limit`, and with

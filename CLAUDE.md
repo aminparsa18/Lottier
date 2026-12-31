@@ -134,8 +134,19 @@ fuzz/                   cargo-fuzz targets parse (raw bytes, or a generated Lott
                         first byte is >= 0x80: src/lottie_gen.rs), parse_json, container (.tgs and
                         .lottie around generated documents, sometimes damaged: src/container_gen.rs), and render (parse,
                         then five frames at 40x32: valid premultiplied pixels, a frame rendered again
-                        gives the same bytes; src/lib.rs render_and_check) (own workspace, nightly);
+                        gives the same bytes; src/lib.rs render_and_check), and images (external
+                        images: the callback serves the input's second part) (own workspace, nightly);
                         seeds in fuzz/seeds; CI runs each for 60 s
+crates/lottier-capi     C API (M8.3; D51-D53, ADR 0011): library `lottier` (liblottier.{so,dylib,a},
+                        lottier.dll), header include/lottier.h made by the cbindgen CLI from
+                        cbindgen.toml and committed (CI checks it); src/lib.rs safe types and
+                        helpers, src/ffi.rs every exported function (the only `unsafe`); build.rs
+                        sets the install name / soname; src/capi_tests.rs calls every function,
+                        NULL and bad arguments included, comparing pixels with the facade (run
+                        under Miri too). cdylib + staticlib only: an rlib would collide with the
+                        facade's liblottier.rlib, so tests are unit tests. Not on crates.io
+examples/c/             render.c: one frame to PPM through the C API, with an image callback;
+                        README.md has the build lines CI uses (Linux, ASan, MSVC)
 docs/benchmarks.md      parse speed and memory comparison with rlottie and tlottie (method, machine, numbers)
 docs/adr/               architecture decision records
 ```
@@ -146,7 +157,6 @@ holds only its crate's directory.
 Planned:
 ```
 crates/lottier-scene    load-time compile + per-frame evaluation -> backend-neutral display list
-crates/lottier-capi     C API (cbindgen)
 crates/lottier-wasm     wasm-bindgen bindings
 docs/                   guide
 ```
@@ -168,6 +178,10 @@ cargo deny check                           # licences, advisories, sources (deny
 cargo +1.88 check -p lottier-geom -p lottier-format -p lottier-raster -p lottier -p lottier-cli
                                            # MSRV (D55); without -D warnings (1.88 lint noise)
 cargo package -p lottier-geom -p lottier-format -p lottier-raster -p lottier   # as CI's package job
+cbindgen --config crates/lottier-capi/cbindgen.toml --crate lottier-capi \
+  --output crates/lottier-capi/include/lottier.h   # after a C API change (cbindgen 0.29.4, D52)
+MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri test -p lottier-capi   # ~7 min
+cargo build -p lottier-capi --release      # then examples/c/README.md builds the C example
 cargo build --target wasm32-unknown-unknown --no-default-features \
   -p lottier-geom -p lottier-format -p lottier-raster -p lottier   # proves the no_std build
 cd fuzz && cargo +nightly fuzz run parse corpus/parse ../tests/fixtures seeds   # or parse_json, container, render
@@ -206,9 +220,10 @@ cross-cutting.
   input; return `lottier::Error`. Every fuzz crash becomes a regression test.
 - **Limits**: anything that can grow with input (layers, keyframes, points, precomp depth, repeater
   copies, dash segments, surface size, decompressed size) is bounded by `LoadOptions`.
-- **`unsafe` only in `lottier-raster`'s `simd` module**, each block with a `// SAFETY:` comment, and
-  each SIMD function tested for equality against its scalar version. All other crates use
-  `#![forbid(unsafe_code)]`.
+- **`unsafe` only in `lottier-raster`'s `simd` module and `lottier-capi`'s `ffi` module** (D51,
+  ADR 0011), each block with a `// SAFETY:` comment; each SIMD function tested for equality
+  against its scalar version, each FFI function by `lottier-capi`'s tests under Miri. The rest of
+  those two crates is `#![deny(unsafe_code)]`; all other crates use `#![forbid(unsafe_code)]`.
 - **The model is immutable and index-based** (`LayerId(u32)` etc. into `Vec`s); no `Rc`/`Arc`
   inside it. Per-playback state (caches, keyframe cursors, dynamic property overrides, scratch
   buffers) lives in `Player`, never in `Composition`.

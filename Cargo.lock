@@ -395,6 +395,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "lottier-capi"
+version = "0.0.0"
+dependencies = [
+ "lottier",
+]
+
+[[package]]
 name = "lottier-cli"
 version = "0.0.0"
 dependencies = [
