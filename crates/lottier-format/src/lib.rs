@@ -13,7 +13,8 @@
 //! # Ok::<(), lottier_format::Error>(())
 //! ```
 //!
-//! The `.tgs` (gzip) and dotLottie (zip) containers come in milestone M7.
+//! [`parse`] also reads Telegram's `.tgs` stickers (gzip, feature `gzip`); dotLottie archives
+//! (zip, feature `dotlottie`) come in milestone M7.2.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -23,6 +24,7 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+mod container;
 mod error;
 pub mod model;
 mod options;
@@ -42,6 +44,16 @@ pub mod __test_support {
 pub use model::Composition;
 pub use options::{Limit, LoadOptions};
 pub use report::{Feature, FeatureReport, Warning, WarningKind};
+
+/// Parses and validates a Lottie file: JSON, or JSON in a container, told apart by the first
+/// bytes (`1F 8B` gzip, as in Telegram's `.tgs`; `PK` zip, as in dotLottie; anything else JSON).
+///
+/// [`LoadOptions::max_input_bytes`] bounds `input`; [`LoadOptions::max_decompressed_bytes`]
+/// bounds what a container holds. Offsets in errors from inside a container count bytes of the
+/// decompressed JSON, except [`Error::Container`]'s, which count bytes of `input`.
+pub fn parse(input: &[u8], options: &LoadOptions) -> Result<Composition, Error> {
+    container::parse(input, options)
+}
 
 /// Parses and validates a Lottie JSON file.
 ///

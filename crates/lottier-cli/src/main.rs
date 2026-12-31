@@ -67,7 +67,7 @@ fn info(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match lottier_format::parse_json(&bytes, &LoadOptions::default()) {
+    match lottier_format::parse(&bytes, &LoadOptions::default()) {
         Ok(comp) => {
             let summary = Summary::new(&comp);
             if json_out {
@@ -157,6 +157,7 @@ impl Summary {
                 .map(|g| format!(" ({g})"))
                 .unwrap_or_default()
         );
+        println!("  container:    {}", comp.container.name());
         println!("  size:         {} x {}", comp.width, comp.height);
         println!("  frame rate:   {} fps", comp.frame_rate);
         println!(
@@ -212,6 +213,8 @@ impl Summary {
             "name": comp.name,
             "version": comp.version,
             "generator": comp.metadata.generator,
+            "container": comp.container.name(),
+            "tgs": comp.tgs,
             "width": comp.width,
             "height": comp.height,
             "frame_rate": comp.frame_rate,

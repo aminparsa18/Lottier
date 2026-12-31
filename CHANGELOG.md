@@ -7,6 +7,14 @@ All notable changes to Lottier's public API are recorded here. The format follow
 ## Unreleased
 
 ### Added
+- `lottier-format`: `parse(bytes, options)`, which reads JSON or a Telegram `.tgs` sticker
+  (gzip, new default feature `gzip`), chosen from the first bytes; `parse_json` is unchanged.
+  `LoadOptions::max_decompressed_bytes` (default 64 MiB, `Limit::DecompressedBytes`) bounds
+  what a container holds; `Error::Container` reports a damaged container with an offset into
+  it. `Composition::container` (`model::Container`: `Json`, `Gzip`, `DotLottie`) and
+  `Composition::tgs` (the `tgs` field). Warnings `TrailingData` (bytes after the first gzip
+  member, ignored) and `NotStickerProfile` (a `.tgs` outside Telegram's sticker limits).
+- `lottier`: `Composition::from_slice` reads `.tgs` stickers too (feature `gzip`, default).
 - `lottier-raster`: `Spans::copy_from(other)`, a copy that reuses the buffers it has (no
   allocation once they are large enough).
 - `lottier-format`: `Composition::exact_width` and `exact_height`, the canvas size as written.

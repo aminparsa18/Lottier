@@ -356,6 +356,7 @@ dependencies = [
  "lottier-format",
  "lottier-geom",
  "lottier-raster",
+ "miniz_oxide 0.8.9",
 ]
 
 [[package]]
@@ -374,6 +375,7 @@ version = "0.0.0"
 dependencies = [
  "divan",
  "lottier-format",
+ "miniz_oxide 0.8.9",
  "toml",
 ]
 

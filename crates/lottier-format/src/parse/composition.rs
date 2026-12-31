@@ -26,6 +26,7 @@ pub(crate) struct RawRoot {
     pub in_point: f32,
     pub out_point: Option<f32>,
     pub three_d: bool,
+    pub tgs: bool,
     pub layers: Option<LayerRange>,
     pub markers: Vec<Marker>,
     pub glyphs: Vec<Glyph>,
@@ -86,6 +87,7 @@ impl Read for RawRoot {
                     has_op = true;
                 }
                 "ddd" => root.three_d = read(cx, r)?,
+                "tgs" => root.tgs = read(cx, r)?,
                 "layers" => {
                     root.layers = Some(
                         read::<Option<LayerList>>(cx, r)?.map_or_else(LayerRange::default, |l| l.0),

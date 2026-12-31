@@ -243,6 +243,12 @@ pub enum WarningKind {
     EmptyCanvas,
     /// The file is not valid UTF-8; each invalid byte was read as `?`.
     InvalidUtf8,
+    /// Bytes follow the container's data (a second gzip member, say); they are ignored.
+    TrailingData,
+    /// A `.tgs` file breaks Telegram's sticker limits (512x512, 60 fps, at most 3 s, at most
+    /// 64 KB compressed); the path names the field, or is empty for the file size. It is
+    /// rendered as it is.
+    NotStickerProfile,
 }
 
 impl WarningKind {
@@ -276,6 +282,8 @@ impl WarningKind {
             Self::SplitShapePosition => "split position on a shape; 0 used",
             Self::EmptyCanvas => "canvas has zero width or height",
             Self::InvalidUtf8 => "invalid UTF-8; invalid bytes read as '?'",
+            Self::TrailingData => "data after the end of the container ignored",
+            Self::NotStickerProfile => "outside Telegram's sticker limits",
         }
     }
 }

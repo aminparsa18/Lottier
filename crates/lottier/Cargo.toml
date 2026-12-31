@@ -7,8 +7,10 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["std"]
+default = ["std", "gzip"]
 std = ["lottier-geom/std", "lottier-format/std", "lottier-raster/std"]
+# Telegram `.tgs` stickers (planning.md D38).
+gzip = ["lottier-format/gzip"]
 
 [dependencies]
 lottier-geom.workspace = true
@@ -23,6 +25,8 @@ workspace = true
 [dev-dependencies]
 # Benchmark harness (planning.md §5), already in the workspace.
 divan = "0.1.21"
+# Writes the `.tgs` test input (tests/containers.rs); already in the tree.
+miniz_oxide = "0.8.9"
 
 [[bench]]
 name = "render"

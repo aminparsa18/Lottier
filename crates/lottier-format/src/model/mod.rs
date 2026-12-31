@@ -90,6 +90,30 @@ impl ShapeRange {
     }
 }
 
+/// What a [`Composition`]'s JSON came in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Container {
+    /// Plain JSON.
+    #[default]
+    Json,
+    /// gzip: a Telegram `.tgs` sticker.
+    Gzip,
+    /// A dotLottie (`.lottie`) zip archive.
+    DotLottie,
+}
+
+impl Container {
+    /// A short name: `json`, `tgs` or `dotlottie`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Json => "json",
+            Self::Gzip => "tgs",
+            Self::DotLottie => "dotlottie",
+        }
+    }
+}
+
 /// A parsed and validated Lottie animation. Immutable once built.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
@@ -116,6 +140,10 @@ pub struct Composition {
     pub out_point: f32,
     /// `ddd`: the composition uses 3D layers.
     pub three_d: bool,
+    /// `tgs`: the file says it is a Telegram sticker.
+    pub tgs: bool,
+    /// What the JSON came in.
+    pub container: Container,
     /// The root composition's layers (`layers`).
     pub root: LayerRange,
     /// Every layer: the root's and every precomposition's.

@@ -59,6 +59,8 @@ pub(crate) fn finish(mut cx: Ctx, root: RawRoot) -> Result<Composition, Error> {
         in_point: root.in_point,
         out_point: root.out_point.unwrap_or(root.in_point),
         three_d: root.three_d,
+        tgs: root.tgs,
+        container: crate::model::Container::Json,
         root: root_layers,
         layers: cx.layers,
         shapes: cx.shapes,
