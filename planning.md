@@ -136,7 +136,7 @@ flowchart TD
 | Crate | Role | `no_std` + `alloc` |
 |---|---|---|
 | `lottier-geom` | Points, affine transforms, paths, cubic beziers, flattening, stroking, dashing, path measuring and trimming | yes |
-| `lottier-format` | Lottie data model and parser; `.tgs` (gzip) and dotLottie (zip) containers behind features | yes (containers need `std` or extra crates) |
+| `lottier-format` | Lottie data model and parser; `.tgs` (gzip) and dotLottie (zip) containers behind features | yes (containers too, D38) |
 | `lottier-scene` | Load-time compile and per-frame evaluation; produces the display list | yes |
 | `lottier-raster` | Coverage rasterizer, span masks, compositing, gradients, image sampling, SIMD | yes |
 | `lottier` | Public facade: `Composition`, `Player`, `Surface`, errors, features | yes |
@@ -593,7 +593,7 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   not allowed by `deny.toml`), `nv-flip` (bindings to NVIDIA's C++, so building `xtask` would need
   a C++ compiler) and `image-compare` (SSIM on top of the large `image` crate). PNG encoding
   (`lottier render`) and decoding (`xtask golden`) use the `png` crate (MIT OR Apache-2.0),
-  which O4 already picks for image layers in M7. It is not a dependency of the `no_std` crates.
+  which D39 also picks for image layers in M7. It is not a dependency of the `no_std` crates.
 - **D22. `max_dashes` is a `LoadOptions` field** (decided 2026-12-26, was open in G6). The most
   dashes one stroke may draw before it is drawn solid (`Dashing::TooManyDashes`), default
   100 000 per path. It travels with the composition to the scene. §3.8 already lists dash segments
@@ -968,14 +968,50 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
     `width`/`height`, and the viewport (D23) fits the exact size. Precomposition sizes stay
     whole numbers (no corpus file has a fraction there).
 
+- **D38. Containers: our own gzip and zip readers over `miniz_oxide`** (decided 2026-12-31, was
+  O5, by the owner). `.tgs` (gzip) and dotLottie (zip) are read in `lottier-format` by a gzip
+  header and trailer check and a small zip reader (end of central directory, central entries,
+  stored and deflate only, CRC-32 checked), with `miniz_oxide` (MIT/Zlib/Apache-2.0) doing the
+  inflating. Why not the `zip` crate: it needs std, and it brings encryption, other methods and a
+  record of advisories that a reader of untrusted archives does not need; the part dotLottie
+  uses is a few hundred lines that can be fuzzed with the rest of the parser. `miniz_oxide`
+  works without std, so containers stay `no_std + alloc` like the rest of `lottier-format`.
+  Each container has its own feature (`gzip`, `dotlottie`), on by default. Every size is bounded
+  before it is allocated: decompressed bytes, archive entries, and the ratio of decompressed to
+  compressed size (zip and gzip bombs).
+
+- **D39. Images: `png`, `zune-jpeg` and `image-webp`, decoded once at load; `images` needs std**
+  (decided 2026-12-31, was O4, by the owner). One feature per format (`png`, `jpeg`, `webp`) and
+  `images` for all three, in `lottier` (decoding is not the model's job: `lottier-format` keeps
+  the encoded bytes, as it does now). The `png` crate needs std, so `images` does too; a no_std
+  build has no image decoding and draws image layers as nothing, with the feature reported as
+  unsupported. Images are decoded when the `Composition` is built, into premultiplied RGBA8
+  shared by every `Player`, so playback still allocates nothing; their pixel count is bounded by
+  `LoadOptions`. `png` is already in the tree for the CLI and the xtask (D21).
+
+- **D40. CLI animation output: APNG through `png`, GIF through `gif`, WebP muxed by us**
+  (decided 2026-12-31, by the owner). The `png` crate writes APNG; the `gif` crate (MIT/Apache-2.0)
+  writes GIF, with its own colour quantizer. No pure-Rust crate writes animated WebP, so each
+  frame is encoded losslessly by `image-webp` (already chosen in D39) and the CLI writes the RIFF
+  `VP8X`/`ANIM`/`ANMF` chunks around them (about a hundred lines). These are dependencies of
+  `lottier-cli` only.
+
+- **D41. M7's exit samples: our own containers, plus MIT dotLottie files** (decided 2026-12-31,
+  by the owner). Real Telegram stickers belong to their artists and are not committed. `.tgs`
+  samples are made by us: corpus and fixture files that fit Telegram's sticker profile (512x512,
+  60 fps, at most 3 s, at most 64 KB compressed) gzipped with `"tgs":1`, plus any real stickers
+  that can be pinned by commit and SHA-256, kept in `corpus/cache/` only. dotLottie samples come
+  from LottieFiles' own test files (dotlottie-rs or dotlottie-web, if their licence is MIT; to
+  check when they are added) and rlottie's `1st_animation.lottie`, pinned in
+  `corpus/manifest.toml`, beside our own (manifest versions 1 and 2, images in the archive,
+  several animations).
+
 ## 8. Open decisions
 
 Each has a recommendation; confirm or change before the milestone that needs it.
 
 | # | Question | Recommendation | Needed by |
 |---|---|---|---|
-| O4 | Image decoding | `png` + `zune-jpeg` + `image-webp`, each behind its own feature | M7 |
-| O5 | Zip and gzip | `miniz_oxide` for gzip; `zip` (deflate only) for dotLottie | M7 |
 | O6 | Text shaping | `skrifa` for glyph outlines, simple left-to-right layout first; `rustybuzz` only if complex scripts are needed | M9 |
 | O7 | Expressions engine | Skip for v1. Later candidates: `rquickjs` (fast, C dependency) or `boa` (pure Rust, slower) | M9 |
 
@@ -1950,6 +1986,84 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
 - `.tgs` and dotLottie support, image layers, the `images` feature.
 - CLI: render a frame range to PNG sequence, APNG, GIF or WebP; `diff` between two renders.
 - Exit: Telegram sticker samples and dotLottie samples render correctly.
+
+Steps, one PR each (decided 2026-12-31, with D38-D41). Mark a step "✅ Done" with a line on
+what landed. As in M5: behaviour comes from the spec, lottie-web 5.13.0 and the dotLottie
+specification (https://dotlottie.io/spec/), each finding recorded as a decision with the file
+it came from. New input paths get fuzzed and every limit gets a test with its error offset.
+Local checks per step: tests with and without std, clippy `-D warnings` in both, the wasm
+`no_std` build, `cargo deny`, docs, fmt, `cargo xtask golden`, and `golden --corpus` when
+rendering changes.
+- **M7.1. `.tgs` and format detection.** gzip in `lottier-format` (feature `gzip`, D38): the
+  header (method 8, flags, optional name, comment, extra and header CRC skipped with bounds), raw
+  inflate through `miniz_oxide` into a buffer bounded by a new `LoadOptions::max_decompressed_bytes`
+  (checked while inflating, not after), then the trailer's CRC-32 and size. One entry point,
+  `lottier_format::parse(bytes, options)`, picks the container from the first bytes (`1F 8B`
+  gzip, `PK\x03\x04` zip, else JSON); `parse_json` stays. `Composition::from_slice` uses it.
+  Telegram's sticker profile is not enforced; a `.tgs` that breaks it (not 512x512, not 60 fps,
+  over 3 s, over 64 KB) gets a warning, and `tgs: 1` is kept in the model. `lottier info`
+  prints the container. Tests: truncated and corrupt streams at each point, a CRC or size
+  mismatch, a bomb stopped at the limit with its offset, multi-member gzip (first member only,
+  with a warning, or an error: decided in the step from what Telegram accepts). Fuzz: the
+  `parse` target already reaches this through detection; seeds of `.tgs` files.
+- **M7.2. dotLottie.** A zip reader in `lottier-format` (feature `dotlottie`, D38): end of
+  central directory searched within the last 64 KB + 22 bytes, central entries checked against
+  their local headers, stored and deflate only, no zip64, encryption or data descriptors beyond
+  what the spec's writers produce; names compared as bytes, `..` and absolute paths rejected.
+  Limits: archive entries (new `max_archive_entries`), total decompressed bytes (shared with
+  M7.1) and per-entry ratio. `manifest.json` in versions 1 (`animations/`, `images/`) and 2
+  (`a/`, `i/`, themes and state machines ignored with a warning, as M9 adds themes). The model:
+  a `DotLottie` with the manifest's animations (id, and the parts of the manifest that change
+  playback: speed, loop, direction, kept but not acted on in v1); `parse` on a `.lottie` returns
+  the active animation (the manifest's first if none is marked), and
+  `DotLottie::composition(id)` the others. An image asset whose `u`/`p` names a file in the
+  archive becomes `AssetSource::Embedded` with the bytes from the archive (lottie-web's
+  `getAssetsPath` rules for the path). Tests: each structure error, both manifest versions, a
+  missing manifest (first animation file, with a warning), names that escape, a bomb, an archive
+  over the entry limit. Fuzz: a `container` target generating archives around generated Lottie
+  documents (as `src/lottie_gen.rs` does for JSON).
+- **M7.3. Image drawing in `lottier-raster`.** An image paint: premultiplied RGBA8 pixels, an
+  inverse transform from device to image space, sampled bilinearly at pixel centres, clamped
+  at the image's edges, times the paint's opacity. An image is drawn as a fill of its rectangle
+  with that paint, so coverage, masks, clips, mattes and layers work unchanged (D25). Which
+  filter matches Chrome when an image is scaled down a lot (Chrome uses mipmaps there) is
+  measured in M7.4's fixtures; bilinear first. Scalar first; SIMD only with a `divan` gain (§6).
+  Tests: against an exact `f64` bilinear reference (tests/common) at identity, scale up, scale
+  down, rotation and subpixel offsets; opacity; a 1x1 image; edges. Benchmark: image fill rate
+  at 64-1024 px.
+- **M7.4. Image layers.** In `lottier` (D39): features `png`, `jpeg`, `webp` and `images`; images
+  decoded when the `Composition` is built, with `LoadOptions::max_image_pixels` (per image and
+  in total) checked against the header before decoding; an image that fails to decode draws
+  nothing, with a warning. External images (`AssetSource::External`) come from the caller: a
+  resolver given when loading (shape settled in the step, kept out of `LoadOptions`, which is
+  `Copy`), which the CLI implements with files beside the animation, inside its directory only.
+  Scene: an image layer draws its asset at `w`x`h` from the layer's origin, fitted by the asset's
+  `pr` (default `xMidYMid meet`, lottie-web's `IImageElement`), through the display list as a new
+  `DrawImage` command, with the layer's transform, opacity, masks and mattes. `FeatureReport`
+  stops calling images unsupported when the feature is on. Golden fixtures: PNG, JPEG and WebP
+  images (written by `make_fixtures.py`, committed), scaled, rotated, masked, under a matte,
+  with `pr` set. Corpus: the files that were out of scope only for images (65 in M5.2's count)
+  come into scope; the step reports the new pass rate and keeps D27's 90%. `tests/alloc.rs`:
+  an image layer renders a second time allocating nothing.
+- **M7.5. CLI output.** `lottier render` gains `--frames A..B[:STEP]` (default the whole
+  animation) and `--format png|apng|gif|webp` (from `-o`'s extension by default). PNG writes a
+  sequence (`-o out-%04d.png`); APNG, GIF and WebP one file timed at the composition's frame
+  rate (D40). GIF: frames quantized by the `gif` crate, transparency as one key colour below
+  half alpha, `--background` to flatten instead. WebP: lossless frames from `image-webp` in our
+  own `ANIM`/`ANMF` container, with a decoder test. Tests: each format decoded back (the `png`,
+  `gif` and `image-webp` decoders) and compared with the facade's frames: exact for PNG, APNG
+  and WebP, within the quantizer's error for GIF; frame count and timing.
+- **M7.6. `lottier diff`.** `lottier diff A B` compares two PNGs, or two animations rendered at
+  the same frames and size, with FLIP: mean and maximum per frame, an optional heat-map PNG
+  (`--out`), and a failing exit status above `--threshold`. FLIP moves from `xtask/src/flip.rs`
+  to a library module of `lottier-cli`, which the xtask then uses, so there is one copy, still
+  checked against NVIDIA's values (`xtask/tests/flip`).
+- **M7.7. Exit.** The samples of D41 go into `corpus/manifest.toml` (dotLottie sources pinned
+  by commit and SHA-256) and `tests/fixtures/containers/` (our own `.tgs` and `.lottie` files,
+  made by `make_fixtures.py`). `cargo xtask golden --corpus` reads containers: references are
+  rendered by lottie-web from the unpacked JSON with archive images inlined as data URLs. Exit:
+  every `.tgs` and dotLottie sample in scope passes its threshold, each exception recorded in
+  `tests/golden/corpus.toml` with a reason, and the corpus pass rate stays at or above D27's 90%.
 
 ### M8. Bindings and first release
 - C API with `cbindgen` header and a small C example; WebAssembly package with a JS demo page.
