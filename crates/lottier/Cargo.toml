@@ -7,12 +7,18 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["std", "gzip", "dotlottie"]
+default = ["std", "gzip", "dotlottie", "images"]
 std = ["lottier-geom/std", "lottier-format/std", "lottier-raster/std"]
 # Telegram `.tgs` stickers (planning.md D38).
 gzip = ["lottier-format/gzip"]
 # dotLottie archives (planning.md D38).
 dotlottie = ["lottier-format/dotlottie"]
+# Image layers (planning.md D39): each format decoded once when a composition is built. The
+# decoders need std.
+images = ["png", "jpeg", "webp"]
+png = ["std", "dep:png"]
+jpeg = ["std", "dep:zune-jpeg"]
+webp = ["std", "dep:image-webp"]
 
 [dependencies]
 lottier-geom.workspace = true
@@ -20,6 +26,11 @@ lottier-format.workspace = true
 lottier-raster.workspace = true
 # Float functions in no_std builds (planning.md D28), as lottier-geom and lottier-raster.
 libm = { version = "0.2.16", default-features = false }
+# Image decoders (planning.md D39): PNG (MIT OR Apache-2.0, already used by the CLI and xtask),
+# JPEG (MIT OR Apache-2.0 OR Zlib) and WebP (MIT OR Apache-2.0).
+png = { version = "0.18.1", optional = true }
+zune-jpeg = { version = "0.5.19", optional = true }
+image-webp = { version = "0.2.5", optional = true }
 
 [lints]
 workspace = true

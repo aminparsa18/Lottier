@@ -36,6 +36,9 @@ pub enum AssetKind {
         height: f32,
         /// Where the bytes are.
         source: AssetSource,
+        /// `pr`: how the image fits `width` x `height`, as SVG's `preserveAspectRatio`
+        /// (`xMidYMid meet` when missing).
+        fit: Option<String>,
     },
     /// A sound, used by audio layers.
     Sound {

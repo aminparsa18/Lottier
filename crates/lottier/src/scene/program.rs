@@ -10,9 +10,10 @@ use lottier_format::Composition;
 use lottier_format::model::{
     AssetKind, BlendMode, Color, LayerId, LayerKind, LayerRange, MatteMode, ShapeRange,
 };
-use lottier_geom::Affine;
+use lottier_geom::{Affine, Point, Rect};
 
 use super::transform;
+use crate::images::Images;
 
 /// What a layer of the program draws.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,11 +39,141 @@ pub(crate) enum NodeKind {
         /// `h`.
         height: f32,
     },
+    /// An image layer: the decoded image of asset `asset` placed by `placement` (image pixels
+    /// to layer space), drawn where it lies inside its asset's `w` x `h` box: `rect`.
+    Image {
+        /// Index of the asset (and of its decoded image).
+        asset: u32,
+        /// What is drawn, in layer space: the box and the placed image, intersected.
+        rect: Rect,
+        /// Image pixels to layer space: the `pr` fit.
+        placement: Affine,
+        /// The part of the image inside `rect`, in image pixels: what may be sampled.
+        source: Rect,
+    },
     /// Draws nothing, but its transform can be a parent's: null layers, hidden layers and
     /// matte sources no layer uses, precomposition layers without a usable asset, and the
     /// kinds not drawn yet (images in M7, text in M9; audio, cameras and data layers never
     /// draw).
     None,
+}
+
+/// The node of an image layer drawing asset `asset`, or [`NodeKind::None`] when it is not an
+/// image, was not decoded, or has no area.
+fn image_node(comp: &Composition, images: &Images, asset: u32) -> NodeKind {
+    let Some(AssetKind::Image {
+        width, height, fit, ..
+    }) = comp.assets.get(asset as usize).map(|a| &a.kind)
+    else {
+        return NodeKind::None;
+    };
+    let Some(image) = images.get(asset) else {
+        return NodeKind::None;
+    };
+    let (iw, ih) = (image.width as f32, image.height as f32);
+    let Some(placement) = fit_image(iw, ih, *width, *height, fit.as_deref()) else {
+        return NodeKind::None;
+    };
+    // SVG's `<image>` draws the picture inside its box only: a `slice` fit is cut to the box,
+    // and a `meet` fit leaves the rest of the box empty (the paint's edge clamp must not fill
+    // it).
+    let (p0, p1) = (
+        placement.apply(Point::new(0.0, 0.0)),
+        placement.apply(Point::new(iw, ih)),
+    );
+    let rect = Rect::new(
+        p0.x.max(0.0),
+        p0.y.max(0.0),
+        p1.x.min(*width),
+        p1.y.min(*height),
+    );
+    let source = placement.invert().map(|inv| {
+        let (a, b) = (
+            inv.apply(Point::new(rect.x0, rect.y0)),
+            inv.apply(Point::new(rect.x1, rect.y1)),
+        );
+        Rect::new(a.x, a.y, b.x, b.y)
+    });
+    if let Some(source) = source
+        && rect.x1 > rect.x0
+        && rect.y1 > rect.y0
+    {
+        NodeKind::Image {
+            asset,
+            rect,
+            placement,
+            source,
+        }
+    } else {
+        NodeKind::None
+    }
+}
+
+/// Where an `iw` x `ih` image goes in a `w` x `h` box under SVG's `preserveAspectRatio`
+/// `fit`. lottie-web sets the asset's `pr` on its `<image>`, or its renderer's default
+/// `xMidYMid slice` when there is none (`SVGRenderer.js`). `none` stretches the image to the
+/// box; otherwise it is scaled evenly to fit inside (`meet`) or to cover (`slice`, cut to the
+/// box by the fill), and aligned by `xMin`/`xMid`/`xMax` and `YMin`/`YMid`/`YMax`. A value
+/// the browser cannot read is ignored there, leaving SVG's own default, `xMidYMid meet`.
+/// `None` for an empty box or image.
+pub(crate) fn fit_image(iw: f32, ih: f32, w: f32, h: f32, fit: Option<&str>) -> Option<Affine> {
+    let positive = |v: f32| v > 0.0 && v.is_finite();
+    if !(positive(iw) && positive(ih) && positive(w) && positive(h)) {
+        return None;
+    }
+    let (sx, sy) = (w / iw, h / ih);
+    let (ax, ay, slice) = match fit.map(parse_fit) {
+        None => (0.5, 0.5, true),
+        Some(Some(Fit::None)) => return Some(Affine::scale(sx, sy)),
+        Some(Some(Fit::Align { x, y, slice })) => (x, y, slice),
+        Some(None) => (0.5, 0.5, false),
+    };
+    let s = if slice { sx.max(sy) } else { sx.min(sy) };
+    let dx = (w - iw * s) * ax;
+    let dy = (h - ih * s) * ay;
+    Some(Affine::new(s, 0.0, 0.0, s, dx, dy))
+}
+
+/// A `preserveAspectRatio` value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Fit {
+    /// `none`.
+    None,
+    /// Where the image sits in the box along each axis (0 start, 0.5 middle, 1 end), and
+    /// whether it covers the box.
+    Align { x: f32, y: f32, slice: bool },
+}
+
+/// Reads `<align> [meet|slice]` as SVG does; `None` if it is not valid.
+fn parse_fit(v: &str) -> Option<Fit> {
+    let mut words = v.split_ascii_whitespace();
+    let align = words.next()?;
+    let slice = match words.next() {
+        None | Some("meet") => false,
+        Some("slice") => true,
+        Some(_) => return None,
+    };
+    if words.next().is_some() {
+        return None;
+    }
+    if align == "none" {
+        return Some(Fit::None);
+    }
+    let pos = |a: &str| match a {
+        "Min" => Some(0.0),
+        "Mid" => Some(0.5),
+        "Max" => Some(1.0),
+        _ => None,
+    };
+    let x = align
+        .strip_prefix('x')
+        .and_then(|r| r.get(..3))
+        .and_then(pos)?;
+    let y = align
+        .get(4..)
+        .and_then(|r| r.strip_prefix('Y'))
+        .and_then(pos)?;
+    Some(Fit::Align { x, y, slice })
 }
 
 /// A layer's track matte (planning.md D20, D32).
@@ -113,7 +244,14 @@ impl Program {
     ///
     /// Precomposition cycles are broken at load (planning.md D9), so this ends; each asset is
     /// compiled once, so its cost is linear in the file.
+    #[cfg(test)]
     pub(crate) fn compile(comp: &Composition) -> Self {
+        Self::compile_with(comp, &Images::default())
+    }
+
+    /// [`Program::compile`], with the composition's decoded images (image layers whose image
+    /// was not decoded draw nothing).
+    pub(crate) fn compile_with(comp: &Composition, images: &Images) -> Self {
         let mut asset_comp: Vec<Option<u32>> = vec![None; comp.assets.len()];
         let mut queue = vec![comp.root];
         let mut comps = Vec::new();
@@ -121,6 +259,7 @@ impl Program {
         while let Some(&range) = queue.get(next) {
             comps.push(CompProgram::compile(
                 comp,
+                images,
                 range,
                 &mut asset_comp,
                 &mut queue,
@@ -165,6 +304,7 @@ impl CompProgram {
     /// `queue` (its layer list is appended there) unless `asset_comp` already has one.
     fn compile(
         comp: &Composition,
+        images: &Images,
         root: LayerRange,
         asset_comp: &mut [Option<u32>],
         queue: &mut Vec<LayerRange>,
@@ -225,6 +365,7 @@ impl CompProgram {
                         },
                         None => NodeKind::None,
                     },
+                    LayerKind::Image { asset: Some(a) } if used => image_node(comp, images, a.0),
                     _ => NodeKind::None,
                 };
                 Node {
@@ -387,6 +528,56 @@ fn eval_order(nodes: &[Node], draw_order: &[u32]) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn image_fits() {
+        use super::fit_image;
+        let f = |fit| fit_image(16.0, 12.0, 40.0, 40.0, fit).unwrap();
+        // Missing: lottie-web's `xMidYMid slice` (covers: scale 40/12, centred across).
+        let s = 40.0 / 12.0;
+        assert_eq!(
+            f(None),
+            Affine::new(s, 0.0, 0.0, s, (40.0 - 16.0 * s) / 2.0, 0.0)
+        );
+        assert_eq!(
+            f(Some("xMidYMid meet")),
+            Affine::new(2.5, 0.0, 0.0, 2.5, 0.0, 5.0)
+        );
+        assert_eq!(
+            f(Some("xMaxYMin meet")),
+            Affine::new(2.5, 0.0, 0.0, 2.5, 0.0, 0.0)
+        );
+        assert_eq!(
+            f(Some("xMaxYMax")),
+            Affine::new(2.5, 0.0, 0.0, 2.5, 0.0, 10.0)
+        );
+        assert_eq!(
+            f(Some("xMinYMax slice")),
+            Affine::new(s, 0.0, 0.0, s, 0.0, 0.0)
+        );
+        assert_eq!(
+            f(Some("xMaxYMid slice")),
+            Affine::new(s, 0.0, 0.0, s, 40.0 - 16.0 * s, 0.0)
+        );
+        assert_eq!(f(Some("none")), Affine::scale(2.5, 40.0 / 12.0));
+        // Unreadable: SVG's own default, `xMidYMid meet`.
+        for bad in [
+            "",
+            "middle",
+            "xMidYMid cover",
+            "xMidYMid meet x",
+            "xMidyMid",
+        ] {
+            assert_eq!(
+                f(Some(bad)),
+                Affine::new(2.5, 0.0, 0.0, 2.5, 0.0, 5.0),
+                "{bad:?}"
+            );
+        }
+        assert!(fit_image(0.0, 12.0, 40.0, 40.0, None).is_none());
+        assert!(fit_image(16.0, 12.0, 40.0, f32::NAN, None).is_none());
+    }
+
     use super::*;
     use alloc::format;
     use alloc::string::String;

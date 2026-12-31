@@ -11,6 +11,13 @@ All notable changes to Lottier's public API are recorded here. The format follow
   for it.
 
 ### Added
+- `lottier`: image layers (features `png`, `jpeg`, `webp`, and `images` for all three, on by
+  default): images decoded once when a `Composition` is built, fitted by the asset's `pr`.
+  `Composition::from_slice_with_images(bytes, options, resolver)` takes external images from
+  the caller.
+- `lottier-format`: `LoadOptions::max_image_pixels` (`Limit::ImagePixels`), warnings `BadImage`
+  and `MissingImage`, `FeatureReport::add_warning`, and `AssetKind::Image::fit` (`pr`).
+- `lottier-raster`: `ImagePaint::source`, the part of an image that may be sampled.
 - `lottier-raster`: `Image` (premultiplied RGBA8 pixels, `Image::new(data, width, height)`) and
   `ImagePaint` (an image and the transform from its pixels to the surface), painted through
   `Paint::Image` with bilinear sampling, edge clamping and the fill's opacity.

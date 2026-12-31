@@ -904,4 +904,121 @@ write("scene-round-corners", [
                              round_corners(frames3(3, 8, 5))]),
 ])
 
+# Images (M7.4): our own pictures, drawn here with Pillow (only this script needs it) and
+# written to tests/fixtures/images/ for the decoder tests, then embedded as data URLs. `checker`
+# has opaque, half and fully transparent cells; `photo` is a smooth JPEG; `badge` a lossless
+# WebP with alpha.
+import base64
+import io
+
+from PIL import Image, ImageDraw
+
+IMAGES = os.path.join(OUT, "images")
+os.makedirs(IMAGES, exist_ok=True)
+
+
+def checker_image():
+    im = Image.new("RGBA", (16, 12), (0, 0, 0, 0))
+    px = im.load()
+    for y in range(12):
+        for x in range(16):
+            c, r = x // 4, y // 4
+            colour = [(230, 51, 38), (38, 77, 230), (51, 178, 77), (242, 204, 26)][(c + r) % 4]
+            alpha = [255, 255, 128, 0][(c * 3 + r) % 4]
+            px[x, y] = colour + (alpha,)
+    return im
+
+
+def photo_image():
+    im = Image.new("RGB", (24, 16))
+    px = im.load()
+    for y in range(16):
+        for x in range(24):
+            px[x, y] = (40 + x * 8, 60 + y * 10, 200 - x * 5)
+    return im
+
+
+def badge_image():
+    im = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse((1, 1, 14, 14), fill=(38, 77, 230, 255))
+    d.rectangle((5, 5, 10, 10), fill=(242, 204, 26, 160))
+    return im
+
+
+def save(im, name, fmt, **opts):
+    buf = io.BytesIO()
+    im.save(buf, fmt, **opts)
+    data = buf.getvalue()
+    with open(os.path.join(IMAGES, name), "wb") as f:
+        f.write(data)
+    return data
+
+
+CHECKER = save(checker_image(), "checker.png", "PNG")
+PHOTO = save(photo_image(), "photo.jpg", "JPEG", quality=92)
+BADGE = save(badge_image(), "badge.webp", "WEBP", lossless=True)
+# Decoder cases: grey, grey with alpha, a palette with transparency, 16-bit grey, an RGB WebP.
+save(checker_image().convert("L"), "grey.png", "PNG")
+save(checker_image().convert("LA"), "grey-alpha.png", "PNG")
+save(checker_image().convert("P"), "palette.png", "PNG", transparency=0)
+# 16-bit grey: each 8-bit value v as v * 257, so its high byte is v again.
+save(checker_image().convert("L").convert("I").point(lambda v: v * 257).convert("I;16"),
+     "grey16.png", "PNG")
+save(photo_image(), "photo-lossless.webp", "WEBP", lossless=True)
+
+
+def image_asset(id_, data, mime, w, h, pr=None):
+    a = {"id": id_, "w": w, "h": h, "u": "",
+         "p": f"data:{mime};base64," + base64.b64encode(data).decode(), "e": 1}
+    if pr is not None:
+        a["pr"] = pr
+    return a
+
+
+def image_layer(ind, name, ref, k=None, **extra):
+    layer = {"ddd": 0, "ind": ind, "ty": 2, "nm": name, "refId": ref, "ip": 0, "op": 30,
+             "st": 0, "sr": 1, "bm": 0, "ks": k or ks()}
+    layer.update(extra)
+    return layer
+
+
+# Formats and transforms: the PNG at its own size on whole pixels, the JPEG scaled by 1.5,
+# the WebP turned by 30 degrees and scaling up over the frames, over a grey backdrop that shows
+# through the PNG's transparent cells.
+write("scene-image", [
+    image_layer(1, "png", "checker", k=ks(p=(8, 8))),
+    image_layer(2, "jpeg", "photo", k=ks(p=(46, 6), s=(150, 150))),
+    image_layer(3, "webp", "badge", k={**ks(p=(50, 70), a=(8, 8), r=30),
+                                       "s": anim(kf(0, [150, 150]), kf(20, [250, 250], last=True))}),
+    solid_layer(4, "backdrop", "#bfbfbf", 100, 100),
+], assets=[
+    image_asset("checker", CHECKER, "image/png", 16, 12),
+    image_asset("photo", PHOTO, "image/jpeg", 24, 16),
+    image_asset("badge", BADGE, "image/webp", 16, 16),
+])
+
+# `pr`: the 16 x 12 checker in 40 x 40 boxes: default (xMidYMid meet), xMinYMax slice, none
+# (stretched), xMaxYMin meet.
+fits = [None, "xMinYMax slice", "none", "xMaxYMin meet"]
+write("scene-image-fit", [
+    image_layer(i + 1, f"fit {i}", f"checker {i}", k=ks(p=(6 + 48 * (i % 2), 6 + 48 * (i // 2))))
+    for i in range(4)
+] + [solid_layer(5, "backdrop", "#bfbfbf", 100, 100)], assets=[
+    image_asset(f"checker {i}", CHECKER, "image/png", 40, 40, pr) for i, pr in enumerate(fits)
+])
+
+# Masks and mattes: the photo scaled 3x under a circle mask, and the badge scaled 2.5x under an
+# alpha matte of a star.
+write("scene-image-masked", [
+    image_layer(1, "masked", "photo", k=ks(p=(4, 4), s=(180, 300)), hasMask=True,
+                masksProperties=masks(mask("a", circle(12, 8, 7)))),
+    shape_layer(2, "star", [star((70, 70), 26, 12, 5), fill((1, 1, 1))], td=1),
+    image_layer(3, "matted", "badge", k=ks(p=(50, 50), s=(250, 250)), tt=1),
+    solid_layer(4, "backdrop", "#bfbfbf", 100, 100),
+], assets=[
+    image_asset("photo", PHOTO, "image/jpeg", 24, 16),
+    image_asset("badge", BADGE, "image/webp", 16, 16),
+])
+
 print("wrote fixtures to", os.path.normpath(OUT))

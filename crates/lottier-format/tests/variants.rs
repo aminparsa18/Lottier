@@ -63,6 +63,10 @@ fn every_fixture_loads_without_unexpected_warnings() {
     let mut n = 0;
     for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
+        // Only the Lottie files (tests/fixtures/images/ holds the image fixtures, M7.4).
+        if path.extension().is_none_or(|e| e != "json") {
+            continue;
+        }
         let bytes = std::fs::read(&path).unwrap();
         let comp = parse_json(&bytes, &LoadOptions::default())
             .unwrap_or_else(|e| panic!("{}: {e}", path.display()));

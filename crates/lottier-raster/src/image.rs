@@ -8,7 +8,7 @@
 //! clamped to its edge. The colour is multiplied by the fill's opacity and rounded to 8 bits
 //! once, then composited with the pixel's coverage as a solid colour is.
 
-use lottier_geom::{Affine, Point};
+use lottier_geom::{Affine, Point, Rect};
 
 use crate::math;
 use crate::paint::{Premul, unit};
@@ -64,6 +64,11 @@ pub struct ImagePaint<'a> {
     pub image: Image<'a>,
     /// From image space (pixels) to the surface.
     pub transform: Affine,
+    /// The part of the image that may be sampled, in image pixels; `None` for all of it.
+    /// Samples are clamped half a pixel inside it, as if the image were cropped to it first
+    /// (Skia's strict source rectangle: how Chrome draws an SVG `<image>` cut by a `slice`
+    /// fit, so that texels outside the visible part never blend in).
+    pub source: Option<Rect>,
 }
 
 /// An [`ImagePaint`] ready to sample: the inverse transform and the fill's opacity.
@@ -71,6 +76,8 @@ pub struct ImagePaint<'a> {
 pub(crate) struct Sampler<'a> {
     image: Image<'a>,
     inv: Affine,
+    /// Where sample points are clamped: `[x0, x1] x [y0, y1]` in image pixels.
+    clamp: Rect,
     opacity: f32,
     swap: bool,
 }
@@ -84,9 +91,27 @@ impl<'a> Sampler<'a> {
             return None;
         }
         let inv = paint.transform.invert()?;
+        let (w, h) = (paint.image.width as f32, paint.image.height as f32);
+        let src = paint.source.unwrap_or(Rect::new(0.0, 0.0, w, h));
+        if !(src.x0.is_finite() && src.y0.is_finite() && src.x1.is_finite() && src.y1.is_finite()) {
+            return None;
+        }
+        // Cut to the image, then half a pixel in (to the middle when less than a pixel wide).
+        let inset = |a: f32, b: f32, size: f32| {
+            let (a, b) = (a.max(0.0).min(size), b.max(0.0).min(size));
+            let (lo, hi) = (a.min(b) + 0.5, a.max(b) - 0.5);
+            if lo <= hi {
+                (lo, hi)
+            } else {
+                ((a + b) / 2.0, (a + b) / 2.0)
+            }
+        };
+        let (x0, x1) = inset(src.x0, src.x1, w);
+        let (y0, y1) = inset(src.y0, src.y1, h);
         inv.is_finite().then_some(Self {
             image: paint.image,
             inv,
+            clamp: Rect::new(x0, y0, x1, y1),
             opacity,
             swap,
         })
@@ -102,7 +127,10 @@ impl<'a> Sampler<'a> {
     /// The premultiplied colour at image point `p`, in the surface's channel order.
     #[inline]
     pub(crate) fn sample(&self, p: Point) -> Premul {
-        let (u, v) = (p.x - 0.5, p.y - 0.5);
+        // `max` then `min` rather than `clamp`, which panics on NaN bounds (they cannot be NaN
+        // here) and keeps a NaN point NaN (it samples as transparent).
+        let c = &self.clamp;
+        let (u, v) = (p.x.max(c.x0).min(c.x1) - 0.5, p.y.max(c.y0).min(c.y1) - 0.5);
         let (fu, fv) = (math::floor(u), math::floor(v));
         let (tx, ty) = (u - fu, v - fv);
         // `as` saturates (and maps NaN to 0); the block is clamped to the image below.
@@ -160,6 +188,7 @@ mod tests {
         let paint = ImagePaint {
             image,
             transform: Affine::IDENTITY,
+            source: None,
         };
         let s = Sampler::new(&paint, 1.0, false).unwrap();
         assert_eq!(s.sample(Point::new(0.5, 0.5)).0, [255, 0, 0, 255]);
@@ -177,7 +206,11 @@ mod tests {
     fn nothing_to_paint() {
         let px = [255; 4];
         let image = Image::new(&px, 1, 1).unwrap();
-        let paint = |transform| ImagePaint { image, transform };
+        let paint = |transform| ImagePaint {
+            image,
+            transform,
+            source: None,
+        };
         let singular = Affine::new(0.0, 0.0, 0.0, 0.0, 1.0, 1.0);
         assert!(Sampler::new(&paint(singular), 1.0, false).is_none());
         let nan = Affine::new(f32::NAN, 0.0, 0.0, 1.0, 0.0, 0.0);

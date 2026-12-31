@@ -179,17 +179,9 @@ fn entries(root: &Path, filters: &[String]) -> Result<Vec<Entry>, String> {
         (entry.width, entry.height) = fit(comp.width(), comp.height());
         entry.frames = frames(comp.in_point(), comp.out_point());
         let report = comp.feature_report();
-        let mut beyond: Vec<&'static str> = report.unsupported().map(Feature::name).collect();
-        // Images are M7: an image layer, or an image asset even if no layer draws it.
-        for f in [
-            Feature::ImageLayer,
-            Feature::EmbeddedImage,
-            Feature::ExternalImage,
-        ] {
-            if report.uses(f) && !beyond.contains(&f.name()) {
-                beyond.push(f.name());
-            }
-        }
+        // Embedded images are drawn since M7.4; external ones stay out (`unsupported`): the
+        // corpus does not hold their files.
+        let beyond: Vec<&'static str> = report.unsupported().map(Feature::name).collect();
         entry.scope = match exception {
             Some(e) if e.exclude => Scope::Excluded(e.reason.clone()),
             _ if !beyond.is_empty() => Scope::Beyond(beyond),

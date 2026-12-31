@@ -10,7 +10,7 @@
 mod common;
 
 use common::{Exact, polygon};
-use lottier_geom::{Affine, Path, Point};
+use lottier_geom::{Affine, Path, Point, Rect};
 use lottier_raster::{FillRule, Image, ImagePaint, Paint, PixelFormat, Rasterizer, Spans, Surface};
 
 const W: usize = 48;
@@ -53,21 +53,36 @@ fn invert(m: &Affine) -> [f64; 6] {
     ]
 }
 
-/// The paint's premultiplied colour at surface pixel (x, y), unrounded, in [0, 255].
+/// The paint's premultiplied colour at surface pixel (x, y), rounded as stored, in [0, 255].
+#[allow(clippy::too_many_arguments)]
 fn reference(
     px: &[u8],
     w: usize,
     h: usize,
     t: &Affine,
     opacity: f64,
+    source: [f64; 4],
     x: usize,
     y: usize,
 ) -> [f64; 4] {
     let i = invert(t);
     let (sx, sy) = (x as f64 + 0.5, y as f64 + 0.5);
+    // Clamped half a pixel inside the source rectangle (Skia's strict source rectangle), cut
+    // to the image first; one under a pixel wide is its middle.
+    let range = |a: f64, b: f64, size: f64| {
+        let (a, b) = (a.clamp(0.0, size), b.clamp(0.0, size));
+        let (lo, hi) = (a.min(b) + 0.5, a.max(b) - 0.5);
+        if lo <= hi {
+            (lo, hi)
+        } else {
+            ((a + b) / 2.0, (a + b) / 2.0)
+        }
+    };
+    let (x0, x1) = range(source[0], source[2], w as f64);
+    let (y0, y1) = range(source[1], source[3], h as f64);
     let (u, v) = (
-        i[0] * sx + i[2] * sy + i[4] - 0.5,
-        i[1] * sx + i[3] * sy + i[5] - 0.5,
+        (i[0] * sx + i[2] * sy + i[4]).clamp(x0, x1) - 0.5,
+        (i[1] * sx + i[3] * sy + i[5]).clamp(y0, y1) - 0.5,
     );
     let (fu, fv) = (u.floor(), v.floor());
     let (tx, ty) = (u - fu, v - fv);
@@ -104,6 +119,8 @@ struct Case {
     /// clamp shows).
     own_rect: bool,
     format: PixelFormat,
+    /// The part of the image that may be sampled, `[x0, y0, x1, y1]`; `None` for all of it.
+    source: Option<[f32; 4]>,
 }
 
 /// The largest channel error over the surface.
@@ -113,7 +130,12 @@ fn error(case: &Case) -> u32 {
     let paint = Paint::Image(ImagePaint {
         image,
         transform: case.transform,
+        source: case.source.map(|[a, b, c, d]| Rect::new(a, b, c, d)),
     });
+    let source = case
+        .source
+        .unwrap_or([0.0, 0.0, case.w as f32, case.h as f32])
+        .map(f64::from);
     let (path, path_transform): (Path, Affine) = if case.own_rect {
         let (w, h) = (case.w as f32, case.h as f32);
         (
@@ -162,6 +184,7 @@ fn error(case: &Case) -> u32 {
                 case.h,
                 &case.transform,
                 case.opacity as f64,
+                source,
                 x,
                 y,
             );
@@ -189,6 +212,7 @@ fn case(w: usize, h: usize, transform: Affine) -> Case {
         opacity: 1.0,
         own_rect: true,
         format: PixelFormat::Rgba8Premul,
+        source: None,
     }
 }
 
@@ -259,6 +283,26 @@ fn opacity_formats_and_edges() {
 }
 
 #[test]
+fn source_rectangles() {
+    // Part of the image, scaled up, over the whole surface: samples stay inside the part,
+    // whole or fractional, and a part under a pixel wide samples its middle.
+    let t = Affine::scale(4.0, 4.0).then(Affine::translate(3.0, 2.5));
+    for source in [
+        [2.0, 1.0, 6.0, 4.0],
+        [1.25, 0.5, 5.75, 3.4],
+        [3.2, 2.0, 3.6, 2.9],
+        [-4.0, -2.0, 30.0, 30.0],
+        [6.0, 4.0, 2.0, 1.0],
+    ] {
+        error(&Case {
+            own_rect: false,
+            source: Some(source),
+            ..case(8, 6, t)
+        });
+    }
+}
+
+#[test]
 fn degenerate_paints_draw_nothing() {
     let px = pixels(2, 2);
     let image = Image::new(&px, 2, 2).unwrap();
@@ -283,6 +327,7 @@ fn degenerate_paints_draw_nothing() {
             &Paint::Image(ImagePaint {
                 image,
                 transform: t,
+                source: None,
             }),
             1.0,
         );

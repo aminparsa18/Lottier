@@ -132,3 +132,19 @@ reason = "layers without `st` (default 0 in the spec): lottie-web gets NaN and h
 path = "lottie-ios/Tests/Samples/Issues/pr_1699.json"
 exclude = true
 reason = "a broken parent link: lottie-web drops the whole chain, Lottier only the broken link (D37)"
+
+# Image layers (planning.md M7.4). The spec's structural sample has no picture: its data URL holds
+# `/InvalidImageBits`. Chrome refuses it (`net::ERR_INVALID_URL`, recorded as a lottie-web error,
+# D35) and Lottier draws nothing with a `BadImage` warning.
+[[file]]
+path = "lottie-spec/tests/animations/valid/embedded-image.json"
+exclude = true
+reason = "the image data is not an image (/InvalidImageBits): Chrome errors, Lottier warns; nothing to compare (D35)"
+
+# A 2D layer rotated by `rz` without `rx`: lottie-web reads `rz` only on 3D transforms (with `rx`,
+# TransformProperty.js) and does not turn it; Lottier takes `rz` when `r` is missing, as
+# lottie-ios does since the pull request this file comes from (planning.md D23, D46).
+[[file]]
+path = "lottie-ios/Tests/Samples/Issues/pr_1930_rz.json"
+exclude = true
+reason = "rz on a 2D layer: lottie-web ignores it, Lottier and lottie-ios rotate (D46)"

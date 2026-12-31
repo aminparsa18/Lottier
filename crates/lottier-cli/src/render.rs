@@ -3,7 +3,7 @@
 use std::io::BufWriter;
 use std::process::ExitCode;
 
-use lottier::{Composition, PixelFormat, Player, Surface};
+use lottier::{Composition, LoadOptions, PixelFormat, Player, Surface};
 
 /// What `render` was asked to do.
 #[derive(Debug, PartialEq)]
@@ -105,7 +105,10 @@ pub(crate) fn run(args: &[String], usage: &str) -> ExitCode {
 fn render(args: &Args) -> Result<(), String> {
     let file = &args.file;
     let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
-    let comp = Composition::from_slice(&bytes).map_err(|e| format!("{file}: {e}"))?;
+    let comp = Composition::from_slice_with_images(&bytes, &LoadOptions::default(), |u, p| {
+        beside(file, u, p)
+    })
+    .map_err(|e| format!("{file}: {e}"))?;
     let (w, h) = args.size.unwrap_or((comp.width(), comp.height()));
     if w == 0 || h == 0 {
         return Err(format!(
@@ -125,6 +128,26 @@ fn render(args: &Args) -> Result<(), String> {
         .map_err(|e| format!("{file}: {e}"))?;
     to_straight(&mut px, args.background);
     write_png(&args.output, w, h, &px).map_err(|e| format!("{}: {e}", args.output))
+}
+
+/// The bytes of an external image (`u` a directory, `p` a file name) next to the animation
+/// `file`: inside its directory only, so a file cannot make the CLI read elsewhere.
+pub(crate) fn beside(file: &str, u: &str, p: &str) -> Option<Vec<u8>> {
+    let base = std::path::Path::new(file).parent()?;
+    let base = if base.as_os_str().is_empty() {
+        std::path::Path::new(".")
+    } else {
+        base
+    };
+    let base = base.canonicalize().ok()?;
+    let path = base
+        .join(u.trim_start_matches('/'))
+        .join(p.trim_start_matches('/'));
+    let path = path.canonicalize().ok()?;
+    if !path.starts_with(&base) {
+        return None;
+    }
+    std::fs::read(path).ok()
 }
 
 /// Turns premultiplied RGBA into straight RGBA in place, first composited over `background`

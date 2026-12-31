@@ -25,7 +25,7 @@ use alloc::vec::Vec;
 
 use lottier_format::model::{BlendMode, FillRule, Layer, MatteMode};
 use lottier_format::{Composition, LoadOptions};
-use lottier_geom::{Affine, Point};
+use lottier_geom::{Affine, Point, Rect};
 
 use display::{Command, DisplayList, Paint};
 pub(crate) use program::Program;
@@ -220,6 +220,19 @@ fn draw_layer(
             width,
             height,
         } => solid(color, width, height, inst.matrix, list),
+        NodeKind::Image {
+            asset,
+            rect,
+            placement,
+            source,
+        } => {
+            let paint = Paint::Image {
+                asset,
+                placement,
+                source,
+            };
+            rect_fill(rect, inst.matrix, paint, list);
+        }
         NodeKind::Precomp {
             comp,
             width,
@@ -310,18 +323,25 @@ fn solid(
     if width.is_nan() || height.is_nan() || width <= 0.0 || height <= 0.0 {
         return;
     }
+    let rect = Rect::new(0.0, 0.0, width, height);
+    rect_fill(rect, matrix, Paint::Solid(color8(color)), list);
+}
+
+/// A fill of `rect`: a solid layer's `rect` element, or the part of an image layer's
+/// `<image>` box its picture covers.
+fn rect_fill(rect: Rect, matrix: Affine, paint: Paint, list: &mut DisplayList) {
     let mut path = list.take_path();
-    path.move_to(Point::new(0.0, 0.0));
-    path.line_to(Point::new(width, 0.0));
-    path.line_to(Point::new(width, height));
-    path.line_to(Point::new(0.0, height));
+    path.move_to(Point::new(rect.x0, rect.y0));
+    path.line_to(Point::new(rect.x1, rect.y0));
+    path.line_to(Point::new(rect.x1, rect.y1));
+    path.line_to(Point::new(rect.x0, rect.y1));
     path.close();
     let path = list.push_path(path);
     list.commands.push(Command::Fill {
         path,
         transform: matrix,
         rule: FillRule::NonZero,
-        paint: Paint::Solid(color8(color)),
+        paint,
         opacity: 1.0,
     });
 }

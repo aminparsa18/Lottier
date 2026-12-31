@@ -53,6 +53,7 @@ impl Read for RawAsset {
                 "p" => f.file = borrowed_string(r)?,
                 // `e` (embedded) is not trusted: only a `data:` URL counts as embedded.
                 "t" => f.ty = read(cx, r)?,
+                "pr" => f.fit = read(cx, r)?,
                 _ => r.skip()?,
             }
             Ok(())
@@ -73,6 +74,7 @@ struct AssetFields<'a> {
     dir: Option<String>,
     file: Option<Cow<'a, str>>,
     ty: Option<String>,
+    fit: Option<String>,
 }
 
 fn build(cx: &mut Ctx, f: AssetFields<'_>) -> RawAsset {
@@ -86,6 +88,7 @@ fn build(cx: &mut Ctx, f: AssetFields<'_>) -> RawAsset {
         dir,
         file,
         ty,
+        fit,
     } = f;
     let kind = if let Some(layers) = layers {
         AssetKind::Precomp { layers, frame_rate }
@@ -127,6 +130,7 @@ fn build(cx: &mut Ctx, f: AssetFields<'_>) -> RawAsset {
                 width: w.unwrap_or(0.0),
                 height: h.unwrap_or(0.0),
                 source,
+                fit,
             }
         }
     };
