@@ -172,6 +172,7 @@ impl FeatureSet {
         self.0 & (1u128 << (f as u8)) != 0
     }
 
+    #[cfg(feature = "dotlottie")]
     pub(crate) fn remove(&mut self, f: Feature) {
         self.0 &= !(1u128 << (f as u8));
     }

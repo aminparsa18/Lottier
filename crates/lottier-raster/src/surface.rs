@@ -4,6 +4,7 @@ use core::fmt;
 
 use crate::composite;
 use crate::gradient::Shader;
+use crate::image::Sampler;
 use crate::paint::{Color, Paint, Premul};
 use crate::rasterizer::MAX_DIMENSION;
 use crate::spans::Spans;
@@ -226,6 +227,18 @@ impl Pixels<'_> {
             }
             Paint::LinearGradient(ref g) => (Shader::linear(g), g.table),
             Paint::RadialGradient(ref g) => (Shader::radial(g), g.table),
+            Paint::Image(ref image) => {
+                let swap = self.format == PixelFormat::Bgra8Premul;
+                let Some(sampler) = Sampler::new(image, opacity, swap) else {
+                    return;
+                };
+                for (y, row_spans) in spans.rows() {
+                    if let Some(row) = self.row_mut(y) {
+                        composite::fill_image_row(row, x0, row_spans, y, &sampler);
+                    }
+                }
+                return;
+            }
         };
         let Some(shader) = shader else {
             return;

@@ -6,7 +6,8 @@
 //! caller's pixel buffer (premultiplied RGBA8 or BGRA8, [`PixelFormat`]) and paints spans into
 //! it with a [`Paint`], source-over, each result rounded once from the exact value (R2): a solid
 //! colour, or a [`LinearGradient`] or [`RadialGradient`] (with a highlight) whose colours come
-//! from a [`ColorTable`] (R3).
+//! from a [`ColorTable`] (R3), or an [`Image`] through an [`ImagePaint`], sampled bilinearly
+//! (M7.3).
 //!
 //! [`Spans::combine`] applies a mask to coverage with a [`MaskOp`] (add, subtract, intersect,
 //! lighten, darken, difference; opacity; inverted), keeping it sparse; alpha track mattes are
@@ -34,6 +35,7 @@ extern crate std;
 mod canvas;
 mod composite;
 mod gradient;
+mod image;
 mod mask;
 mod math;
 mod paint;
@@ -48,6 +50,7 @@ pub use composite::BlendMode;
 pub use gradient::{
     ColorStop, ColorTable, LinearGradient, OpacityStop, RadialGradient, TABLE_SIZE,
 };
+pub use image::{Image, ImagePaint};
 pub use mask::{MaskMode, MaskOp};
 pub use paint::{Color, Paint};
 pub use rasterizer::{BAND, DEFAULT_TOLERANCE, FillRule, MAX_DIMENSION, Rasterizer};

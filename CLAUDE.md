@@ -62,7 +62,8 @@ crates/lottier-raster   rasterizer (M3 done; R1-R7 in planning.md): coverage ras
                         signed area and cover per cell, bands of 16 rows, clipping in f64) into
                         sparse Spans (src/spans.rs); Surface (src/surface.rs: caller's RGBA8/BGRA8
                         premul buffer), Color/Paint (src/paint.rs), gradients with a 256-entry
-                        ColorTable (src/gradient.rs; D18: lottie-web's SVG rules), source-over
+                        ColorTable (src/gradient.rs; D18: lottie-web's SVG rules), image paint
+                        (src/image.rs: bilinear, edges clamped; D44), source-over
                         loops rounded once (src/composite.rs), Spans::combine mask operations
                         (src/mask.rs; D19), Canvas with offscreen layers, blend modes and
                         track mattes (src/canvas.rs; D20); math.rs shim (std or libm); unsafe only in
