@@ -7,7 +7,7 @@ scratch in Rust. It reads `.json` files, Telegram `.tgs` stickers and dotLottie 
 archives, and renders any frame into a pixel buffer you provide. It is faster than rlottie,
 safe on untrusted input, free of global state, and usable from Rust, C and JavaScript.
 
-**Status: preparing the first release, 0.1.0.** Of 352 public animations in its test corpus,
+**Status: first release, 0.1.0.** Of 352 public animations in its test corpus,
 Lottier renders 330 (93.8%) within a small perceptual difference of lottie-web, the reference
 renderer. It draws shape, solid, image and precomposition layers, gradients, dashes, trim paths,
 repeaters, round corners, masks, track mattes and PNG, JPEG and WebP images. Text layers,
@@ -15,7 +15,7 @@ effects and expressions are not drawn yet; Lottier tells you when a file uses th
 
 ## Use it
 
-Rust (`lottier` on crates.io once released):
+Rust ([`lottier`](https://crates.io/crates/lottier) on crates.io):
 
 ```rust
 use lottier::{Composition, PixelFormat, Player, Surface};
@@ -77,6 +77,8 @@ Rendering, one thread, 512 px, the 271 corpus files all three renderers draw
 Per file, Lottier takes 0.88 of rlottie's time at the median (0.57 in total), and no feature
 group is slower. tlottie is faster on the files it draws: it reads only shapes, and copies a
 kept frame when nothing in a file is animated.
+
+![Render time of Lottier, rlottie and tlottie: totals, per-file ratios and each feature group](docs/images/render-m6.svg)
 
 Parsing, 500 files: Lottier takes 2.5x less time than rlottie in total and 1.8x less than
 tlottie, with 2.1x and 4.2x fewer heap allocations.
