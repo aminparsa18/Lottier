@@ -155,6 +155,8 @@ crates/lottier-wasm     wasm-bindgen bindings (M8.4, D54): src/lib.rs (LoadOptio
 examples/web/           demo page (index.html, demo.js); `cargo xtask wasm --serve`
 examples/c/             render.c: one frame to PPM through the C API, with an image callback;
                         README.md has the build lines CI uses (Linux, ASan, MSVC)
+docs/guide.md           the user guide (Rust, CLI, C, JavaScript); its Rust examples run as doc tests
+                        of `lottier` (lib.rs GuideExamples)
 docs/benchmarks.md      parse speed and memory comparison with rlottie and tlottie (method, machine, numbers)
 docs/adr/               architecture decision records
 ```
@@ -165,7 +167,6 @@ holds only its crate's directory.
 Planned:
 ```
 crates/lottier-scene    load-time compile + per-frame evaluation -> backend-neutral display list
-docs/                   guide
 ```
 
 ## Commands
