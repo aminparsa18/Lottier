@@ -107,7 +107,8 @@ crates/lottier          public facade: Composition, Player (render returns a dir
                         examples/render_loop.rs (files or a render-list.txt in a loop: profiling
                         with `--sample`, allocation counts with `--allocs`; planning-render.md §3);
                         src/math.rs (float functions: std or libm, D28)
-xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compare (parse speed
+xtask/                  `cargo xtask corpus [--check] [--offline]`; wasm (src/wasm.rs: npm package,
+                        Node check, demo server); bench-compare (parse speed
                         and memory, or render speed with --render; src/bench.rs) with a live dashboard (src/live.rs), statistics
                         (src/stats.rs) and an SVG summary card (src/svg.rs); golden (src/golden.rs:
                         manifest tests/golden/manifest.toml, refs tests/golden/refs/, HTML report in
@@ -145,6 +146,13 @@ crates/lottier-capi     C API (M8.3; D51-D53, ADR 0011): library `lottier` (libl
                         NULL and bad arguments included, comparing pixels with the facade (run
                         under Miri too). cdylib + staticlib only: an rlib would collide with the
                         facade's liblottier.rlib, so tests are unit tests. Not on crates.io
+crates/lottier-wasm     wasm-bindgen bindings (M8.4, D54): src/lib.rs (LoadOptions, externalImages,
+                        ImageSet, Composition, DotLottie, Player rendering into its own buffer,
+                        straight or premultiplied), js/lottier.js + lottier.d.ts (the ESM wrapper:
+                        loadAnimation fetches external images first), tests/node.mjs (run by
+                        `cargo xtask wasm --test`: Node pixels = native pixels). npm `lottier`,
+                        not on crates.io
+examples/web/           demo page (index.html, demo.js); `cargo xtask wasm --serve`
 examples/c/             render.c: one frame to PPM through the C API, with an image callback;
                         README.md has the build lines CI uses (Linux, ASan, MSVC)
 docs/benchmarks.md      parse speed and memory comparison with rlottie and tlottie (method, machine, numbers)
@@ -157,7 +165,6 @@ holds only its crate's directory.
 Planned:
 ```
 crates/lottier-scene    load-time compile + per-frame evaluation -> backend-neutral display list
-crates/lottier-wasm     wasm-bindgen bindings
 docs/                   guide
 ```
 
@@ -182,6 +189,9 @@ cbindgen --config crates/lottier-capi/cbindgen.toml --crate lottier-capi \
   --output crates/lottier-capi/include/lottier.h   # after a C API change (cbindgen 0.29.4, D52)
 MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri test -p lottier-capi   # ~7 min
 cargo build -p lottier-capi --release      # then examples/c/README.md builds the C example
+cargo xtask wasm [--test] [--no-images]    # npm package into out/wasm/npm/; --test: Node vs native
+                                           # (needs wasm-bindgen-cli at Cargo.lock's version, Node)
+cargo xtask wasm --serve [port]            # demo page at http://127.0.0.1:8080/
 cargo build --target wasm32-unknown-unknown --no-default-features \
   -p lottier-geom -p lottier-format -p lottier-raster -p lottier   # proves the no_std build
 cd fuzz && cargo +nightly fuzz run parse corpus/parse ../tests/fixtures seeds   # or parse_json, container, render

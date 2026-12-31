@@ -1,0 +1,29 @@
+[package]
+name = "lottier-wasm"
+description = "WebAssembly bindings for Lottier, a Lottie animation renderer (the npm package `lottier`)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+# Shipped as the npm package `lottier`, built by `cargo xtask wasm` (D54), not on crates.io.
+publish = false
+
+[lib]
+# `rlib` for the native unit tests.
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = ["images"]
+# PNG, JPEG and WebP image layers (1.30 MB module with them, 705 KB without; planning.md M8).
+images = ["lottier/images"]
+
+[dependencies]
+lottier = { path = "../lottier", version = "0.0.0", default-features = false, features = ["std", "gzip", "dotlottie"] }
+# JS bindings (MIT OR Apache-2.0; D54). `wasm-bindgen-cli` must be this exact version:
+# `cargo xtask wasm` checks it.
+wasm-bindgen = "=0.2.132"
+
+[lints]
+workspace = true

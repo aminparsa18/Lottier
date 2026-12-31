@@ -159,7 +159,7 @@ flowchart BT
     facade[lottier]
     cli[lottier-cli]
     capi[lottier-capi]
-    wasm[lottier-wasm]:::planned
+    wasm[lottier-wasm]
     xtask[xtask]
 
     facade --> geom
@@ -172,7 +172,7 @@ flowchart BT
     cli --> format
     cli --> facade
     capi --> facade
-    wasm -.-> facade
+    wasm --> facade
     xtask --> format
 
     classDef planned stroke-dasharray: 5 5
@@ -2510,8 +2510,8 @@ Found while planning (2026-12-31):
     runs in 90 s clean; in CI's fuzz matrix, with a seed. It goes through the facade, not the
     C API, which has no `rlib` to link; a first version through the C API ran 81 617 runs
     clean, `release` always given back exactly what `resolve` gave.
-- **M8.4. WebAssembly package** (`crates/lottier-wasm`, npm package `lottier`, D54). wasm-bindgen
-  classes `Composition` (from bytes; external images from a map the JS wrapper fills: it asks
+- **M8.4. WebAssembly package** ✅ Done (`crates/lottier-wasm`, npm package `lottier`, D54).
+  wasm-bindgen classes `Composition` (from bytes; external images from a map the JS wrapper fills: it asks
   which images a file names, fetches them, then loads; dotLottie animations listed and picked
   by id) and `Player` (render a frame at a size; pixels as a view over the module's memory,
   ready for `ImageData`). A small ESM wrapper and TypeScript types. Built by
@@ -2520,6 +2520,44 @@ Found while planning (2026-12-31):
   native facade's pixels. `examples/web/`: a demo page (file picker or drop, play and pause,
   frame slider, size, feature report), built in CI, served by `cargo xtask wasm --serve`.
   Module size recorded per feature set.
+  Landed:
+  - `crates/lottier-wasm` (wasm-bindgen 0.2.132, pinned with `=`; no `js-sys`;
+    `#![forbid(unsafe_code)]`): `LoadOptions` (limits by camel-case name, whole numbers
+    only), `externalImages(bytes, options)` (the external images a file names, each once),
+    `ImageSet`, `Composition` (`load(bytes, images, options)`; size, frames, markers,
+    unsupported features, warnings), `DotLottie` (ids, initial id, `load(id)`), `Player`
+    (`render(frame, w, h, straight)` into a buffer it keeps, returning the dirty rectangle;
+    `pixelsPtr`/`pixelsLen` for a view of the module's memory). `ImageData` wants straight
+    alpha, so `render` can unpremultiply in place (rounded to nearest; a change of mode, like
+    one of size, makes the whole buffer dirty). Options and images are taken by reference:
+    wasm-bindgen 0.2.132 has no optional references, and by value it would consume the JS
+    object, so the wrapper passes defaults. Feature `images` (default) passes through.
+  - `js/lottier.js` (ESM) and `js/lottier.d.ts`: `init`/`initSync`, `loadAnimation(bytes,
+    { resolveImage, limits })` (lists external images, awaits `resolveImage` for each,
+    loads), `openDotLottie`, `Animation` (`render` gives a view and the dirty rectangle,
+    `renderImageData` an `ImageData`), `free()` on everything held.
+  - `cargo xtask wasm [--no-images] [--test] [--serve [port]]` (`xtask/src/wasm.rs`): checks
+    `wasm-bindgen --version` against `Cargo.lock`, builds, runs `wasm-bindgen --target web`,
+    writes `out/wasm/npm/` (`package.json` written out in order: `exports` lists `types`
+    first; `npm pack --dry-run`: 9 files, 501 kB). `--test` runs `tests/node.mjs`: 12
+    fixtures (shapes, gradients, masks, mattes, precompositions, images embedded and external,
+    a `.tgs`, a `.lottie`) give the same pixel hash and dirty rectangles under Node as natively
+    (one frame off fails it), plus checks of limits, errors, markers, unsupported features,
+    external images through `resolveImage`, straight alpha and dotLottie. `--serve` serves the
+    demo with the package and four fixtures (`application/wasm`, no `..`).
+  - Module sizes (release, LTO, no `wasm-opt`), with bindings: **1.41 MB (490 KB deflated)**
+    with images, **779 KB (265 KB)** without.
+  - `examples/web/` (`index.html`, `demo.js`): pick or drop a file (with its images, matched
+    by name), samples, an animation picker for dotLottie archives, play and pause, frame
+    slider, size, details, markers, unsupported features, warnings, render time, and the
+    dirty rectangle: only that part is put each frame, optionally outlined. Checked in
+    Chromium (Playwright): images, shapes, a `.tgs` and both animations of a `.lottie`, no
+    console errors.
+  - CI: `wasm-package` (Node 22, `wasm-bindgen-cli` cached at the locked version, `cargo xtask
+    wasm --test`, the no-images build, the demo's syntax; the package as an artifact); MSRV
+    covers the crate. Native unit tests: every limit name its own field, whole-number values,
+    unpremultiplying.
+
 - **M8.5. Guide.** `docs/guide.md`: loading (formats, `LoadOptions` and what each limit
   stops, untrusted input), the feature report and warnings, `Composition` and `Player`
   (sharing, threads, no allocation per frame), surfaces and pixel formats, images (formats,
