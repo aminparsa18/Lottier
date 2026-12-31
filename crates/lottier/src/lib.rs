@@ -70,6 +70,13 @@ use images::Images;
 use scene::display::DisplayList;
 use scene::{Program, Scratch, Viewport};
 
+/// The examples of `docs/guide.md`, run as doc tests (planning.md M8.5). Only under
+/// `cfg(doctest)`, since the guide is not part of the package, and with the default features,
+/// which the guide uses.
+#[cfg(all(doctest, feature = "std", feature = "dotlottie", feature = "images"))]
+#[doc = include_str!("../../../docs/guide.md")]
+pub struct GuideExamples;
+
 /// Everything that can go wrong. Nothing in Lottier panics on bad input.
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]

@@ -2558,12 +2558,34 @@ Found while planning (2026-12-31):
     covers the crate. Native unit tests: every limit name its own field, whole-number values,
     unpremultiplying.
 
-- **M8.5. Guide.** `docs/guide.md`: loading (formats, `LoadOptions` and what each limit
+- **M8.5. Guide.** ✅ Done. `docs/guide.md`: loading (formats, `LoadOptions` and what each limit
   stops, untrusted input), the feature report and warnings, `Composition` and `Player`
   (sharing, threads, no allocation per frame), surfaces and pixel formats, images (formats,
   external images, the pixel limit), dotLottie, markers, the CLI, the C API and the wasm
   package, with examples that are tested (doc tests or CI builds). README rewritten for the
   state at 0.1.0 (what renders, corpus pass rate, speed against rlottie and tlottie).
+  Landed:
+  - `docs/guide.md`, for people embedding Lottier: what it draws and what it reports instead
+    (a table), the first frame, loading and errors, limits for untrusted files (every
+    `LoadOptions` field with its default), the feature report, compositions, players and
+    threads, surfaces and pixel formats, playing in real time with the dirty rectangle,
+    dotLottie archives, images and the external-image callback, `no_std`, the command line,
+    the C API and the WebAssembly package.
+  - Its 9 Rust examples run as doc tests of `lottier` (`GuideExamples`, under
+    `cfg(doctest)` with the default features, so neither the package nor builds without them
+    read the guide), against real fixtures through hidden lines. They found one mistake in the
+    guide's first draft: `LoadOptions` is `#[non_exhaustive]`, so callers set fields on
+    `LoadOptions::default()` rather than using `..LoadOptions::default()`; the guide says so.
+    Its C and JavaScript snippets mirror `examples/c` and `examples/web` (built in CI) and were
+    checked here with `cc -fsyntax-only` against `lottier.h` and `node --check`.
+  - README rewritten for 0.1.0: what renders (330 of 352, 93.8%), Rust, C, JavaScript and
+    command-line examples, render speed (docs/benchmarks.md's M6 table) and parse speed,
+    safety, the crates. Its Rust example compiles; its C and JS snippets pass the same checks.
+    The render comparison's `summary.svg` is not used: its title and footer say "parse"
+    (`xtask/src/svg.rs` was written for the parse comparison), and its "median file" row is
+    the file with the median Lottier time, not the median ratio, which reads against the
+    summary.
+
 - **M8.6. Release 0.1.0.** Release process per D55: version 0.1.0 on the published crates,
   `CHANGELOG.md`'s "Unreleased" becomes 0.1.0, a `docs/release.md` checklist, CI jobs from
   M8.2-M8.4 green, `cargo publish --dry-run` for each crate in order (geom, format, raster,
