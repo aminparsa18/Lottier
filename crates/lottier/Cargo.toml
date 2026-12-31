@@ -7,10 +7,12 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["std", "gzip"]
+default = ["std", "gzip", "dotlottie"]
 std = ["lottier-geom/std", "lottier-format/std", "lottier-raster/std"]
 # Telegram `.tgs` stickers (planning.md D38).
 gzip = ["lottier-format/gzip"]
+# dotLottie archives (planning.md D38).
+dotlottie = ["lottier-format/dotlottie"]
 
 [dependencies]
 lottier-geom.workspace = true

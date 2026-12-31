@@ -42,8 +42,9 @@ crates/lottier-format   data model (src/model/), JSON parser (src/parse/: a hand
                         reader in reader.rs, one `Read` impl per object, a Ctx with arenas, limit
                         counters and the JSON path), validation (src/validate.rs), FeatureReport,
                         LoadOptions limits, Error; containers (src/container/: detection, gzip for
-                        .tgs over miniz_oxide, CRC-32; D38, D42). tests/: variants, limits, malformed (rlottie
-                        crash fixes), dos (tlottie cases), reader, containers; every one checks error offsets
+                        .tgs over miniz_oxide, zip + DotLottie with its manifest (parse/manifest.rs),
+                        CRC-32; D38, D42, D43). tests/: variants, limits, malformed (rlottie
+                        crash fixes), dos (tlottie cases), reader, containers, dotlottie; every one checks error offsets
                         (tests/common, feature `test-support`); benches/parse.rs
 crates/lottier-cli      `lottier info <file> [--json]` (lottier-format) and `lottier render` (src/render.rs:
                         facade + png, D21; tests/render.rs compares the PNG with the facade) (binary
@@ -121,7 +122,8 @@ tests/golden/           manifest.toml (cases, thresholds), refs/ (lottie-web PNG
 corpus/manifest.toml    public animations pinned by commit + SHA-256; corpus/files/ committed (spec
                         samples), everything else downloaded into corpus/cache/ (gitignored)
 fuzz/                   cargo-fuzz targets parse (raw bytes, or a generated Lottie document when the
-                        first byte is >= 0x80: src/lottie_gen.rs), parse_json, and render (parse,
+                        first byte is >= 0x80: src/lottie_gen.rs), parse_json, container (.tgs and
+                        .lottie around generated documents, sometimes damaged: src/container_gen.rs), and render (parse,
                         then five frames at 40x32: valid premultiplied pixels, a frame rendered again
                         gives the same bytes; src/lib.rs render_and_check) (own workspace, nightly);
                         seeds in fuzz/seeds; CI runs each for 60 s
@@ -153,7 +155,7 @@ cargo fmt --all
 cargo deny check                           # licences, advisories, sources (deny.toml)
 cargo build --target wasm32-unknown-unknown --no-default-features \
   -p lottier-geom -p lottier-format -p lottier-raster -p lottier   # proves the no_std build
-cd fuzz && cargo +nightly fuzz run parse corpus/parse ../tests/fixtures seeds   # or parse_json, render
+cd fuzz && cargo +nightly fuzz run parse corpus/parse ../tests/fixtures seeds   # or parse_json, container, render
 cargo xtask corpus                         # download + verify the corpus into corpus/cache/
 cargo xtask corpus --check                 # ...then parse every file: loads / rejections
 cargo bench -p lottier-format --bench parse  # divan parse speed (corpus needs the cache)

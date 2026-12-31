@@ -69,7 +69,17 @@ fn info(args: &[String]) -> ExitCode {
     };
     match lottier_format::parse(&bytes, &LoadOptions::default()) {
         Ok(comp) => {
-            let summary = Summary::new(&comp);
+            let mut summary = Summary::new(&comp);
+            // A dotLottie archive: every animation in it, the one shown first marked.
+            if let Ok(archive) = lottier_format::DotLottie::read(&bytes, &LoadOptions::default()) {
+                summary.initial = Some(archive.initial_id().to_owned());
+                summary.animations = archive
+                    .manifest()
+                    .animations
+                    .iter()
+                    .map(|a| a.id.clone())
+                    .collect();
+            }
             if json_out {
                 println!("{}", summary.to_json(&file, &comp));
             } else {
@@ -95,6 +105,9 @@ struct Summary {
     embedded_images: usize,
     external_images: usize,
     other_assets: usize,
+    /// The animations of a dotLottie archive, and the one `parse` reads.
+    animations: Vec<String>,
+    initial: Option<String>,
 }
 
 impl Summary {
@@ -134,6 +147,8 @@ impl Summary {
             embedded_images,
             external_images,
             other_assets,
+            animations: Vec::new(),
+            initial: None,
         }
     }
 
@@ -158,6 +173,20 @@ impl Summary {
                 .unwrap_or_default()
         );
         println!("  container:    {}", comp.container.name());
+        if let Some(initial) = &self.initial {
+            let ids: Vec<String> = self
+                .animations
+                .iter()
+                .map(|id| {
+                    if id == initial {
+                        format!("{id} (shown)")
+                    } else {
+                        id.clone()
+                    }
+                })
+                .collect();
+            println!("  animations:   {}", ids.join(", "));
+        }
         println!("  size:         {} x {}", comp.width, comp.height);
         println!("  frame rate:   {} fps", comp.frame_rate);
         println!(
@@ -215,6 +244,8 @@ impl Summary {
             "generator": comp.metadata.generator,
             "container": comp.container.name(),
             "tgs": comp.tgs,
+            "animations": self.animations,
+            "initial_animation": self.initial,
             "width": comp.width,
             "height": comp.height,
             "frame_rate": comp.frame_rate,

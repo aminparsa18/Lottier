@@ -1,12 +1,16 @@
-//! Containers around Lottie JSON: gzip (`.tgs`) and, from M7.2, zip (dotLottie). Our own readers
-//! over `miniz_oxide`, so they work without std (planning.md D38).
+//! Containers around Lottie JSON: gzip (`.tgs`) and zip (dotLottie). Our own readers over
+//! `miniz_oxide`, so they work without std (planning.md D38).
 
-#[cfg(feature = "gzip")]
+#[cfg(any(feature = "gzip", feature = "dotlottie"))]
 mod crc32;
+#[cfg(feature = "dotlottie")]
+pub(crate) mod dotlottie;
 #[cfg(feature = "gzip")]
 mod gzip;
-#[cfg(feature = "gzip")]
+#[cfg(any(feature = "gzip", feature = "dotlottie"))]
 mod inflate;
+#[cfg(feature = "dotlottie")]
+mod zip;
 
 use alloc::string::String;
 
@@ -40,11 +44,22 @@ pub(crate) fn parse(input: &[u8], options: &LoadOptions) -> Result<Composition, 
     match detect(input) {
         Container::Json => crate::parse::parse_unbounded(input, options),
         Container::Gzip => parse_gzip(input, options),
-        Container::DotLottie => Err(Error::Container {
-            offset: 0,
-            message: String::from("dotLottie archives are not read yet (milestone M7.2)"),
-        }),
+        Container::DotLottie => parse_dotlottie(input, options),
     }
+}
+
+#[cfg(not(feature = "dotlottie"))]
+fn parse_dotlottie(_input: &[u8], _options: &LoadOptions) -> Result<Composition, Error> {
+    Err(Error::Container {
+        offset: 0,
+        message: String::from("dotLottie support is not built in (feature `dotlottie`)"),
+    })
+}
+
+/// The archive's initial animation.
+#[cfg(feature = "dotlottie")]
+fn parse_dotlottie(input: &[u8], options: &LoadOptions) -> Result<Composition, Error> {
+    dotlottie::DotLottie::read(input, options)?.initial()
 }
 
 #[cfg(not(feature = "gzip"))]

@@ -126,6 +126,7 @@ dependencies = [
  "libfuzzer-sys",
  "lottier",
  "lottier-format",
+ "miniz_oxide",
  "serde_json",
 ]
 

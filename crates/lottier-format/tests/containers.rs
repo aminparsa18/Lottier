@@ -263,6 +263,6 @@ fn errors_inside_carry_json_offsets() {
 }
 
 #[test]
-fn zip_is_not_read_yet() {
-    expect_damaged(b"PK\x03\x04rest", 0, "dotLottie");
+fn zip_is_not_gzip() {
+    expect_damaged(b"PK\x03\x04rest", 8, "end of central directory");
 }

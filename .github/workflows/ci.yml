@@ -92,7 +92,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [parse, parse_json, render]
+        target: [parse, parse_json, render, container]
     env:
       CARGO_FUZZ_VERSION: 0.13.2
     steps:

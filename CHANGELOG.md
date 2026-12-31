@@ -15,6 +15,14 @@ All notable changes to Lottier's public API are recorded here. The format follow
   `Composition::tgs` (the `tgs` field). Warnings `TrailingData` (bytes after the first gzip
   member, ignored) and `NotStickerProfile` (a `.tgs` outside Telegram's sticker limits).
 - `lottier`: `Composition::from_slice` reads `.tgs` stickers too (feature `gzip`, default).
+- `lottier-format`: dotLottie archives (feature `dotlottie`, default): `DotLottie::read`,
+  `manifest()`, `initial_id()`, `initial()`, `composition(id)`, with `model::Manifest`,
+  `ManifestAnimation` and `Loop`; `parse` reads an archive's initial animation. Images in the
+  archive become embedded images. `LoadOptions::max_archive_entries` (`Limit::ArchiveEntries`).
+  Warnings `MissingManifest`, `MissingInitialAnimation`, `DotLottieExtras`,
+  `MissingArchiveImage`.
+- `lottier`: `Composition::from_dotlottie(&archive, id)`, and `DotLottie` re-exported;
+  `from_slice` reads an archive's initial animation.
 - `lottier-raster`: `Spans::copy_from(other)`, a copy that reuses the buffers it has (no
   allocation once they are large enough).
 - `lottier-format`: `Composition::exact_width` and `exact_height`, the canvas size as written.
