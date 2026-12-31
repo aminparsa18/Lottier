@@ -94,7 +94,7 @@ pub(crate) fn parse_args(args: &[String]) -> Result<Args, String> {
     })
 }
 
-fn parse_size(s: &str) -> Option<(u32, u32)> {
+pub(crate) fn parse_size(s: &str) -> Option<(u32, u32)> {
     let (w, h) = s.split_once(['x', 'X'])?;
     let (w, h) = (w.parse().ok()?, h.parse().ok()?);
     (w > 0 && h > 0).then_some((w, h))

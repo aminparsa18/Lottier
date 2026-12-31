@@ -46,6 +46,9 @@ codegen-units = 1
 # which no library crate depends on, so the workspace's own debug builds are unchanged.
 [profile.dev.package.xtask]
 opt-level = 3
+# FLIP lives in lottier-cli since M7.6; the golden check scores through it.
+[profile.dev.package.lottier-cli]
+opt-level = 3
 [profile.dev.package.png]
 opt-level = 3
 [profile.dev.package.fdeflate]

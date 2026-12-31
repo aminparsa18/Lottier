@@ -46,7 +46,9 @@ crates/lottier-format   data model (src/model/), JSON parser (src/parse/: a hand
                         CRC-32; D38, D42, D43). tests/: variants, limits, malformed (rlottie
                         crash fixes), dos (tlottie cases), reader, containers, dotlottie; every one checks error offsets
                         (tests/common, feature `test-support`); benches/parse.rs
-crates/lottier-cli      `lottier info <file> [--json]` (lottier-format) and `lottier render` (src/render.rs:
+crates/lottier-cli      `lottier info <file> [--json]` (lottier-format), `lottier diff` (src/diff.rs: FLIP between
+                        two PNGs or two animations; library target lottier_cli with src/flip.rs, M7.6)
+                        and `lottier render` (src/render.rs:
                         facade + png, D21; frame ranges to PNG sequences, APNG, GIF, WebP in
                         src/encode.rs, D40, D47; tests/render.rs decodes each back and compares
                         with the facade) (binary name `lottier`; std)
@@ -108,8 +110,8 @@ xtask/                  `cargo xtask corpus [--check] [--offline]`; bench-compar
                         (src/stats.rs) and an SVG summary card (src/svg.rs); golden (src/golden.rs:
                         manifest tests/golden/manifest.toml, refs tests/golden/refs/, HTML report in
                         out/golden/; --corpus in src/golden_corpus.rs: D27's exit over the corpus,
-                        exceptions in tests/golden/corpus.toml, refs in corpus/cache/golden/) with our own FLIP (src/flip.rs, checked against NVIDIA's values
-                        on xtask/tests/flip/)
+                        exceptions in tests/golden/corpus.toml, refs in corpus/cache/golden/) with our own FLIP (lottier-cli's src/flip.rs since M7.6, checked
+                        against NVIDIA's values on crates/lottier-cli/tests/flip/)
 tools/golden/           Node + Playwright + lottie-web 5.13.0 (render.mjs) for `golden --update` only;
                         records lottie-web's errors, including those it catches itself while rendering (D35)
 tools/parse-compare/    timing programs for bench-compare (Lottier, rlottie, tlottie) and the heap
@@ -165,6 +167,7 @@ cargo bench -p lottier-format --bench parse  # divan parse speed (corpus needs t
 cargo run -p lottier-cli -- info anim.json [--json]
 cargo run -p lottier-cli -- render anim.json -o out.png [--frame N] [--size WxH] [--background '#ffffff']
 cargo run -p lottier-cli -- render anim.json -o out.webp [--frames A..B[:STEP]]   # or .apng, .gif, out-%04d.png
+cargo run -p lottier-cli -- diff a.json b.json [--frames A..B] [--out heat-%04d.png] [--threshold 0.025]
 cargo xtask bench-compare                  # parse speed and memory vs rlottie and tlottie (~5 min);
                                            # report.md + summary.svg in out/bench-compare/<time>/
 cargo xtask bench-compare --ab main        # working tree vs a commit: keep a change only if it measures

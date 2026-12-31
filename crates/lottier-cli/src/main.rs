@@ -4,6 +4,7 @@
 //! used, features Lottier v1 cannot render, and warnings. `lottier render` draws one frame to a
 //! PNG (see [`render`]).
 
+mod diff;
 mod encode;
 mod render;
 
@@ -27,13 +28,21 @@ commands:
                          when the extension does not). A..B: frames from A, before B, every
                          STEP (default 1); either end may be left out. At the composition's
                          size, transparent background; COLOR is #rrggbb or #rrggbbaa. A
-                         GIF keeps pixels at half alpha or more, opaque.";
+                         GIF keeps pixels at half alpha or more, opaque.
+  diff <a> <b> [--frame N | --frames A..B[:STEP]] [--size WxH] [--out heat.png]
+       [--threshold T]
+                         FLIP between two PNGs, or two animations rendered at the same
+                         frames (the first by default) and size (a's by default): the
+                         worse of the scores over black and over white, per frame. --out
+                         writes heat maps (heat-%04d.png for several frames). Exit status
+                         0, or 1 when a score is above T, 2 on errors.";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("info") => info(args.get(1..).unwrap_or(&[])),
         Some("render") => render::run(args.get(1..).unwrap_or(&[]), USAGE),
+        Some("diff") => diff::run(args.get(1..).unwrap_or(&[]), USAGE),
         Some("-h" | "--help" | "help") => {
             println!("{USAGE}");
             ExitCode::SUCCESS
