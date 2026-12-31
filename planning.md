@@ -1932,10 +1932,15 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
 
 ### M6. Public API and performance
 - Performance work follows [planning-render.md](planning-render.md) (written at the end of M5):
-  goals, exit criteria, method, tasks and results log.
+  goals, exit criteria, method, tasks and results log. **✅ Done 2026-12-31** on x86_64: steady
+  frame per-file median 0.878x rlottie, total 0.574x, every feature bucket below 1.0 (RD9);
+  tlottie 1.81x, reported without a bar; numbers in docs/benchmarks.md. Left for M6: aarch64
+  (not measured) and Miri over the last SIMD code (D1i, D1j).
 - Final `Composition` / `Player` / `Surface` API, dynamic properties, dirty rectangles.
 - Cached coverage for static subtrees, zero-allocation steady state (enforced by test).
 - Optional `parallel` feature: moved to M9 (the owner, 2026-12-28; planning-render.md D2).
+- Clearing only what the last frame drew: moved to M9 (the owner, 2026-12-31; planning-render.md
+  D3).
 - `xtask bench-compare` with results published in `docs/benchmarks.md`. Rendering is in since
   2026-12-27 (`--render`, planning-render.md A1).
 - Exit: goal 2 met against rlottie on aarch64 and x86_64; tlottie's numbers reported, without a
@@ -1960,6 +1965,13 @@ and without std, clippy `-D warnings` in both, the wasm `no_std` build, `cargo d
   Only frames of 1 ms or more would gain (15 of 286 corpus files at the end of M6's speed work;
   the median file takes about 0.12 ms), and M6's criteria compare per-core speed (planning-render.md
   RD1, D2).
+- Clearing only what the last frame drew (planning-render.md D3), moved from M6 (the owner,
+  2026-12-31). `Surface::clear` is about 8% of a typical frame at memory speed. Needs a contract
+  first (was planning-render.md O3): how a caller says its buffer still holds the last frame (an
+  opt-in on `Player`, a separate render call, or the default, which would break what `render`
+  promises; an opt-in would not show in timings that use each engine's defaults), and what
+  happens when the size or surface changes; then an ADR. Measure first how
+  much of each frame the last frame's drawings cover over the corpus.
 
 ---
 
