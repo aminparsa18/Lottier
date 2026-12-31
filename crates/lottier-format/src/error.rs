@@ -9,7 +9,8 @@ use crate::options::Limit;
 ///
 /// `offset` is the byte offset in the input where the problem was found, when known. `path` is
 /// the JSON path of the value being read, such as `layers[2].shapes[0].it[1].c.k`, or empty at
-/// the top level.
+/// the top level. For a file in a container (`.tgs`, dotLottie), a [`Error::Container`] offset
+/// counts bytes of the container, and every other offset bytes of the JSON taken out of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
@@ -33,6 +34,14 @@ pub enum Error {
         /// What is wrong.
         message: String,
     },
+    /// The container around the JSON (gzip for `.tgs`, zip for dotLottie) is damaged or uses
+    /// something Lottier does not read.
+    Container {
+        /// Byte offset in the container.
+        offset: usize,
+        /// What is wrong.
+        message: String,
+    },
     /// The input exceeds one of the [`LoadOptions`](crate::LoadOptions) limits.
     LimitExceeded {
         /// Which limit.
@@ -50,7 +59,7 @@ impl Error {
     /// The byte offset in the input, when known.
     pub fn offset(&self) -> Option<usize> {
         match self {
-            Self::Syntax { offset, .. } => Some(*offset),
+            Self::Syntax { offset, .. } | Self::Container { offset, .. } => Some(*offset),
             Self::Invalid { offset, .. } | Self::LimitExceeded { offset, .. } => *offset,
         }
     }
@@ -61,12 +70,13 @@ impl Error {
             Self::Syntax { path, .. }
             | Self::Invalid { path, .. }
             | Self::LimitExceeded { path, .. } => path,
+            Self::Container { .. } => "",
         }
     }
 
     pub(crate) fn set_offset(&mut self, at: usize) {
         match self {
-            Self::Syntax { offset, .. } => *offset = at,
+            Self::Syntax { offset, .. } | Self::Container { offset, .. } => *offset = at,
             Self::Invalid { offset, .. } | Self::LimitExceeded { offset, .. } => {
                 *offset = Some(at);
             }
@@ -79,6 +89,7 @@ impl fmt::Display for Error {
         match self {
             Self::Syntax { message, .. } => write!(f, "invalid JSON: {message}")?,
             Self::Invalid { message, .. } => write!(f, "invalid Lottie file: {message}")?,
+            Self::Container { message, .. } => write!(f, "invalid container: {message}")?,
             Self::LimitExceeded { limit, max, .. } => {
                 write!(f, "file exceeds the limit of {max} {limit}")?;
             }

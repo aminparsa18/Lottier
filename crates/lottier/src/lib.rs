@@ -104,15 +104,16 @@ pub struct Composition {
 }
 
 impl Composition {
-    /// Parses a Lottie JSON file with the default [`LoadOptions`]. (`.tgs` and `.lottie`
-    /// containers come in milestone M7.)
+    /// Parses a Lottie file with the default [`LoadOptions`]: JSON, or a Telegram `.tgs`
+    /// sticker (feature `gzip`), told apart by its first bytes. (dotLottie archives come in
+    /// milestone M7.2.)
     pub fn from_slice(bytes: &[u8]) -> Result<Self, Error> {
         Self::from_slice_with(bytes, &LoadOptions::default())
     }
 
-    /// Parses a Lottie JSON file with the given limits.
+    /// Parses a Lottie file, as [`Composition::from_slice`], with the given limits.
     pub fn from_slice_with(bytes: &[u8], options: &LoadOptions) -> Result<Self, Error> {
-        let model = lottier_format::parse_json(bytes, options)?;
+        let model = lottier_format::parse(bytes, options)?;
         let program = Program::compile(&model);
         Ok(Self {
             inner: Arc::new(Inner {

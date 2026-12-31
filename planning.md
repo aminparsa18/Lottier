@@ -1006,6 +1006,16 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   `corpus/manifest.toml`, beside our own (manifest versions 1 and 2, images in the archive,
   several animations).
 
+- **D42. A `.tgs` is one gzip member, and Telegram's sticker limits are warnings** (decided
+  2026-12-31, in M7.1). Bytes after the first member are ignored with a `TrailingData` warning:
+  Telegram's clients inflate a sticker with one zlib stream that stops at the end of the first
+  member, so a second one is never seen there either. The header CRC-16 (`FHCRC`) is skipped,
+  not checked; the trailer's CRC-32 and size are checked and a mismatch is an error, since a
+  damaged sticker would otherwise render as truncated JSON. The sticker profile (512x512,
+  60 fps, at most 3 s, at most 64 KB compressed) is checked only for gzip input and only warns
+  (`NotStickerProfile`, naming the first field that breaks it): other players read `.tgs`
+  files that break it, and the renderer does not depend on it.
+
 ## 8. Open decisions
 
 Each has a recommendation; confirm or change before the milestone that needs it.
@@ -1994,7 +2004,7 @@ it came from. New input paths get fuzzed and every limit gets a test with its er
 Local checks per step: tests with and without std, clippy `-D warnings` in both, the wasm
 `no_std` build, `cargo deny`, docs, fmt, `cargo xtask golden`, and `golden --corpus` when
 rendering changes.
-- **M7.1. `.tgs` and format detection.** gzip in `lottier-format` (feature `gzip`, D38): the
+- **M7.1. `.tgs` and format detection.** ✅ Done. gzip in `lottier-format` (feature `gzip`, D38): the
   header (method 8, flags, optional name, comment, extra and header CRC skipped with bounds), raw
   inflate through `miniz_oxide` into a buffer bounded by a new `LoadOptions::max_decompressed_bytes`
   (checked while inflating, not after), then the trailer's CRC-32 and size. One entry point,
@@ -2006,6 +2016,26 @@ rendering changes.
   mismatch, a bomb stopped at the limit with its offset, multi-member gzip (first member only,
   with a warning, or an error: decided in the step from what Telegram accepts). Fuzz: the
   `parse` target already reaches this through detection; seeds of `.tgs` files.
+  Landed (rules in D42):
+  - `lottier-format/src/container/`: `mod.rs` (detection, `parse`, the sticker profile),
+    `gzip.rs`, `inflate.rs` (raw deflate through `miniz_oxide`'s core decompressor into a
+    buffer that doubles up to `max_decompressed_bytes`, reporting the input it used so the
+    trailer can be found) and `crc32.rs` (slicing-by-8, checked against the bitwise definition
+    at every length and alignment). Feature `gzip`, on by default in `lottier-format` and
+    `lottier`; it builds for `wasm32` without std.
+  - `Error::Container` (offset into the container); JSON errors inside keep offsets into the
+    JSON, checked by the PD3 rules in `tests/containers.rs`. `max_input_bytes` bounds the
+    compressed input, `max_decompressed_bytes` the JSON.
+  - `Composition::container` and `tgs`; `lottier info` prints the container (and `--json`
+    gives `container` and `tgs`).
+  - Tests: `lottier-format/tests/containers.rs` (12: every optional header field, each header,
+    stream and trailer error at its offset, a 4 MiB bomb stopped at 1 MiB, the limit exactly
+    met, trailing data, the sticker profile, JSON errors inside); `lottier/tests/containers.rs`
+    (a `.tgs` renders byte for byte as its JSON at three frames). Fuzz: `parse_and_check` uses
+    `parse`, three `.tgs` seeds; 65 000 runs without a crash.
+  - Not covered: the self dev-dependency in `lottier-format` turns default features on in its
+    tests, so `--no-default-features` tests still have `gzip` (and `std`); the no-gzip path is
+    checked by clippy and the wasm build only.
 - **M7.2. dotLottie.** A zip reader in `lottier-format` (feature `dotlottie`, D38): end of
   central directory searched within the last 64 KB + 22 bytes, central entries checked against
   their local headers, stored and deflate only, no zip64, encryption or data descriptors beyond

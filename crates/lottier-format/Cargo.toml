@@ -7,14 +7,21 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["std"]
+default = ["std", "gzip"]
 std = []
+# Telegram `.tgs` stickers: gzip around the JSON (planning.md D38).
+gzip = ["dep:miniz_oxide"]
 # Error-offset checks for this crate's integration tests and the fuzz targets
 # (`__test_support`); not part of the API.
 test-support = []
 
 [lints]
 workspace = true
+
+[dependencies]
+# Inflate for the gzip and zip containers (planning.md D38; MIT OR Zlib OR Apache-2.0). Works
+# without std; our own readers handle the container formats around it.
+miniz_oxide = { version = "0.8.9", default-features = false, optional = true }
 
 [dev-dependencies]
 # Itself with `test-support`, so every integration test can check error offsets (tests/common).
@@ -23,6 +30,8 @@ lottier-format = { path = ".", features = ["test-support"] }
 divan = "0.1.21"
 # Reads corpus/manifest.toml in the parse benchmark (already used by xtask).
 toml = "1"
+# Writes the gzip and zip test inputs (tests/containers.rs); already a dependency.
+miniz_oxide = "0.8.9"
 
 [[bench]]
 name = "parse"

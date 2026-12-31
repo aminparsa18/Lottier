@@ -60,6 +60,15 @@ pub fn parse(input: &[u8], options: &LoadOptions) -> core::result::Result<Compos
             path: String::new(),
         });
     }
+    parse_unbounded(input, options)
+}
+
+/// [`parse`] without the input size check: for JSON taken out of a container, whose size was
+/// bounded by [`LoadOptions::max_decompressed_bytes`] while it was decompressed.
+pub(crate) fn parse_unbounded(
+    input: &[u8],
+    options: &LoadOptions,
+) -> core::result::Result<Composition, Error> {
     let (body, skipped) = strip_bom(input);
     let mut cx = Ctx::new(*options);
     // The whole input is checked for UTF-8 once, so the reader can hand out string slices

@@ -13,19 +13,28 @@ pub fn options() -> LoadOptions {
     o.max_shapes = 20_000;
     o.max_keyframes = 50_000;
     o.max_path_points = 100_000;
+    o.max_decompressed_bytes = 4 << 20;
     o
+}
+
+/// The input is gzip (a `.tgs` file): offsets in its errors count decompressed JSON, except
+/// container errors (planning.md M7.1).
+fn is_container(data: &[u8]) -> bool {
+    data.starts_with(&[0x1F, 0x8B]) || data.starts_with(b"PK\x03\x04")
 }
 
 /// Parses and, on success, checks that every index and range in the model is in bounds.
 /// Returns the result, for more checks.
 pub fn parse_and_check(data: &[u8]) -> Result<Composition, Error> {
-    let result = lottier_format::parse_json(data, &options());
+    let result = lottier_format::parse(data, &options());
     match &result {
         Ok(c) => check(c),
         Err(e) => {
             // Errors must describe themselves; offsets must be inside the input.
             assert!(!e.to_string().is_empty());
-            if let Some(at) = e.offset() {
+            if let Some(at) = e.offset()
+                && (!is_container(data) || matches!(e, Error::Container { .. }))
+            {
                 assert!(at <= data.len(), "offset {at} beyond input {}", data.len());
             }
             if let Error::LimitExceeded { max, limit, .. } = e {
@@ -42,6 +51,9 @@ pub fn parse_and_check(data: &[u8]) -> Result<Composition, Error> {
 /// if invalid JSON is accepted.
 pub fn parse_and_check_offsets(data: &[u8]) {
     let result = parse_and_check(data);
+    if is_container(data) {
+        return;
+    }
     if let Err(why) = lottier_format::__test_support::check_offsets(data, &result) {
         panic!("{why}");
     }

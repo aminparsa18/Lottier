@@ -41,8 +41,9 @@ Exists now:
 crates/lottier-format   data model (src/model/), JSON parser (src/parse/: a hand-written pull
                         reader in reader.rs, one `Read` impl per object, a Ctx with arenas, limit
                         counters and the JSON path), validation (src/validate.rs), FeatureReport,
-                        LoadOptions limits, Error. tests/: variants, limits, malformed (rlottie
-                        crash fixes), dos (tlottie cases), reader; every one checks error offsets
+                        LoadOptions limits, Error; containers (src/container/: detection, gzip for
+                        .tgs over miniz_oxide, CRC-32; D38, D42). tests/: variants, limits, malformed (rlottie
+                        crash fixes), dos (tlottie cases), reader, containers; every one checks error offsets
                         (tests/common, feature `test-support`); benches/parse.rs
 crates/lottier-cli      `lottier info <file> [--json]` (lottier-format) and `lottier render` (src/render.rs:
                         facade + png, D21; tests/render.rs compares the PNG with the facade) (binary
