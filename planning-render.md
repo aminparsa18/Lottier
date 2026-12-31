@@ -180,6 +180,33 @@ load **13.2** / 4.7 / 4.1; out/bench-compare/20261231-145408), the same 271 file
 - §1 against rlottie (RD9): median and total pass; buckets fail on **gradients** (22 of 35
   files slower). A quieter run is needed before reading masks and trims off it.
 
+**After D1j** (2026-12-31, main at 60b431e, run by the owner,
+`CARGO_NET_OFFLINE=true caffeinate -i cargo xtask bench-compare --render --no-live`, 3 rounds,
+load 2.1 / 1.7 / 2.2; out/bench-compare/20261231-153118), the same 271 files:
+
+| | steady total | steady median file | first frame total | first frame median |
+|---|---:|---:|---:|---:|
+| Lottier | 68.8 ms | 0.11 ms | 82.3 ms | 0.13 ms |
+| rlottie | 119.8 ms | 0.13 ms | 104.5 ms | 0.15 ms |
+| tlottie | 35.2 ms | 0.05 ms | 93.5 ms | 0.16 ms |
+
+- Per file, steady: Lottier/rlottie median **0.878** (0.790-0.965; rounds 0.897, 0.875,
+  0.845: faster), total **0.574** (0.388-0.760), slower on 93 of 271; Lottier/tlottie median
+  1.809 (1.598-2.020), total 1.96. First frame: 0.906 against rlottie.
+- By feature against rlottie / tlottie: plain shapes 0.952 / 1.59, **gradients 0.660** / 2.73,
+  masks 0.921 / 1.22, mattes 0.588 / 1.81, trims 0.952 / 2.01, repeaters 0.812 / 1.48,
+  precomps 0.823 / 2.00. Every bucket is below 1.0 in each round alone too (highest: plain
+  shapes 0.958, trims 0.963, masks 0.950).
+- Highest against rlottie, all flagged by the drawing check or not like for like:
+  `pr_2478` 14.1 and `skottie_sample_search` 6.2 (rlottie draws nothing),
+  `skottie-gradient-opacity` 6.2 (rlottie draws none of its gradients, D1h); then
+  `pr_1604_2` 8.1, `bacon` 5.6, `happy2016` 4.1.
+- Drawing check: rlottie 14 files, tlottie 6, as before. Lottier noisy on 163 of 286 files.
+- **§1 against rlottie (RD9): every bar holds**: median 0.878 and total 0.574, every
+  feature bucket ≤ 1.0. With 3 (checked per change; Miri on D1i's and D1j's SIMD code still
+  to run, on a faster machine) and 4 (D1 closed by the stop rule, RD12; B3, B4 not built),
+  Phase E is what is left: docs/benchmarks.md and marking the plan done.
+
 **Profile** (A2, the same list, `render_loop` for 20 s, out/profile/a2-*.txt). Over the whole
 list, three files take a fifth of the time (`issue_1732` 32 ms a frame, `1667-firework` 23 ms,
 `issue_1762` 20 ms). Without the ten heaviest (276 files), self time:
@@ -611,6 +638,8 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   44 tests passed, not yet the SIMD ones): the owner runs it on a faster one. Two tests run
   fewer rounds under Miri now (`fill_opaque_row_equals_fill_solid_row` 40,
   `fill_table_row_equals_the_pixel_by_pixel_loop` 20).
+- 2026-12-31, three-way after D1j (run by the owner, load 1.7-2.2): §2; every RD9 bar holds
+  (no change to rendering).
 - 2026-12-31, D1j (gradient indices through SSE2): **kept**. The gradient files slower than
   rlottie in every round of the three-way run (10 files, `render_loop` 20 s, load about 3
   after a reboot, out/profile/grad-slow.txt): `fill_table_row` 67.8%, `blend_layer_run`
