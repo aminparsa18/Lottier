@@ -344,6 +344,39 @@ fn three_d_keys() {
     assert_eq!(c.layers[0].transform.rotation, Property::Static(30.0));
 }
 
+/// D46: which of `r` and `rz` turns a layer or a group, as lottie-web's `TransformProperty.js`:
+/// `rz` with `rx` (a 3D transform), `r` without; the other one is ignored.
+#[test]
+fn rotation_r_or_rz() {
+    let cases = [
+        (r#""rz":{"k":30}"#, 0.0),
+        (r#""r":{"k":10},"rz":{"k":30}"#, 10.0),
+        (r#""rx":{"k":0},"rz":{"k":30}"#, 30.0),
+        (r#""rx":{"k":0},"r":{"k":10},"rz":{"k":30}"#, 30.0),
+        // lottie-web throws on a 3D transform without `rz`; Lottier falls back to `r`.
+        (r#""rx":{"k":0},"r":{"k":10}"#, 10.0),
+    ];
+    for (keys, want) in cases {
+        let layer = format!(r#"{{"ty":3,"ip":0,"op":60,"ks":{{{keys}}}}}"#);
+        let c = ok(&doc(&layer, ""));
+        assert_eq!(
+            c.layers[0].transform.rotation,
+            Property::Static(want),
+            "layer {keys}"
+        );
+
+        let group = format!(r#"{{"ty":"gr","it":[{{"ty":"tr",{keys}}}]}}"#);
+        let c = ok(&doc(&shape_layer(&group), ""));
+        let ShapeKind::Group { items } = first_items(&c)[0] else {
+            panic!()
+        };
+        let ShapeKind::Transform(t) = &c.shape_slice(items)[0].kind else {
+            panic!()
+        };
+        assert_eq!(t.rotation, Property::Static(want), "group {keys}");
+    }
+}
+
 /// Found by comparing the two parsers (planning-parser.md, B2): a legacy text document (`t.d`
 /// without `k`) with a key Lottier does not read left that key's value unread, so the next key
 /// failed with a syntax error.

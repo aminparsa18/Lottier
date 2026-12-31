@@ -7,6 +7,9 @@ All notable changes to Lottier's public API are recorded here. The format follow
 ## Unreleased
 
 ### Changed
+- `lottier-format`: a transform turns by `rz` only when it is 3D (has `rx`), and then ignores
+  `r`, as lottie-web does: a 2D layer or shape group with only `rz` no longer rotates, and a 3D
+  one with both `r` and `rz` turns by `rz` (`r` if it has no `rz`).
 - `lottier-raster`: `Paint` has a new variant, `Paint::Image`, so a `match` on it needs an arm
   for it.
 

@@ -68,11 +68,19 @@ impl RawTransform {
             cx.feature(Feature::ThreeD);
         }
         let d = Transform::default();
+        // As lottie-web (`TransformProperty.js`, D46): a transform with `rx` is 3D and turns by
+        // `rz`, ignoring `r`; any other is 2D and turns by `r`, ignoring `rz`. A 3D transform
+        // without `rz` (lottie-web throws on it) falls back to `r`.
+        let rotation = if self.rx.is_some() {
+            self.rz.or(self.r)
+        } else {
+            self.r
+        };
         let t = Transform {
             anchor: self.a.unwrap_or(d.anchor),
             position: self.p.unwrap_or(d.position),
             scale: self.s.unwrap_or(d.scale),
-            rotation: self.r.or(self.rz).unwrap_or(d.rotation),
+            rotation: rotation.unwrap_or(d.rotation),
             opacity: self.o.unwrap_or(d.opacity),
             skew: self.sk.unwrap_or(d.skew),
             skew_axis: self.sa.unwrap_or(d.skew_axis),
