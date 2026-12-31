@@ -333,6 +333,8 @@ const CHUNK: usize = 64;
 /// of pixels (zeroing them per row would cost more than a short row's pixels), and how many of
 /// the table's entries before each index are transparent.
 pub(crate) struct GradientChunk {
+    /// Table positions of a chunk, before they become indices.
+    t: [f32; CHUNK],
     index: [u32; CHUNK],
     colors: [[u8; 4]; CHUNK],
     /// `clear[i]`: transparent entries among the first `i`.
@@ -348,6 +350,7 @@ impl GradientChunk {
             *c = n;
         }
         Self {
+            t: [0.0; CHUNK],
             index: [0; CHUNK],
             colors: [[0; 4]; CHUNK],
             clear,
@@ -404,7 +407,10 @@ fn fill_table_row_with(
             continue;
         }
         let GradientChunk {
-            index, colors: buf, ..
+            t,
+            index,
+            colors: buf,
+            ..
         } = &mut *scratch;
         if span.coverage != 255 || px.len() < SHORT || (opaque && !vectorize) {
             for (x, p) in (first..).zip(px) {
@@ -429,9 +435,11 @@ fn fill_table_row_with(
             if vectorize {
                 // The positions first, in a loop the compiler vectorizes, then the colours.
                 let idx = index.get_mut(..n).unwrap_or_default();
-                for (k, i) in idx.iter_mut().enumerate() {
-                    *i = table_index_branchless(t_at(x + k as u32)) as u32;
+                let ts = t.get_mut(..n).unwrap_or_default();
+                for (k, v) in ts.iter_mut().enumerate() {
+                    *v = t_at(x + k as u32);
                 }
+                simd::table_indices(ts, idx);
                 for (c, &i) in src.iter_mut().zip(idx.iter()) {
                     *c = table.get(i as usize).copied().unwrap_or_default();
                 }

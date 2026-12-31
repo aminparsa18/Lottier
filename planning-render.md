@@ -302,7 +302,8 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   and the per-layer work (`layer_bounds`, `matching_push`, `build_mask`) is under 0.7%.
 
 ### Phase D: inner loops
-- **D1. ✅ Done** (closed 2026-12-30 by the stop rule, RD12). Profile the corpus at 512 px and
+- **D1. ✅ Done** (closed 2026-12-30 by the stop rule, RD12; reopened for D1j and closed again
+  2026-12-31). Profile the corpus at 512 px and
   take the costs above 5% one by one: likely the
   stroker (joins inside curves), flattening, the rasterizer's accumulation and span output,
   gradient painting, and layer compositing (SIMD since M3, R7).
@@ -363,7 +364,9 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
     9 ns a pixel. The loop computing the table indices did not vectorize: the index went
     from float to `usize`, which SSE converts one at a time. Through `i32` (the clamped value
     fits; same truncation, NaN 0 both ways; `table_index_branchless_equals_table_index`
-    covers it) it does. Radial bench 1.5-1.7x; gradient files total 0.804 (§6).
+    covers it) it does. *(Corrected 2026-12-31, D1j: it did not. Rust's `as` saturates and maps
+    NaN to 0, which the compiler does not vectorize: the release build had no `cvttps2dq` at
+    all. The gain came from `i32` conversions being cheaper than `usize` ones.)* Radial bench 1.5-1.7x; gradient files total 0.804 (§6).
   - **D1h. ✅ Done** (2026-12-29): linear gradients a chunk at a time too. After D1g the
     gradient bucket was the one §1 bar failing (1.309 against rlottie, 22 of 35 files slower,
     most 1.5-1.8x). Opaque linear gradients changing faster than D1e's runs were still
@@ -390,6 +393,17 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
     channel, coverage and destination value against `blend_pixel`; the old row loop; three
     mutations caught). Edge bench 1.3x; corpus steady frame per-file median 0.984, plain
     shapes 0.968 (§6).
+  - **D1j. ✅ Done** (2026-12-31): gradient table indices four at a time, for real. The
+    three-way run after D1i left gradients the one failing bucket (1.084 against rlottie; the
+    same files slower in every round). Profile of those files: `fill_table_row` 68%; split
+    on `issue_1732` (57% of them), computing the positions 55.7%, at about 5 ns a pixel: the
+    float-to-index conversion was scalar (D1g's correction). `simd::table_indices` converts
+    four at a time with SSE2 (`max` with 0, which also turns NaN into 0, `min` with 255,
+    truncate: exactly `table_index_branchless`; the scalar version elsewhere), after a loop
+    that writes the positions to a buffer. Used by the chunk loop, linear and radial. Same
+    pixels (special values and steps against the scalar version; the D1b row test; four
+    mutations caught). Radial bench 2.2-2.4x, linear 2.2x; gradient files 0.708, corpus total
+    0.876 (§6).
 - **D2. Not in M6** (the owner, 2026-12-28; moved to planning.md M9). The `parallel` feature
   (§3.7): bands of one frame in parallel, if A1 shows frames long enough to gain. After D1g
   the median corpus file takes 116 µs a steady frame; 15 files take 1 ms or more (52% of the
@@ -477,7 +491,9 @@ What is known about the costs, collected during M5 (planning.md M5.3-M5.8):
   12%, `accumulate` 5.8%, `coverage`), `Surface::clear` (8.4%, at memory speed) and gradient
   painting (`fill_table_row` 7%, worked on in D1b, D1e, D1g, D1h). Cutting the per-cell work
   needs a redesign (integer fixed-point cells, for one), which moves coverage against D17's
-  exact reference: not a D1 step. Clearing less is D3.
+  exact reference: not a D1 step. Clearing less is D3. *Reopened by the owner for D1j
+  (2026-12-31), after the three-way run showed gradients still failing; closed again after
+  it.*
 
 ## Open decisions
 
@@ -563,6 +579,30 @@ Every attempted change, kept or not: what, the numbers (fastest per case, old/ne
   44 tests passed, not yet the SIMD ones): the owner runs it on a faster one. Two tests run
   fewer rounds under Miri now (`fill_opaque_row_equals_fill_solid_row` 40,
   `fill_table_row_equals_the_pixel_by_pixel_loop` 20).
+- 2026-12-31, D1j (gradient indices through SSE2): **kept**. The gradient files slower than
+  rlottie in every round of the three-way run (10 files, `render_loop` 20 s, load about 3
+  after a reboot, out/profile/grad-slow.txt): `fill_table_row` 67.8%, `blend_layer_run`
+  10.3%, `Rasterizer::fill` 8.1%; `issue_1732` 57% of their time. Counted per pass on it (3
+  frames): 4.86 M radial pixels in chunks, 2.49 M of them in chunks that come out wholly
+  transparent, 2.04 M blended, 0.34 M copied. Split (i1732-split.txt): positions 55.7%,
+  layer compositing 17.7%, the transparency test 4.6%, colour lookup 3.4%. The positions
+  loop had one `sqrtps` and 19 scalar `cvttss2si`; no `cvttps2dq` anywhere in the release
+  binary, and no form of the clamp and `as i32` vectorized in a test (rustc 1.100.1). Divan,
+  fastest of 2 rounds (load 3.1), old/new: `paint_radial_gradient` 64 px 15.8 / 10.3 µs,
+  256 px 179 / 87 µs, 512 px 674 / 299 µs, 1024 px 2.62 / 1.10 ms;
+  `paint_linear_gradient` 512 px 395 / 181 µs, 1024 px 1.52 / 0.65 ms; translucent 512 px
+  461 / 248 µs; `paint_linear_gradient_vertical` 512 px and up (D1e's runs) and
+  `clear_surface` level. `bench-compare --render --ab main` on the 35 gradient files
+  (out/bench-compare/20261231-151244, 5 rounds, load 3.0-3.4): per-file median **0.719**
+  (0.532-0.907; rounds 0.692-0.724), total **0.638**; highest `ripple_loading_animation`
+  1.051. Whole corpus (20261231-151558, 3 rounds, load 3.1-3.4): total **0.876**
+  (0.757-0.995; 97.4 → 85.3 ms), per-file median 0.998 (within noise: most files paint no
+  gradient), gradients 0.708, every other bucket 0.990-1.010, first frame total 111.2 →
+  97.6 ms. Its 8 highest (up to 1.183, none with a gradient) measured again, 5 rounds
+  (20261231-151827, load 4.2): six 0.996-1.024; `issue_1979` 1.120 and
+  `skottie-phonehub-connecting_min` 1.085 only from round 1 (rounds 2-5 0.994-1.011): noise.
+  Golden fixtures pass, corpus summary identical; render fuzz 60 s clean; Miri not run (the
+  owner runs it on a faster machine).
 - 2026-12-29, D1h (linear gradients in chunks): **kept**. Divan, fastest of 2 rounds (load
   4.7-6.2), old/new: `paint_linear_gradient` 512 px 637 / 396 µs, 1024 px 2.50 / 1.32-1.52 ms;
   `paint_linear_gradient_translucent` 512 px 602 / 462 µs; `paint_linear_gradient_vertical`
