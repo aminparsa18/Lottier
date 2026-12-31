@@ -14,6 +14,7 @@ mod golden_corpus;
 mod live;
 mod stats;
 mod svg;
+mod wasm;
 
 const USAGE: &str = "\
 usage: cargo xtask <command>
@@ -32,7 +33,11 @@ commands:
   bench-compare [--ab <rev>] [--rounds n] [--engines list] [--files list] [--no-live]
                   parse speed: Lottier vs rlottie vs tlottie, or the working tree vs <rev>;
                   report in out/bench-compare/ (--help for details)
-  bench-watch     follow a running bench-compare live, from any terminal";
+  bench-watch     follow a running bench-compare live, from any terminal
+  wasm [--no-images] [--test] [--serve [port]]
+                  build the npm package `lottier` into out/wasm/npm/ (needs wasm-bindgen-cli at
+                  Cargo.lock's version); --test checks it under Node against native renders;
+                  --serve serves the demo page (examples/web) at http://127.0.0.1:8080/";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -52,6 +57,7 @@ fn main() -> ExitCode {
         "bench-compare" => bench::run(rest),
         "bench-watch" => live::watch(&workspace_root()),
         "golden" => golden::run(rest),
+        "wasm" => wasm::run(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             ExitCode::SUCCESS

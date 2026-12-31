@@ -20,6 +20,10 @@ All notable changes to Lottier's public API are recorded here. The format follow
   for it.
 
 ### Added
+- `lottier-wasm`: WebAssembly bindings and the npm package `lottier` (built by `cargo xtask
+  wasm`, not published yet): `loadAnimation` with an async external-image resolver and limits,
+  `openDotLottie`, `Animation.render` (a view of the module's memory, straight or premultiplied
+  alpha, with the dirty rectangle) and `renderImageData`. A demo page in `examples/web`.
 - `lottier-capi`: the C API, `liblottier` with `lottier.h` (not published to crates.io): load
   JSON, `.tgs` and `.lottie` with limits and an external-image callback, read dotLottie
   archives by animation id, query a composition, render into RGBA8 or BGRA8 buffers with a

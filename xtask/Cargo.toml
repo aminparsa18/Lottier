@@ -21,3 +21,5 @@ serde_json = "1.0.157"
 serde = { version = "1.0.230", features = ["derive"] }
 sha2 = "0.11"
 toml = "1"
+# Compressed size of the wasm module (`wasm`); already in the tree through lottier-format.
+miniz_oxide = "0.8.9"
