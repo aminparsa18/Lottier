@@ -2,7 +2,8 @@
 //! (Andersson, Nilsson, Akenine-Möller, Oskarsson, Åström and Fairchild, "FLIP: A Difference
 //! Evaluator for Alternating Images", HPG 2020). Written from the paper, with no dependency
 //! (planning.md D21), and checked against NVIDIA's reference implementation (`flip-evaluator`)
-//! on the pairs in `xtask/tests/flip/`.
+//! on the pairs in `crates/lottier-cli/tests/flip/`. Used by `lottier diff` and by
+//! `cargo xtask golden` (planning.md M7.6).
 //!
 //! Two pipelines, per pixel:
 //! - colour: sRGB to the opponent space YCxCz, each channel low-pass filtered by a
@@ -16,8 +17,8 @@
 //! The error is `colour^(1 − feature)`, in [0, 1]; the mean over the image is the score. All
 //! filters are separable and borders repeat the edge pixel.
 
-// A development tool, never shipped: every index is into a buffer this module allocated with
-// the image's size (checked on entry), so indexing cannot go out of bounds.
+// Every index is into a buffer this module allocated with the image's size (checked on entry),
+// so indexing cannot go out of bounds.
 #![allow(clippy::indexing_slicing)]
 
 /// Pixels per degree of visual angle FLIP assumes by default: a 0.7 m wide 3840-pixel monitor
@@ -31,27 +32,101 @@ const PT: f32 = 0.95;
 
 /// An sRGB image, channels in [0, 1], row-major.
 pub struct Rgb {
+    /// Width in pixels.
     pub width: usize,
+    /// Height in pixels.
     pub height: usize,
+    /// `width * height` pixels, top row first.
     pub pixels: Vec<[f32; 3]>,
+}
+
+impl Rgb {
+    /// Straight RGBA8 over a grey background `bg` (0 black, 1 white).
+    pub fn over_straight(rgba: &[u8], width: usize, height: usize, bg: f32) -> Self {
+        let pixels = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| {
+                let a = f32::from(p[3]) / 255.0;
+                [p[0], p[1], p[2]].map(|c| f32::from(c) / 255.0 * a + bg * (1.0 - a))
+            })
+            .collect();
+        Self {
+            width,
+            height,
+            pixels,
+        }
+    }
+
+    /// Premultiplied RGBA8 over a grey background `bg`.
+    pub fn over_premul(rgba: &[u8], width: usize, height: usize, bg: f32) -> Self {
+        let pixels = rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|p| {
+                let a = f32::from(p[3]) / 255.0;
+                [p[0], p[1], p[2]].map(|c| f32::from(c) / 255.0 + bg * (1.0 - a))
+            })
+            .collect();
+        Self {
+            width,
+            height,
+            pixels,
+        }
+    }
 }
 
 /// The FLIP error of every pixel, and their mean.
 pub struct FlipResult {
+    /// Per pixel, in [0, 1], row-major.
     pub errors: Vec<f32>,
+    /// The mean of `errors`: the score.
     pub mean: f32,
 }
 
-/// FLIP between `reference` and `test` (same size).
-pub fn flip(reference: &Rgb, test: &Rgb, ppd: f32) -> FlipResult {
+/// FLIP errors in [0, 1] as an opaque RGBA8 image with the magma colour map FLIP's tools use
+/// (a few control points, interpolated).
+pub fn magma(errors: &[f32]) -> Vec<u8> {
+    const STOPS: [[f32; 3]; 9] = [
+        [0.0, 0.0, 4.0],
+        [28.0, 16.0, 68.0],
+        [79.0, 18.0, 123.0],
+        [129.0, 37.0, 129.0],
+        [181.0, 54.0, 122.0],
+        [229.0, 80.0, 100.0],
+        [251.0, 135.0, 97.0],
+        [254.0, 194.0, 135.0],
+        [252.0, 253.0, 191.0],
+    ];
+    errors
+        .iter()
+        .flat_map(|&e| {
+            let t = e.clamp(0.0, 1.0) * (STOPS.len() - 1) as f32;
+            let i = (t as usize).min(STOPS.len() - 2);
+            let f = t - i as f32;
+            let (a, b) = (STOPS[i], STOPS[i + 1]);
+            let [c0, c1, c2] = core::array::from_fn(|k| (a[k] + (b[k] - a[k]) * f).round() as u8);
+            [c0, c1, c2, 255]
+        })
+        .collect()
+}
+
+/// FLIP between `reference` and `test`; `None` unless both have the same size and hold
+/// `width * height` pixels.
+pub fn flip(reference: &Rgb, test: &Rgb, ppd: f32) -> Option<FlipResult> {
     let (w, h) = (reference.width, reference.height);
-    assert_eq!((w, h), (test.width, test.height), "images differ in size");
-    let n = w * h;
+    let n = w.checked_mul(h)?;
+    if (w, h) != (test.width, test.height) || reference.pixels.len() != n || test.pixels.len() != n
+    {
+        return None;
+    }
     if n == 0 {
-        return FlipResult {
+        return Some(FlipResult {
             errors: Vec::new(),
             mean: 0.0,
-        };
+        });
     }
 
     let colour_ref = colour_pipeline(reference, ppd);
@@ -70,7 +145,7 @@ pub fn flip(reference: &Rgb, test: &Rgb, ppd: f32) -> FlipResult {
         errors.push(dc.powf(1.0 - df));
     }
     let mean = (errors.iter().map(|&e| f64::from(e)).sum::<f64>() / n as f64) as f32;
-    FlipResult { errors, mean }
+    Some(FlipResult { errors, mean })
 }
 
 const GREEN: [f32; 3] = [0.0, 1.0, 0.0];
@@ -338,15 +413,19 @@ mod tests {
     use std::path::Path;
 
     fn load(path: &Path) -> Rgb {
-        let img = crate::golden::read_png(path).unwrap();
+        let bytes = std::fs::read(path).unwrap();
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+        let info = reader.next_frame(&mut buf).unwrap();
+        let channels = info.color_type.samples();
+        buf.truncate(info.buffer_size());
         Rgb {
-            width: img.width,
-            height: img.height,
-            pixels: img
-                .rgba
-                .as_chunks::<4>()
-                .0
-                .iter()
+            width: info.width as usize,
+            height: info.height as usize,
+            pixels: buf
+                .chunks_exact(channels)
                 .map(|p| [p[0], p[1], p[2]].map(|c| f32::from(c) / 255.0))
                 .collect(),
         }
@@ -372,7 +451,7 @@ mod tests {
         for (name, want) in REFERENCE {
             let r = load(&dir.join(format!("{name}-ref.png")));
             let t = load(&dir.join(format!("{name}-test.png")));
-            let got = flip(&r, &t, DEFAULT_PPD).mean;
+            let got = flip(&r, &t, DEFAULT_PPD).unwrap().mean;
             worst = worst.max((got - want).abs());
             report += &format!("{name}: ours {got:.6}, NVIDIA {want:.6}\n");
         }
@@ -386,7 +465,7 @@ mod tests {
             height: 2,
             pixels: vec![[0.2, 0.4, 0.6]; 6],
         };
-        let r = flip(&img, &img, DEFAULT_PPD);
+        let r = flip(&img, &img, DEFAULT_PPD).unwrap();
         assert_eq!(r.mean, 0.0);
         let other = Rgb {
             width: 3,
@@ -400,7 +479,19 @@ mod tests {
                 [0.0, 0.0, 1.0],
             ],
         };
-        let r = flip(&img, &other, DEFAULT_PPD);
+        let r = flip(&img, &other, DEFAULT_PPD).unwrap();
+        assert!(
+            flip(
+                &img,
+                &Rgb {
+                    width: 2,
+                    height: 3,
+                    pixels: vec![[0.0; 3]; 6]
+                },
+                DEFAULT_PPD
+            )
+            .is_none()
+        );
         assert!(
             r.errors.iter().all(|e| (0.0..=1.0).contains(e)),
             "{:?}",

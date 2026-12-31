@@ -2250,11 +2250,30 @@ rendering changes.
     alpha and colours within a mean of 2 levels; several frames into a plain `.png` fail with a
     message. Unit tests for formats, ranges, patterns and delays. libwebp's `webpinfo` and Pillow
     read all three animated files (4 frames, 100 ms each, looping).
-- **M7.6. `lottier diff`.** `lottier diff A B` compares two PNGs, or two animations rendered at
+- **M7.6. `lottier diff`.** ✅ Done. `lottier diff A B` compares two PNGs, or two animations rendered at
   the same frames and size, with FLIP: mean and maximum per frame, an optional heat-map PNG
   (`--out`), and a failing exit status above `--threshold`. FLIP moves from `xtask/src/flip.rs`
   to a library module of `lottier-cli`, which the xtask then uses, so there is one copy, still
   checked against NVIDIA's values (`xtask/tests/flip`).
+  Landed:
+  - `lottier-cli` has a library target (`lottier_cli`, `src/lib.rs`) holding `flip` (moved from
+    the xtask with its NVIDIA test and the pairs, now `crates/lottier-cli/tests/flip/`), which
+    gains `Rgb::over_straight`, `Rgb::over_premul` and `magma` (moved from `golden.rs`).
+    `flip::flip` returns `None` for images of different sizes instead of panicking, now that
+    it sees user files. The xtask depends on `lottier-cli`; it builds optimized in the dev
+    profile like the xtask, so `golden --corpus` still takes 3.5 minutes (251 of 273, as
+    before).
+  - `src/diff.rs`: `lottier diff A B` on two PNGs (any colour type, compared as given) or two
+    animations (rendered at A's size or `--size`, at `--frame`, `--frames` or A's first frame,
+    external images read beside each file). Each pair is scored as the golden check scores:
+    over black and over white, the worse mean; the heat map the worse per pixel. One line per
+    frame; `--out` writes heat maps (numbered for several frames); exit status 0, 1 above
+    `--threshold`, 2 when the inputs cannot be compared (as `diff`).
+  - Tests: `lottier-cli/tests/diff.rs` (4): an animation against itself scores 0 at four frames;
+    FLIP's own `shifted-disc` pair gives NVIDIA's 0.0620 through the CLI, with the threshold
+    setting the status and a heat map of the image's size; two animations over a range at a
+    chosen size with numbered heat maps; mixed inputs, sizes that differ, animation options on
+    PNGs, a missing file and one input exit with 2.
 - **M7.7. Exit.** The samples of D41 go into `corpus/manifest.toml` (dotLottie sources pinned
   by commit and SHA-256) and `tests/fixtures/containers/` (our own `.tgs` and `.lottie` files,
   made by `make_fixtures.py`). `cargo xtask golden --corpus` reads containers: references are

@@ -19,7 +19,7 @@ use std::process::{Command, ExitCode};
 use lottier::{Composition, PixelFormat, Player, Surface};
 use serde::Deserialize;
 
-use crate::flip::{self, DEFAULT_PPD, Rgb};
+use lottier_cli::flip::{self, DEFAULT_PPD, Rgb, magma};
 
 const MANIFEST: &str = "tests/golden/manifest.toml";
 const REFS: &str = "tests/golden/refs";
@@ -305,11 +305,12 @@ pub(crate) fn compare_one(job: &Job, out: &Path) -> Result<Outcome, String> {
     .map_err(|e| format!("{}: {e}", job.reference.display()))?;
     let (w, h) = (job.width as usize, job.height as usize);
     let score = |bg: f32| {
-        let r = over_straight(&reference.rgba, w, h, bg);
-        let t = over_premul(&ours, w, h, bg);
+        let r = Rgb::over_straight(&reference.rgba, w, h, bg);
+        let t = Rgb::over_premul(&ours, w, h, bg);
         flip::flip(&r, &t, DEFAULT_PPD)
+            .ok_or_else(|| format!("{}: sizes differ", job.reference.display()))
     };
-    let (black, white) = (score(0.0), score(1.0));
+    let (black, white) = (score(0.0)?, score(1.0)?);
     let map: Vec<f32> = black
         .errors
         .iter()
@@ -349,42 +350,6 @@ fn render(job: &Job) -> Result<Vec<u8>, String> {
     Ok(px)
 }
 
-/// Straight RGBA over a grey background `bg` (0 black, 1 white), as sRGB values in [0, 1].
-fn over_straight(rgba: &[u8], w: usize, h: usize, bg: f32) -> Rgb {
-    let pixels = rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|p| {
-            let a = f32::from(p[3]) / 255.0;
-            [p[0], p[1], p[2]].map(|c| f32::from(c) / 255.0 * a + bg * (1.0 - a))
-        })
-        .collect();
-    Rgb {
-        width: w,
-        height: h,
-        pixels,
-    }
-}
-
-/// Premultiplied RGBA over a grey background.
-fn over_premul(rgba: &[u8], w: usize, h: usize, bg: f32) -> Rgb {
-    let pixels = rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|p| {
-            let a = f32::from(p[3]) / 255.0;
-            [p[0], p[1], p[2]].map(|c| f32::from(c) / 255.0 + bg * (1.0 - a))
-        })
-        .collect();
-    Rgb {
-        width: w,
-        height: h,
-        pixels,
-    }
-}
-
 fn unpremultiply(px: &[u8]) -> Vec<u8> {
     px.as_chunks::<4>()
         .0
@@ -396,42 +361,6 @@ fn unpremultiply(px: &[u8]) -> Vec<u8> {
                 _ => ((u32::from(c) * 255 + a32 / 2) / a32).min(255) as u8,
             };
             [u(r), u(g), u(b), a]
-        })
-        .collect()
-}
-
-/// FLIP errors in [0, 1] as an opaque image with the magma colour map FLIP's tools use
-/// (a few control points, interpolated).
-fn magma(errors: &[f32]) -> Vec<u8> {
-    const STOPS: [[f32; 3]; 9] = [
-        [0.0, 0.0, 4.0],
-        [28.0, 16.0, 68.0],
-        [79.0, 18.0, 123.0],
-        [129.0, 37.0, 129.0],
-        [181.0, 54.0, 122.0],
-        [229.0, 80.0, 100.0],
-        [251.0, 135.0, 97.0],
-        [254.0, 194.0, 135.0],
-        [252.0, 253.0, 191.0],
-    ];
-    errors
-        .iter()
-        .flat_map(|&e| {
-            let t = e.clamp(0.0, 1.0) * (STOPS.len() - 1) as f32;
-            let i = (t as usize).min(STOPS.len() - 2);
-            let f = t - i as f32;
-            let (a, b) = (
-                STOPS.get(i).copied().unwrap_or_default(),
-                STOPS.get(i + 1).copied().unwrap_or_default(),
-            );
-            let [c0, c1, c2] = core::array::from_fn(|k| {
-                let (a, b) = (
-                    a.get(k).copied().unwrap_or(0.0),
-                    b.get(k).copied().unwrap_or(0.0),
-                );
-                (a + (b - a) * f).round() as u8
-            });
-            [c0, c1, c2, 255]
         })
         .collect()
 }
@@ -569,8 +498,8 @@ mod tests {
     #[test]
     fn compositing_agrees_for_straight_and_premultiplied() {
         // Half-transparent red: straight (255, 0, 0, 128), premultiplied (128, 0, 0, 128).
-        let s = over_straight(&[255, 0, 0, 128], 1, 1, 1.0);
-        let p = over_premul(&[128, 0, 0, 128], 1, 1, 1.0);
+        let s = Rgb::over_straight(&[255, 0, 0, 128], 1, 1, 1.0);
+        let p = Rgb::over_premul(&[128, 0, 0, 128], 1, 1, 1.0);
         for c in 0..3 {
             assert!(
                 (s.pixels[0][c] - p.pixels[0][c]).abs() < 0.003,

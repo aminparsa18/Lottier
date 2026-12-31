@@ -292,7 +292,7 @@ impl Sink for Gif {
 /// Animated WebP: each frame encoded losslessly by `image-webp` (a whole RIFF file with one
 /// `VP8L` chunk), its `VP8L` chunk moved into an `ANMF` frame chunk, after `VP8X` (animation
 /// and alpha flags, canvas size) and `ANIM` (transparent background, loop forever)
-/// (https://developers.google.com/speed/webp/docs/riff_container).
+/// (<https://developers.google.com/speed/webp/docs/riff_container>).
 struct Webp {
     path: String,
     w: u32,

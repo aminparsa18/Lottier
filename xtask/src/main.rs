@@ -9,7 +9,6 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 mod bench;
-mod flip;
 mod golden;
 mod golden_corpus;
 mod live;

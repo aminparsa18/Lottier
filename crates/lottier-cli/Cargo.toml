@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
+[lib]
+name = "lottier_cli"
+path = "src/lib.rs"
+
 [[bin]]
 name = "lottier"
 path = "src/main.rs"
