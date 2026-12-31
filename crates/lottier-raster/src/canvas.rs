@@ -32,6 +32,7 @@ pub enum MatteKind {
 
 /// Why a layer operation was refused. Nothing changes when one is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum LayerError {
     /// [`MAX_LAYER_DEPTH`] layers are already open.
     TooDeep,

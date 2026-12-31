@@ -70,6 +70,7 @@ impl Premul {
 
 /// What a fill paints with.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub enum Paint<'a> {
     /// One colour everywhere.
     Solid(Color),

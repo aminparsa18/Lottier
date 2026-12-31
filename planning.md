@@ -2411,8 +2411,9 @@ Found while planning (2026-12-31):
     `r` twin does. **330 of 352 counted entries pass (93.8%)**, from 329 of 351; the same 22
     files fail. `issue_1403` is one of the two rejected files, reported with the limit it
     breaks (`assets[55]`); rejected files are never counted, so it needs no exception entry.
-- **M8.2. The Rust API for 0.1.0.** `Player::render` returns a dirty rectangle (D50): the bounds
-  this frame drew joined with the last frame's. Then a review of every public item of the
+- **M8.2. The Rust API for 0.1.0.** ✅ Done. `Player::render` returns a dirty rectangle
+  (D50): the bounds this frame drew joined with the last frame's. Then a review of every
+  public item of the
   four library crates: `#[non_exhaustive]` on public enums and structs that may grow (errors,
   warnings, features, options, model types), nothing public that only tests need (or behind
   `test-support`),
@@ -2422,6 +2423,39 @@ Found while planning (2026-12-31):
   (description, keywords, categories, readme, `documentation`), `[package.metadata.docs.rs]`
   features; MSRV found by building with older toolchains, set as `rust-version`, checked in CI.
   `cargo package` for each library crate in CI (catches files missing from the package).
+  Landed:
+  - **Dirty rectangle** (D50): the backend returns the union of the surface bounds of every
+    fill and stroke it draws (each one pixel wider for anti-aliasing and cut to its clip; the
+    same bounds that cull it, so nothing new is computed); `Player` keeps the last frame's
+    and returns both joined, in whole pixels, as `PixelRect`. The whole surface on the first
+    frame and when the size or pixel format changes; empty when neither frame drew. Layers,
+    masks and mattes composite only inside what their drawings cover, so nothing outside can
+    change. `tests/dirty.rs`: over every fixture that loads (2 074 frames at 96 x 80, in order,
+    backwards, jumping, outside the animation), no pixel outside the rectangle changes; every
+    one of those rectangles is smaller than the surface (the fitted animations leave margins).
+    Also first frame, size and format changes, empty frames. Dropping the last frame's bounds, or shrinking them by half a pixel, fails it. The
+    allocation tests still count nothing.
+  - **API**: `#[non_exhaustive]` on `lottier-raster`'s `Paint`, `BlendMode`, `PixelFormat`,
+    `SurfaceError` and `LayerError` (the model's types and the errors, options and reports of
+    `lottier-format` had it already). Plain value structs with public fields (geometry,
+    gradients and stops, `MaskOp`, `ImagePaint`, the model's `Track`) stay as they are: other
+    crates build them with literals, and a field added to one is a breaking change, recorded
+    as such. Only `lottier-format`'s `__test_support` is public for tests, hidden and behind
+    its feature. The facade re-exports `lottier_format` as `lottier::format` and the types its
+    own methods hand out (`Feature`, `Warning`, `WarningKind`, `Limit`; `Manifest`,
+    `ManifestAnimation`, `Loop`), so a user needs no other crate.
+  - **Docs**: `lottier`'s and `lottier-geom`'s crate docs rewritten for what they do now; a
+    README for each crate (shown by crates.io); `LICENSE` copied into each crate, since a
+    package holds only its own directory. Metadata: `readme`, `documentation`, `keywords`,
+    `categories`, docs.rs features (every feature, but `test-support`).
+  - **MSRV 1.88**: 1.85 fails on let chains and `as_chunks` (both 1.88); 1.88 builds every
+    crate with and without default features. `rust-version` in the workspace. 1.88's
+    dead-code lint flags parser code stable sees as used, so the CI job checks without
+    `-D warnings`.
+  - **CI**: jobs `msrv`, `docs` (`-D warnings`) and `package` (`cargo package` of the four
+    library crates together, each verified against the others' packages); the clippy job runs
+    `lottier-format` and `lottier` with no default features and with each feature alone.
+    `lottier-cli` keeps `publish = false` until M8.6 (D55 publishes it).
 - **M8.3. C API** (`crates/lottier-capi`, names and header per D51-D53). Opaque handles:
   `lottier_composition` (load from bytes with options; external images through a callback
   with a `void *user` that copies what it is given before returning; feature report and

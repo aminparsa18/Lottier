@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+documentation = "https://docs.rs/lottier-format"
+keywords = ["lottie", "parser", "animation", "tgs", "dotlottie"]
+categories = ["parser-implementations", "multimedia", "no-std"]
 
 [features]
 default = ["std", "gzip", "dotlottie"]
@@ -38,3 +43,7 @@ miniz_oxide = "0.8.9"
 [[bench]]
 name = "parse"
 harness = false
+
+[package.metadata.docs.rs]
+# Every feature but `test-support` (test helpers), so every item shows (planning.md M8.2).
+features = ["std", "gzip", "dotlottie"]

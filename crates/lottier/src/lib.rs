@@ -12,18 +12,31 @@
 //! let mut player = Player::new(comp.clone());
 //! let mut pixels = vec![0u8; 64 * 64 * 4];
 //! let mut surface = Surface::new(&mut pixels, 64, 64, 64 * 4, PixelFormat::Rgba8Premul)?;
-//! player.render(0.0, &mut surface)?;
+//! let dirty = player.render(0.0, &mut surface)?; // the pixels that changed
+//! # let _ = dirty;
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
-//! This is a first API (milestone M4): it renders shape, solid, null and precomposition layers
-//! (with time remapping, stretch and offsets) with groups, transforms, fills, strokes,
-//! gradients, opacity, layer masks and track mattes, animated by their keyframes
-//! (M5.1-M5.5). Shape modifiers come later in M5; the final API (dynamic properties, dirty
-//! rectangles) in M6. See `planning.md`.
+//! - **Input**: Lottie JSON, Telegram `.tgs` stickers (feature `gzip`) and dotLottie archives
+//!   (feature `dotlottie`, [`DotLottie`] for archives with several animations), told apart by
+//!   their first bytes. Files are untrusted: nothing panics on bad input, and everything that
+//!   grows with the input is bounded by [`LoadOptions`].
+//! - **What renders**: shape, solid, image, null and precomposition layers; groups,
+//!   transforms, parenting, fills, strokes with dashes, linear and radial gradients, trim
+//!   paths, repeaters, round corners, layer masks, track mattes, the normal, multiply and
+//!   screen blend modes, time remapping and stretch. What a file uses that Lottier cannot
+//!   render (text, effects, expressions, 3D, …) is listed by [`FeatureReport::unsupported`].
+//! - **Images**: PNG, JPEG and WebP (features `png`, `jpeg`, `webp`, all three in `images`),
+//!   decoded once when the composition is built. External image files come from the caller
+//!   ([`Composition::from_slice_with_images`]); Lottier never opens files.
+//! - **Output**: premultiplied RGBA8 or BGRA8 ([`PixelFormat`]), fitted to the surface as
+//!   lottie-web's default `xMidYMid meet`. Once a player has rendered a frame, rendering
+//!   another allocates nothing.
+//! - **`no_std`**: without the default `std` feature the crate needs only `alloc`; image
+//!   decoding needs `std`.
 //!
-//! Scene evaluation lives in this crate for now and moves to its own `lottier-scene` crate once
-//! its boundary is clear.
+//! [`lottier::format`](format) is the parser crate, `lottier-format`, with the data model that
+//! [`Composition::model`] returns.
 
 #![no_std]
 #![forbid(unsafe_code)]
@@ -41,10 +54,15 @@ mod scene;
 use alloc::sync::Arc;
 use core::fmt;
 
+/// The parser and data model (the `lottier-format` crate): what [`Composition::model`] and
+/// [`Error::Format`] hold.
+pub use lottier_format as format;
 #[cfg(feature = "dotlottie")]
 pub use lottier_format::DotLottie;
 pub use lottier_format::model::Marker;
-pub use lottier_format::{FeatureReport, LoadOptions};
+#[cfg(feature = "dotlottie")]
+pub use lottier_format::model::{Loop, Manifest, ManifestAnimation};
+pub use lottier_format::{Feature, FeatureReport, Limit, LoadOptions, Warning, WarningKind};
 pub use lottier_raster::{PixelFormat, Surface, SurfaceError};
 
 use backend::RasterBackend;
@@ -227,10 +245,64 @@ impl Composition {
         &self.inner.model.report
     }
 
-    /// The parsed data model.
+    /// The parsed data model, for what the methods here do not cover (layers, assets, the
+    /// file's metadata). It is `lottier-format`'s model, re-exported as [`format`]; it follows
+    /// that crate's versions.
     pub fn model(&self) -> &lottier_format::Composition {
         &self.inner.model
     }
+}
+
+/// A rectangle of whole pixels on a surface: columns `x..x + width`, rows `y..y + height`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PixelRect {
+    /// Left column.
+    pub x: u32,
+    /// Top row.
+    pub y: u32,
+    /// Width in pixels; 0 for an empty rectangle.
+    pub width: u32,
+    /// Height in pixels; 0 for an empty rectangle.
+    pub height: u32,
+}
+
+impl PixelRect {
+    /// A `width` x `height` rectangle at (`x`, `y`).
+    pub const fn new(x: u32, y: u32, width: u32, height: u32) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    /// Whether it holds no pixel.
+    pub const fn is_empty(&self) -> bool {
+        self.width == 0 || self.height == 0
+    }
+
+    /// The whole pixels that `r` touches, cut to a `width` x `height` surface.
+    fn covering(r: lottier_geom::Rect, width: u32, height: u32) -> Self {
+        let clamp = |v: f32, max: u32| -> u32 {
+            // `as` saturates, and NaN becomes 0.
+            (v as u32).min(max)
+        };
+        let x0 = clamp(math::floor(r.x0), width);
+        let y0 = clamp(math::floor(r.y0), height);
+        let x1 = clamp(math::ceil(r.x1), width);
+        let y1 = clamp(math::ceil(r.y1), height);
+        Self::new(x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+    }
+}
+
+/// What a [`Player`] last rendered: the surface's size and format, and the bounds it drew in.
+#[derive(Clone, Copy, Debug)]
+struct LastFrame {
+    width: u32,
+    height: u32,
+    format: PixelFormat,
+    drawn: Option<lottier_geom::Rect>,
 }
 
 /// One playback of a [`Composition`]: owns every buffer rendering needs, so that rendering
@@ -242,6 +314,7 @@ pub struct Player {
     scratch: Scratch,
     list: DisplayList,
     backend: RasterBackend,
+    last: Option<LastFrame>,
 }
 
 impl Player {
@@ -252,6 +325,7 @@ impl Player {
             scratch: Scratch::default(),
             list: DisplayList::default(),
             backend: RasterBackend::default(),
+            last: None,
         }
     }
 
@@ -263,7 +337,25 @@ impl Player {
     /// Renders `frame` (composition frames; fractions allowed) into `surface`, replacing its
     /// pixels. The composition is scaled to fit the surface, keeping its aspect ratio and
     /// centred; the margins stay transparent (as lottie-web's default `xMidYMid meet`).
-    pub fn render(&mut self, frame: f32, surface: &mut Surface<'_>) -> Result<(), Error> {
+    ///
+    /// Returns the dirty rectangle: every pixel outside it is the same as in the frame this
+    /// player rendered before, so a caller that keeps that frame (in a texture, say) needs to
+    /// update only this part. It is the whole surface for the first frame, and after the
+    /// surface's size or pixel format changes. It is conservative: the bounds of what this
+    /// frame and the one before drew, so an unchanged frame still reports what it covers.
+    ///
+    /// ```
+    /// # use lottier::{Composition, PixelFormat, PixelRect, Player, Surface};
+    /// # let json = br#"{"v":"5.7.4","fr":30,"ip":0,"op":60,"w":64,"h":64,"layers":[]}"#;
+    /// # let mut player = Player::new(Composition::from_slice(json)?);
+    /// let mut pixels = vec![0u8; 64 * 64 * 4];
+    /// let mut surface = Surface::new(&mut pixels, 64, 64, 64 * 4, PixelFormat::Rgba8Premul)?;
+    /// assert_eq!(player.render(0.0, &mut surface)?, PixelRect::new(0, 0, 64, 64));
+    /// // Nothing drawn in either frame: nothing to update.
+    /// assert!(player.render(1.0, &mut surface)?.is_empty());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    pub fn render(&mut self, frame: f32, surface: &mut Surface<'_>) -> Result<PixelRect, Error> {
         let inner = &self.comp.inner;
         let viewport = Viewport::fit(
             inner.model.exact_width,
@@ -287,7 +379,25 @@ impl Player {
         let format = surface.format();
         let empty = Surface::new(&mut [], 0, 0, 0, format)?;
         let taken = core::mem::replace(surface, empty);
-        *surface = self.backend.draw(&self.list, &inner.images, taken);
-        Ok(())
+        let (drawn_surface, drawn) = self.backend.draw(&self.list, &inner.images, taken);
+        *surface = drawn_surface;
+        let (width, height) = (surface.width(), surface.height());
+        let this = LastFrame {
+            width,
+            height,
+            format,
+            drawn,
+        };
+        let dirty = match self.last.replace(this) {
+            Some(last) if (last.width, last.height, last.format) == (width, height, format) => {
+                match (last.drawn, drawn) {
+                    (Some(a), Some(b)) => PixelRect::covering(a.union(&b), width, height),
+                    (Some(r), None) | (None, Some(r)) => PixelRect::covering(r, width, height),
+                    (None, None) => PixelRect::default(),
+                }
+            }
+            _ => PixelRect::new(0, 0, width, height),
+        };
+        Ok(dirty)
     }
 }

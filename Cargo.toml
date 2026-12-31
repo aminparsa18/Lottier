@@ -16,7 +16,8 @@ version = "0.0.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/aminparsa18/Lottier"
-# rust-version is set when the first version is published (planning.md §6).
+# The oldest toolchain that builds the crates (planning.md D55): let chains need 1.88. CI checks it.
+rust-version = "1.88"
 
 [workspace.dependencies]
 lottier-geom = { path = "crates/lottier-geom", version = "0.0.0", default-features = false }

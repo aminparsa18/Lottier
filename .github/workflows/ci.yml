@@ -34,6 +34,18 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Each feature on its own (planning.md M8): code behind one feature must not need another.
+      - name: clippy per feature
+        run: |
+          for c in lottier-format lottier; do
+            cargo clippy -p "$c" --all-targets --no-default-features -- -D warnings
+          done
+          for f in std gzip dotlottie; do
+            cargo clippy -p lottier-format --all-targets --no-default-features --features "$f" -- -D warnings
+          done
+          for f in std gzip dotlottie png jpeg webp images; do
+            cargo clippy -p lottier --all-targets --no-default-features --features "$f" -- -D warnings
+          done
 
   test:
     name: test (${{ matrix.os }})
@@ -76,6 +88,42 @@ jobs:
       - run: >-
           cargo build --target wasm32-unknown-unknown --no-default-features
           -p lottier-geom -p lottier-format -p lottier-raster -p lottier
+
+  msrv:
+    name: MSRV (1.88)
+    runs-on: ubuntu-latest
+    # Builds only: 1.88's dead-code lint reports code that later versions see as used.
+    env:
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.88
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p lottier-geom -p lottier-format -p lottier-raster -p lottier -p lottier-cli
+      - run: >-
+          cargo check --no-default-features
+          -p lottier-geom -p lottier-format -p lottier-raster -p lottier
+
+  docs:
+    name: docs
+    runs-on: ubuntu-latest
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo doc --no-deps -p lottier-geom -p lottier-format -p lottier-raster -p lottier
+
+  package:
+    name: cargo package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Builds each crate from its package alone, the others from theirs (planning.md M8.2).
+      - run: cargo package -p lottier-geom -p lottier-format -p lottier-raster -p lottier
 
   deny:
     name: cargo-deny
