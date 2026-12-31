@@ -100,6 +100,11 @@ pub fn render_and_check(data: &[u8]) {
     let Ok(comp) = lottier::Composition::from_slice_with(data, &render_options()) else {
         return;
     };
+    render_composition(comp);
+}
+
+/// Renders a loaded composition and checks it as [`render_and_check`] does.
+pub fn render_composition(comp: lottier::Composition) {
     let (ip, n) = (comp.in_point(), comp.frame_count());
     let frames = [ip, ip + n / 2.0, ip + n * 0.75, ip - 0.5, ip + n + 1.25];
     let mut player = lottier::Player::new(comp);

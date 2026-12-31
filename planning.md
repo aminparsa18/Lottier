@@ -158,7 +158,7 @@ flowchart BT
     scene[lottier-scene]:::planned
     facade[lottier]
     cli[lottier-cli]
-    capi[lottier-capi]:::planned
+    capi[lottier-capi]
     wasm[lottier-wasm]:::planned
     xtask[xtask]
 
@@ -171,7 +171,7 @@ flowchart BT
     raster --> geom
     cli --> format
     cli --> facade
-    capi -.-> facade
+    capi --> facade
     wasm -.-> facade
     xtask --> format
 
@@ -2456,7 +2456,8 @@ Found while planning (2026-12-31):
     library crates together, each verified against the others' packages); the clippy job runs
     `lottier-format` and `lottier` with no default features and with each feature alone.
     `lottier-cli` keeps `publish = false` until M8.6 (D55 publishes it).
-- **M8.3. C API** (`crates/lottier-capi`, names and header per D51-D53). Opaque handles:
+- **M8.3. C API** ✅ Done (`crates/lottier-capi`, names and header per D51-D53). Opaque
+  handles:
   `lottier_composition` (load from bytes with options; external images through a callback
   with a `void *user` that copies what it is given before returning; feature report and
   warnings as counts and strings; size, frame rate, in and out points, markers),
@@ -2469,6 +2470,46 @@ Found while planning (2026-12-31):
   and run in CI on Linux, macOS and Windows (MSVC), and under AddressSanitizer on Linux. Rust
   tests call every function, null and bad arguments included; Miri runs them. Fuzz: the
   `render` target through the C API is not needed (same code); one through the callback is.
+  Landed (ADR 0011). Two departures from the plan: errors go into a `lottier_error` the
+  caller provides, not a message kept per handle (a load that fails has no handle to keep it
+  in); and macOS runs the example locally, not in CI (the workflow keeps macOS to `test`, its
+  minutes costing 10x).
+  - `crates/lottier-capi`: library `lottier` (`liblottier.so`/`.dylib`/`.a`, `lottier.dll`),
+    `cdylib` and `staticlib` only: an `rlib` would be `target/*/liblottier.rlib`, the facade's
+    file name (Cargo warns of the collision, and may refuse it later), so the tests are unit
+    tests and no other crate links the C API as Rust;
+    `include/lottier.h` from cbindgen 0.29.4 (committed). Handles `lottier_composition`
+    (load from bytes with options and an image resolver; size, frame rate, in and out points,
+    frame count, markers, unsupported features and warnings as strings it owns),
+    `lottier_dotlottie` (read, animation ids, initial id, load by id with
+    `LOTTIER_NOT_FOUND`), `lottier_player` (render into the caller's RGBA8 or BGRA8 buffer,
+    with the dirty rectangle) and `lottier_load_options` (each limit by a `LOTTIER_LIMIT_`
+    constant, so new limits change no layout). `lottier_error` holds the status, the offset
+    and a 512-byte message cut at a character, written whole with `ptr::write`, so
+    uninitialized memory is fine; NULL means no error wanted. Strings handed out stop at an
+    interior NUL. The image callback's bytes are copied, then given back through `release`.
+    `build.rs` names the shared library as installed (`@rpath/liblottier.dylib`, soname
+    `liblottier.so`): a prebuilt dylib otherwise named the path it was built at.
+  - `unsafe` only in `src/ffi.rs` (D51), every block with `// SAFETY:`; `lib.rs` is
+    `#![deny(unsafe_code)]`. CLAUDE.md's rule and ADR 0011 say so.
+  - Tests: `src/capi_tests.rs` (7) calls every function, with NULL and bad arguments (unknown
+    limits and formats, overflowing sizes, short strides, non-UTF-8 ids, damaged archives);
+    pixels and dirty rectangles equal the facade's, a player outlives its composition, every
+    limit constant sets its own `LoadOptions` field and reads its default back; two unit tests
+    for message cutting. All pass under Miri (7 minutes; `-Zmiri-disable-isolation` to read
+    the fixtures).
+  - `examples/c/render.c`: one frame to PPM over white, printing the composition's report,
+    external images read beside the file through the callback; builds with `-Wall -Wextra
+    -Werror -pedantic`. Run here on macOS against the dylib and, under ASan and UBSan,
+    against the static library (JSON, `.tgs`, `.lottie`, images, a load error).
+  - CI: `capi` (Linux: the example against the shared library, and the static one under
+    ASan, UBSan and LeakSanitizer; Windows: MSVC against the DLL), `capi-header` (a fresh
+    header must equal the committed one), `capi-miri`.
+  - Fuzz: target `images` (the facade's image callback serving the input's second part, so
+    damaged images reach the decoders; generated documents name external `img.png`): 86 774
+    runs in 90 s clean; in CI's fuzz matrix, with a seed. It goes through the facade, not the
+    C API, which has no `rlib` to link; a first version through the C API ran 81 617 runs
+    clean, `release` always given back exactly what `resolve` gave.
 - **M8.4. WebAssembly package** (`crates/lottier-wasm`, npm package `lottier`, D54). wasm-bindgen
   classes `Composition` (from bytes; external images from a map the JS wrapper fills: it asks
   which images a file names, fetches them, then loads; dotLottie animations listed and picked

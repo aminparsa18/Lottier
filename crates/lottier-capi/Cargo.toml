@@ -1,0 +1,26 @@
+[package]
+name = "lottier-capi"
+description = "C API for Lottier, a Lottie animation renderer: liblottier and lottier.h"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+# Shipped as source and as prebuilt libraries on a GitHub release, not on crates.io (D53).
+publish = false
+
+[lib]
+# liblottier.so / liblottier.dylib / lottier.dll, liblottier.a / lottier.lib (D53). No `rlib`:
+# it would be target/*/liblottier.rlib, the facade's file name too. The tests are unit tests.
+name = "lottier"
+crate-type = ["cdylib", "staticlib"]
+# Its documentation is the header; rustdoc would write over the facade's (same name).
+doc = false
+
+[dependencies]
+# Renamed: the library itself is called `lottier`.
+facade = { package = "lottier", path = "../lottier", version = "0.0.0" }
+
+[lints]
+workspace = true

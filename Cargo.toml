@@ -6,6 +6,7 @@ members = [
     "crates/lottier-raster",
     "crates/lottier",
     "crates/lottier-cli",
+    "crates/lottier-capi",
     "xtask",
 ]
 # Built on its own by cargo-fuzz (nightly).
