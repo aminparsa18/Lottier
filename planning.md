@@ -1156,11 +1156,15 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   checked in CI.
 
 - **D56. Mobile libraries: a `mobile` profile, PNG only** (decided 2027-01-01 by the owner,
-  planning M9). The Android and iOS builds of `lottier-capi` use `[profile.mobile]`: release
-  with `panic = "abort"`, `strip`, and `opt-level = "z"` only for `lottier-format` and the
-  image decoders, which run once per load. `opt-level = "s"` or `"z"` for everything is 1.9x
-  or 2.6x slower per frame (fat LTO then optimizes the whole library for size, so keeping the
-  renderer's crates at 3 does not help: still 1.9x). They decode PNG only (`lottier-capi`'s
+  planning M9; revised the same day, see below). The Android and iOS builds of `lottier-capi`
+  use `[profile.mobile]`: release with `panic = "abort"` and `strip`, no part built for size.
+  `opt-level = "s"` or `"z"` for everything is 1.9x or 2.6x slower per frame (fat LTO then
+  optimizes the whole library for size, so keeping the renderer's crates at 3 does not help:
+  still 1.9x). The first version (#101) built `lottier-format` and the decoders with `"z"`
+  (859 KB); it drew at the same speed but **parsed 2.3x slower**, which only a parse A/B
+  showed. `"s"` for the parser alone: 949 KB, parsing 1.09x slower. The owner chose no
+  slowdown: 1.03 MB. In a PNG-only build, the decoders at `"z"` save nothing. They decode PNG
+  only (`lottier-capi`'s
   features `png`, `jpeg`, `webp`): JPEG and WebP are 310 KB of the 1.6 MB library, and images
   in Lottie files are mostly PNG; a JPEG or WebP image loads with a warning and draws nothing.
   Desktop, C and wasm builds are unchanged.
@@ -2682,13 +2686,17 @@ Found while planning (2026-12-31):
     against release measured x1.001).
   - `lottier-capi` features `images` (default) = `png` + `jpeg` + `webp`: without decoders
     944 KB, PNG only 1.06 MB (release profile).
-  - `[profile.mobile]` (D56) and `cargo xtask mobile`: PNG only, **859 KB** for `arm64-v8a`
-    (from 1.59 MB), 1.01 MB for `x86_64`; the iOS library adds 745 KB to a linked, stripped
+  - `[profile.mobile]` (D56) and `cargo xtask mobile`: PNG only, **1.03 MB** for `arm64-v8a`
+    (from 1.59 MB), 1.20 MB for `x86_64`; the iOS library adds 957 KB to a linked, stripped
     app. Each library links `examples/c/render.c`; the `.so` files need only libc, libm and
     libdl, export the header's 28 functions, and have 16 KB-aligned segments (Android 15).
-  - `cargo xtask bench-compare --render --ab-profile mobile`: **no measurable difference**,
-    per-file median mobile/release 0.954 (95% interval 0.781-1.128), every round agrees (a
-    busy machine, load average 5-7: the interval is wide).
+  - Parser built for size (`cargo xtask bench-compare --ab-profile`, 530 files): `"z"`
+    (859 KB) median 2.312 (2.270-2.354), `"s"` (949 KB) 1.089 (1.081-1.097), both slower in
+    every round. Only the render A/B was run before #101 merged: parse speed is checked too
+    from now on.
+  - The profile as shipped, against release: parse **no measurable
+    difference**, median 0.997 (0.987-1.007); render **no measurable difference**, median
+    1.001 (0.996-1.006) (load average about 3 in both).
   - The release workflow ships both (jobs `android`, `ios`; sizes in `sizes.txt` and the job
     summary); CI builds Android on every change (job `mobile`), iOS is checked on a Mac
     before a release (docs/release.md).

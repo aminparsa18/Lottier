@@ -196,7 +196,8 @@ MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri test -p lottier-capi   # 
 cargo build -p lottier-capi --release      # then examples/c/README.md builds the C example
 cargo xtask mobile [--android] [--ios]     # Android .so (ANDROID_NDK_HOME) + iOS XCFramework,
                                            # mobile profile, PNG only, into out/mobile/
-cargo xtask bench-compare --render --ab-profile mobile   # a size profile must keep render speed
+cargo xtask bench-compare [--render] --ab-profile mobile   # a profile change must keep parse
+                                           # AND render speed: run both
 cargo xtask wasm [--test] [--no-images]    # npm package into out/wasm/npm/; --test: Node vs native
                                            # (needs wasm-bindgen-cli at Cargo.lock's version, Node)
 cargo xtask wasm --serve [port]            # demo page at http://127.0.0.1:8080/

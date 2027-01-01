@@ -9,7 +9,8 @@ All notable changes to Lottier's public API are recorded here. The format follow
 - C API (`lottier-capi`): features `images` (default), `png`, `jpeg`, `webp`, so the library
   can be built with fewer image decoders (`--no-default-features --features png`).
 - Android (`arm64-v8a`, `x86_64`) and iOS (XCFramework) builds of the C library on GitHub
-  releases, built for size with PNG as the only image format (`cargo xtask mobile`).
+  releases, smaller than the desktop builds: PNG as the only image format, no unwinding
+  (`cargo xtask mobile`).
 
 ## [0.1.0] - 2026-12-31
 
