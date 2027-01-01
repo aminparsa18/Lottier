@@ -18,9 +18,19 @@ crate-type = ["cdylib", "staticlib"]
 # Its documentation is the header; rustdoc would write over the facade's (same name).
 doc = false
 
+[features]
+default = ["images"]
+# Image layers: PNG, JPEG and WebP decoders (planning.md M9: about a quarter of the library).
+# Without them an image asset loads with a warning and draws nothing; one format alone is
+# `--no-default-features --features png`.
+images = ["png", "jpeg", "webp"]
+png = ["facade/png"]
+jpeg = ["facade/jpeg"]
+webp = ["facade/webp"]
+
 [dependencies]
 # Renamed: the library itself is called `lottier`.
-facade = { package = "lottier", path = "../lottier", version = "0.1.0" }
+facade = { package = "lottier", path = "../lottier", version = "0.1.0", default-features = false, features = ["std", "gzip", "dotlottie"] }
 
 [lints]
 workspace = true

@@ -375,6 +375,12 @@ lottier_player_free(player);
 - A composition may be used from several threads at once, a player from one at a time. Strings
   Lottier returns belong to the handle they came from.
 
+Android and iOS: each GitHub release has `liblottier.so` for `arm64-v8a` and `x86_64`
+(in the `jniLibs/` layout Gradle reads) and `Lottier.xcframework` for iOS devices and the
+simulator (`import Lottier` from Swift). They are built for size (`cargo xtask mobile`) and
+decode PNG images only; build `lottier-capi` yourself with the `jpeg` or `webp` feature if your
+animations have those.
+
 [`examples/c/render.c`](../examples/c/render.c) is a complete program (one frame to a PPM image,
 external images from beside the file), with build lines for Linux, macOS and Windows in its
 [README](../examples/c/README.md).

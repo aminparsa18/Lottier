@@ -1,8 +1,8 @@
 name: Release
 
-# On a version tag (v0.1.0…): builds the C libraries for each platform and the npm package, and
-# attaches them to a *draft* GitHub release for the owner to review and publish (planning.md
-# D53, D55; docs/release.md). Publishing to crates.io and npm is done by hand, not here.
+# On a version tag (v0.1.0…): builds the C libraries for each platform (Android and iOS too:
+# `cargo xtask mobile`) and the npm package, and attaches them to a *draft* GitHub release for
+# the owner to review and publish (planning.md D53, D55; docs/release.md). Publishing to crates.io and npm is done by hand, not here.
 
 on:
   push:
@@ -69,6 +69,56 @@ jobs:
           name: capi-${{ matrix.target }}
           path: lottier-capi-*.*z*
 
+  android:
+    # Mobile profile, PNG only (planning.md M9); the sizes go to the job summary and the archive.
+    name: C library (Android)
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: NDK 28.2 and the libraries
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" > /dev/null
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" cargo xtask mobile --android
+      - name: archive
+        run: |
+          name="lottier-capi-${{ needs.version.outputs.version }}-android"
+          mkdir "$name"
+          cp -R out/mobile/android/include out/mobile/android/jniLibs out/mobile/sizes.txt "$name/"
+          cp LICENSE crates/lottier-capi/README.md "$name/"
+          tar czf "$name.tar.gz" "$name"
+          cat out/mobile/sizes.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capi-android
+          path: lottier-capi-*.tar.gz
+
+  ios:
+    name: C library (iOS XCFramework)
+    needs: version
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+      - run: cargo xtask mobile --ios
+      - name: archive
+        run: |
+          name="lottier-capi-${{ needs.version.outputs.version }}-ios"
+          mkdir "$name"
+          cp -R out/mobile/Lottier.xcframework out/mobile/sizes.txt "$name/"
+          cp LICENSE crates/lottier-capi/README.md "$name/"
+          ditto -c -k --keepParent "$name" "$name.zip"
+          cat out/mobile/sizes.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: capi-ios
+          path: lottier-capi-*.zip
+
   npm:
     name: npm package
     needs: version
@@ -95,7 +145,7 @@ jobs:
 
   release:
     name: draft release
-    needs: [version, capi, npm]
+    needs: [version, capi, android, ios, npm]
     runs-on: ubuntu-latest
     permissions:
       contents: write

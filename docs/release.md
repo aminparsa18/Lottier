@@ -10,13 +10,17 @@ What a release ships:
 |---|---|---|
 | `lottier-geom`, `lottier-format`, `lottier-raster`, `lottier`, `lottier-cli` | crates.io | `cargo publish`, in that order |
 | `liblottier` + `lottier.h` (Linux x86_64, macOS arm64 and x86_64, Windows x86_64) | GitHub release | `.github/workflows/release.yml`, on the tag |
+| Android `liblottier.so` (`arm64-v8a`, `x86_64`) and iOS `Lottier.xcframework`, PNG only | GitHub release | the same workflow, through `cargo xtask mobile` |
 | npm package `lottier` | npm | `npm publish` of the tarball the workflow attaches |
 
 `lottier-capi`, `lottier-wasm` and `xtask` are not published to crates.io (`publish = false`).
 
 ## 1. Prepare (a pull request)
 
-- [ ] `main` is green in CI, including `wasm-package`, `capi`, `capi-miri` and the fuzz jobs.
+- [ ] `main` is green in CI, including `wasm-package`, `capi`, `capi-miri`, `mobile` and the
+      fuzz jobs.
+- [ ] On a Mac: `cargo xtask mobile` (CI builds Android only); compare `out/mobile/sizes.txt`
+      with the last release's.
 - [ ] Set the version in `Cargo.toml` (`[workspace.package] version`, and the `version` of the
       three entries in `[workspace.dependencies]`) and in the path dependencies that name one
       (`rg 'version = "' crates/*/Cargo.toml xtask/Cargo.toml`). Breaking changes in 0.x raise
@@ -48,7 +52,9 @@ What a release ships:
 - [ ] The `Release` workflow checks the tag against the version, builds the C libraries and the
       npm tarball (after the Node check), and makes a **draft** release with them and the
       CHANGELOG section as notes. Check the assets: each C archive holds `include/lottier.h`,
-      `lib/` (shared and static), `LICENSE`, `README.md`.
+      `lib/` (shared and static), `LICENSE`, `README.md`; the Android one `include/`,
+      `jniLibs/<abi>/liblottier.so` and `sizes.txt`, the iOS one `Lottier.xcframework` and
+      `sizes.txt` (the sizes are in each job's summary too).
 
 ## 3. Publish (after the owner's go-ahead)
 
