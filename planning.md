@@ -2360,7 +2360,7 @@ rendering changes.
     with a recorded threshold of 0.031. 14 are out of scope (slots, audio, text, 3D, effects).
     The 22 failures are the JSON files that failed before.
 
-### M8. Bindings and first release
+### M8. Bindings and first release ✅ Done
 - C API with `cbindgen` header and a small C example; WebAssembly package with a JS demo page.
 - Documentation (rustdoc for every public item, a guide in `docs/`), crates.io release 0.1.0.
 - Exit: published crates, C and wasm examples built in CI.
@@ -2613,6 +2613,14 @@ Found while planning (2026-12-31):
     `regenerate_card` with #96's code). The checklist's local checks pass: golden fixtures
     (119), corpus 330 of 352 (93.8%, as at M8.1), `--no-default-features` tests, MSRV 1.88,
     `cargo deny`, the publish dry run of all five crates.
+  - **Released 0.1.0** (tag `v0.1.0` on `e62cd7d`, 2026-12-31; published 2027-01-01, with the
+    owner's go-ahead, from a clean checkout of the tag): `lottier-geom`, `lottier-format`,
+    `lottier-raster`, `lottier` and `lottier-cli` on crates.io (the first upload was refused
+    until the account had a verified email; nothing went up before that); the npm package
+    `lottier` 0.1.0, published by the owner (npm asks for a one-time password); the GitHub
+    release with the C libraries for four targets and the npm tarball, built by the release
+    workflow. `cargo install lottier-cli` from crates.io installs a working `lottier`.
+    **M8's exit is met**: published crates, the C and wasm examples built in CI.
 
 
 ### M9. After v1
