@@ -36,6 +36,8 @@ side 512 px, at D27's three frames; per file the first frame (a new player) and 
 modes:
   (default)          Lottier (working tree) vs rlottie vs tlottie
   --ab <rev>         working tree vs <rev> (a commit, branch or tag), alternating old and new
+  --ab-profile <p>   the working tree built with the release profile vs with the workspace's
+                     profile <p> (such as mobile), alternating
   --render           render speed instead of parse speed (with either mode above)
 
 options:
@@ -47,6 +49,8 @@ options:
 struct Options {
     rounds: usize,
     ab: Option<String>,
+    /// `--ab-profile`: a profile of the workspace's Cargo.toml.
+    ab_profile: Option<String>,
     engines: Vec<String>,
     files: Option<PathBuf>,
     live: bool,
@@ -57,6 +61,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
     let mut o = Options {
         rounds: 3,
         ab: None,
+        ab_profile: None,
         engines: vec!["lottier".into(), "rlottie".into(), "tlottie".into()],
         files: None,
         live: true,
@@ -74,6 +79,7 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
                     .ok_or("--rounds needs a positive number")?;
             }
             "--ab" => o.ab = Some(value()?),
+            "--ab-profile" => o.ab_profile = Some(value()?),
             "--engines" => {
                 o.engines = value()?.split(',').map(|s| s.trim().to_string()).collect();
                 if let Some(bad) = o
@@ -98,6 +104,9 @@ fn parse_args(args: &[String]) -> Result<Options, String> {
             other => return Err(format!("unknown option `{other}`\n\n{HELP}")),
         }
     }
+    if o.ab.is_some() && o.ab_profile.is_some() {
+        return Err("--ab and --ab-profile compare different things: give one".to_string());
+    }
     Ok(o)
 }
 
@@ -116,13 +125,18 @@ pub fn run(args: &[String]) -> ExitCode {
         }
     };
     let root = crate::workspace_root();
-    let (title, labels, subject) = match &opts.ab {
-        Some(rev) => (
+    let (title, labels, subject) = match (&opts.ab, &opts.ab_profile) {
+        (Some(rev), _) => (
             format!("A/B: {rev} → working tree"),
             vec!["old".to_string(), "new".to_string()],
             1,
         ),
-        None => {
+        (None, Some(profile)) => (
+            format!("A/B: release → {profile} profile"),
+            vec!["old".to_string(), "new".to_string()],
+            1,
+        ),
+        (None, None) => {
             let subject = opts
                 .engines
                 .iter()
@@ -243,13 +257,33 @@ fn run_inner(
         let tree = build.join("ab-old");
         checkout(root, &tree, &sha)?;
         state.phase = Phase::Building(format!("lottier-timer for {rev}"));
-        let old = build_lottier(root, &tree, &build.join("old"), opts.render, state, display)?;
+        let old_dir = build.join("old");
+        let old = build_lottier(root, &tree, &old_dir, opts.render, None, state, display)?;
         engines.push(Engine {
             label: "old".into(),
             bin: old,
         });
         state.phase = Phase::Building("lottier-timer for the working tree".into());
-        let new = build_lottier(root, root, &build.join("new"), opts.render, state, display)?;
+        let new_dir = build.join("new");
+        let new = build_lottier(root, root, &new_dir, opts.render, None, state, display)?;
+        engines.push(Engine {
+            label: "new".into(),
+            bin: new,
+        });
+    } else if let Some(name) = &opts.ab_profile {
+        let profile = Some(workspace_profile(root, name)?);
+        state.phase = Phase::Building("lottier-timer, release profile".into());
+        display.show(state, true);
+        let old_dir = build.join("old");
+        let old = build_lottier(root, root, &old_dir, opts.render, None, state, display)?;
+        engines.push(Engine {
+            label: "old".into(),
+            bin: old,
+        });
+        state.phase = Phase::Building(format!("lottier-timer, {name} profile"));
+        display.show(state, true);
+        let new_dir = build.join("new");
+        let new = build_lottier(root, root, &new_dir, opts.render, profile, state, display)?;
         engines.push(Engine {
             label: "new".into(),
             bin: new,
@@ -260,7 +294,10 @@ fn run_inner(
             display.show(state, true);
             let r = opts.render;
             let bin = match name.as_str() {
-                "lottier" => build_lottier(root, root, &build.join("lottier"), r, state, display)?,
+                "lottier" => {
+                    let dir = build.join("lottier");
+                    build_lottier(root, root, &dir, r, None, state, display)?
+                }
                 "tlottie" => build_tlottie(root, &build.join("tlottie"), r, state, display)?,
                 _ => build_rlottie(root, &build, r, state, display)?,
             };
@@ -278,7 +315,7 @@ fn run_inner(
     for round in 0..state.rounds {
         for k in 0..n {
             // Rotate the order every round so no engine always runs first.
-            let col = if opts.ab.is_some() {
+            let col = if opts.ab.is_some() || opts.ab_profile.is_some() {
                 if round % 2 == 0 { k } else { n - 1 - k }
             } else {
                 (k + round) % n
@@ -353,7 +390,12 @@ fn run_inner(
         machine,
         loads,
         old_rev,
-        ab: opts.ab.clone(),
+        // `--ab-profile` has no old commit: `ab` alone says what is compared.
+        ab: opts.ab.clone().or_else(|| {
+            opts.ab_profile
+                .as_ref()
+                .map(|p| format!("release profile → {p} profile"))
+        }),
     };
     let card = summary_card(state, &meta);
     if let Some(svg) = &card {
@@ -746,16 +788,70 @@ fn toml_str(p: &Path) -> String {
     format!("\"{s}\"")
 }
 
-/// Writes a one-binary crate in `dir` and builds it in release mode; returns the binary.
+/// A profile of the workspace's Cargo.toml, for `--ab-profile`.
+struct Profile {
+    name: String,
+    /// Its `[profile.<name>]` tables, package overrides included, as TOML.
+    toml: String,
+}
+
+/// Reads profile `name` from the workspace's Cargo.toml. It must inherit `release`: the
+/// generated crate's release profile is the workspace's, so it keeps the same meaning there.
+fn workspace_profile(root: &Path, name: &str) -> Result<Profile, String> {
+    let path = root.join("Cargo.toml");
+    let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let doc: toml::Table = text
+        .parse()
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    let table = doc
+        .get("profile")
+        .and_then(|p| p.get(name))
+        .and_then(toml::Value::as_table)
+        .ok_or(format!("{}: no [profile.{name}]", path.display()))?;
+    if table.get("inherits").and_then(toml::Value::as_str) != Some("release") {
+        return Err(format!(
+            "[profile.{name}] must inherit \"release\" to be compared with it"
+        ));
+    }
+    let mut profiles = toml::Table::new();
+    profiles.insert(name.to_string(), toml::Value::Table(table.clone()));
+    let mut wrapper = toml::Table::new();
+    wrapper.insert("profile".to_string(), toml::Value::Table(profiles));
+    let toml = toml::to_string(&wrapper).map_err(|e| format!("[profile.{name}]: {e}"))?;
+    Ok(Profile {
+        name: name.to_string(),
+        toml,
+    })
+}
+
+/// A one-binary crate for a timing program.
+struct TimerCrate<'a> {
+    /// Where its manifest and target directory go.
+    dir: &'a Path,
+    name: &'a str,
+    source: &'a Path,
+    /// Its `[dependencies]` line.
+    dependency: &'a str,
+    /// The lock file to copy, so dependency versions match the source tree's.
+    lock: &'a Path,
+    /// Built with this profile instead of release.
+    profile: Option<&'a Profile>,
+}
+
+/// Writes the crate and builds it; returns the binary.
 fn build_crate(
-    dir: &Path,
-    name: &str,
-    source: &Path,
-    dependency: &str,
-    lock: &Path,
+    krate: &TimerCrate,
     state: &mut State,
     display: &mut Display,
 ) -> Result<PathBuf, String> {
+    let TimerCrate {
+        dir,
+        name,
+        source,
+        dependency,
+        lock,
+        profile,
+    } = *krate;
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let manifest = format!(
         "# Generated by `cargo xtask bench-compare`.\n\
@@ -763,8 +859,10 @@ fn build_crate(
          [workspace]\n\n\
          [[bin]]\nname = \"{name}\"\npath = {}\n\n\
          [dependencies]\n{dependency}\n\n\
-         [profile.release]\nopt-level = 3\nlto = \"fat\"\ncodegen-units = 1\ndebug = \"line-tables-only\"\n",
-        toml_str(source)
+         [profile.release]\nopt-level = 3\nlto = \"fat\"\ncodegen-units = 1\ndebug = \"line-tables-only\"\n\
+         {}",
+        toml_str(source),
+        profile.map_or("", |p| p.toml.as_str())
     );
     let manifest_path = dir.join("Cargo.toml");
     std::fs::write(&manifest_path, manifest)
@@ -775,11 +873,18 @@ fn build_crate(
     }
     let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
     let mut cmd = Command::new(cargo);
-    cmd.args(["build", "--release", "--quiet", "--manifest-path"])
-        .arg(&manifest_path)
-        .env("CARGO_TARGET_DIR", dir.join("target"));
+    let profile_name = profile.map_or("release", |p| p.name.as_str());
+    cmd.args([
+        "build",
+        "--profile",
+        profile_name,
+        "--quiet",
+        "--manifest-path",
+    ])
+    .arg(&manifest_path)
+    .env("CARGO_TARGET_DIR", dir.join("target"));
     wait_with_display(cmd, state, display)?;
-    Ok(dir.join("target/release").join(name))
+    Ok(dir.join("target").join(profile_name).join(name))
 }
 
 fn build_lottier(
@@ -787,6 +892,7 @@ fn build_lottier(
     source_root: &Path,
     dir: &Path,
     render: bool,
+    profile: Option<Profile>,
     state: &mut State,
     display: &mut Display,
 ) -> Result<PathBuf, String> {
@@ -809,15 +915,15 @@ fn build_lottier(
             ),
         )
     };
-    build_crate(
+    let krate = TimerCrate {
         dir,
         name,
-        &root.join(source),
-        &dep,
-        &source_root.join("Cargo.lock"),
-        state,
-        display,
-    )
+        source: &root.join(source),
+        dependency: &dep,
+        lock: &source_root.join("Cargo.lock"),
+        profile: profile.as_ref(),
+    };
+    build_crate(&krate, state, display)
 }
 
 fn build_tlottie(
@@ -852,15 +958,15 @@ fn build_tlottie(
         "tlottie = {{ path = {}, default-features = false, features = [{features}] }}",
         toml_str(&tl)
     );
-    build_crate(
+    let krate = TimerCrate {
         dir,
         name,
-        &root.join(source),
-        &dep,
-        &tl.join("Cargo.lock"),
-        state,
-        display,
-    )
+        source: &root.join(source),
+        dependency: &dep,
+        lock: &tl.join("Cargo.lock"),
+        profile: None,
+    };
+    build_crate(&krate, state, display)
 }
 
 fn build_rlottie(
@@ -1090,7 +1196,10 @@ fn report(state: &State, meta: &Meta) -> String {
                 short_sha(sha)
             );
         }
-        _ => {
+        (Some(profiles), None) => {
+            let _ = writeln!(r, "# {what} A/B: {profiles}\n");
+        }
+        (None, _) => {
             let _ = writeln!(r, "# {what}: {}\n", state.columns.join(" vs "));
         }
     }
@@ -1858,7 +1967,14 @@ fn summary_card(state: &State, meta: &Meta) -> Option<String> {
                 format!("Lower is better; relative to the old commit. {verdict}"),
             )
         }
-        _ => {
+        (Some(profiles), None) => {
+            let verdict = s.versus.first().map(headline).unwrap_or_default();
+            (
+                format!("Lottier {what}: {profiles}"),
+                format!("Lower is better; relative to the release profile. {verdict}"),
+            )
+        }
+        (None, _) => {
             let others: Vec<&str> = state
                 .columns
                 .iter()

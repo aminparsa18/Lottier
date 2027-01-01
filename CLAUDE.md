@@ -108,8 +108,10 @@ crates/lottier          public facade: Composition, Player (render returns a dir
                         with `--sample`, allocation counts with `--allocs`; planning-render.md §3);
                         src/math.rs (float functions: std or libm, D28)
 xtask/                  `cargo xtask corpus [--check] [--offline]`; wasm (src/wasm.rs: npm package,
-                        Node check, demo server); bench-compare (parse speed
-                        and memory, or render speed with --render; src/bench.rs) with a live dashboard (src/live.rs), statistics
+                        Node check, demo server); mobile (src/mobile.rs: Android jniLibs and the
+                        iOS XCFramework with the `mobile` profile, PNG only, sizes.txt); bench-compare (parse speed
+                        and memory, or render speed with --render; --ab-profile <p>: release
+                        vs a workspace profile; src/bench.rs) with a live dashboard (src/live.rs), statistics
                         (src/stats.rs) and an SVG summary card (src/svg.rs); golden (src/golden.rs:
                         manifest tests/golden/manifest.toml, refs tests/golden/refs/, HTML report in
                         out/golden/; --corpus in src/golden_corpus.rs: D27's exit over the corpus,
@@ -144,7 +146,7 @@ crates/lottier-capi     C API (M8.3; D51-D53, ADR 0011): library `lottier` (libl
                         helpers, src/ffi.rs every exported function (the only `unsafe`); build.rs
                         sets the install name / soname; src/capi_tests.rs calls every function,
                         NULL and bad arguments included, comparing pixels with the facade (run
-                        under Miri too). cdylib + staticlib only: an rlib would collide with the
+                        under Miri too). Features images (png, jpeg, webp). cdylib + staticlib only: an rlib would collide with the
                         facade's liblottier.rlib, so tests are unit tests. Not on crates.io
 crates/lottier-wasm     wasm-bindgen bindings (M8.4, D54): src/lib.rs (LoadOptions, externalImages,
                         ImageSet, Composition, DotLottie, Player rendering into its own buffer,
@@ -192,6 +194,9 @@ cbindgen --config crates/lottier-capi/cbindgen.toml --crate lottier-capi \
   --output crates/lottier-capi/include/lottier.h   # after a C API change (cbindgen 0.29.4, D52)
 MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri test -p lottier-capi   # ~7 min
 cargo build -p lottier-capi --release      # then examples/c/README.md builds the C example
+cargo xtask mobile [--android] [--ios]     # Android .so (ANDROID_NDK_HOME) + iOS XCFramework,
+                                           # mobile profile, PNG only, into out/mobile/
+cargo xtask bench-compare --render --ab-profile mobile   # a size profile must keep render speed
 cargo xtask wasm [--test] [--no-images]    # npm package into out/wasm/npm/; --test: Node vs native
                                            # (needs wasm-bindgen-cli at Cargo.lock's version, Node)
 cargo xtask wasm --serve [port]            # demo page at http://127.0.0.1:8080/

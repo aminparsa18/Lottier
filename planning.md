@@ -1155,6 +1155,16 @@ Each entry: what was decided and why. Record new ones here (and as an ADR if sig
   go-ahead each time. MSRV is the oldest toolchain that builds, set as `rust-version` and
   checked in CI.
 
+- **D56. Mobile libraries: a `mobile` profile, PNG only** (decided 2027-01-01 by the owner,
+  planning M9). The Android and iOS builds of `lottier-capi` use `[profile.mobile]`: release
+  with `panic = "abort"`, `strip`, and `opt-level = "z"` only for `lottier-format` and the
+  image decoders, which run once per load. `opt-level = "s"` or `"z"` for everything is 1.9x
+  or 2.6x slower per frame (fat LTO then optimizes the whole library for size, so keeping the
+  renderer's crates at 3 does not help: still 1.9x). They decode PNG only (`lottier-capi`'s
+  features `png`, `jpeg`, `webp`): JPEG and WebP are 310 KB of the 1.6 MB library, and images
+  in Lottie files are mostly PNG; a JPEG or WebP image loads with a warning and draws nothing.
+  Desktop, C and wasm builds are unchanged.
+
 ## 8. Open decisions
 
 Each has a recommendation; confirm or change before the milestone that needs it.
@@ -2657,6 +2667,33 @@ Found while planning (2026-12-31):
     feature: AVX2 is useless on ARM, so check only the target's paths are built);
   - the release workflow then ships Android (`arm64-v8a`, `x86_64`) and iOS (an XCFramework of
     the static library) builds, which it does not yet, and records each one's size.
+
+  **Landed** (2027-01-01, D56):
+  - Measured (cargo-bloat, `arm64-v8a`, 1.59 MB stripped): of 1.2 MB of code, the parser is
+    334 KB (text layers included, parsed though not drawn), std 306 KB (with the backtrace
+    symbolizer its panic hook pulls in, which stable Rust cannot leave out), the decoders
+    about 370 KB (JPEG 201, WebP 110, PNG and deflate 45), the renderer about 180 KB. The
+    SIMD code is chosen by `target_arch`: ARM builds hold only the NEON paths.
+  - Stripped `arm64-v8a` size and steady-frame time against release (geometric mean over the
+    286 render-list files, this machine, x86_64; every file's pixels equal): `panic =
+    "abort"` 1.54 MB, x1.025; `opt-level = "s"` + abort 1.27 MB, x1.94; `"z"` + abort
+    1.20 MB, x2.56; `"z"` with `lottier`, raster and geom at 3: x1.89; abort + `"z"` for the
+    parser and decoders only 1.37 MB, x1.022 (within the noise: one round of abort alone
+    against release measured x1.001).
+  - `lottier-capi` features `images` (default) = `png` + `jpeg` + `webp`: without decoders
+    944 KB, PNG only 1.06 MB (release profile).
+  - `[profile.mobile]` (D56) and `cargo xtask mobile`: PNG only, **859 KB** for `arm64-v8a`
+    (from 1.59 MB), 1.01 MB for `x86_64`; the iOS library adds 745 KB to a linked, stripped
+    app. Each library links `examples/c/render.c`; the `.so` files need only libc, libm and
+    libdl, export the header's 28 functions, and have 16 KB-aligned segments (Android 15).
+  - `cargo xtask bench-compare --render --ab-profile mobile`: **no measurable difference**,
+    per-file median mobile/release 0.954 (95% interval 0.781-1.128), every round agrees (a
+    busy machine, load average 5-7: the interval is wide).
+  - The release workflow ships both (jobs `android`, `ios`; sizes in `sizes.txt` and the job
+    summary); CI builds Android on every change (job `mobile`), iOS is checked on a Mac
+    before a release (docs/release.md).
+  - Left: a size profile for the wasm module; leaving text-layer parsing out of builds that
+    do not draw text; measuring on an ARM device.
 
 ---
 

@@ -12,6 +12,7 @@ mod bench;
 mod golden;
 mod golden_corpus;
 mod live;
+mod mobile;
 mod stats;
 mod svg;
 mod wasm;
@@ -30,14 +31,19 @@ commands:
   golden --corpus [--update] [filters…]
                   the same over the corpus (planning.md D27): in-scope files at three frames,
                   references in corpus/cache/golden/; --update renders missing ones
-  bench-compare [--ab <rev>] [--rounds n] [--engines list] [--files list] [--no-live]
-                  parse speed: Lottier vs rlottie vs tlottie, or the working tree vs <rev>;
-                  report in out/bench-compare/ (--help for details)
+  bench-compare [--render] [--ab <rev> | --ab-profile <p>] [--rounds n] [--engines list]
+                [--files list] [--no-live]
+                  parse (or render) speed: Lottier vs rlottie vs tlottie, the working tree vs
+                  <rev>, or release vs profile <p>; report in out/bench-compare/ (--help)
   bench-watch     follow a running bench-compare live, from any terminal
   wasm [--no-images] [--test] [--serve [port]]
                   build the npm package `lottier` into out/wasm/npm/ (needs wasm-bindgen-cli at
                   Cargo.lock's version); --test checks it under Node against native renders;
-                  --serve serves the demo page (examples/web) at http://127.0.0.1:8080/";
+                  --serve serves the demo page (examples/web) at http://127.0.0.1:8080/
+  mobile [--android] [--ios] [--features list]
+                  the C library for Android (jniLibs, needs ANDROID_NDK_HOME) and iOS (an
+                  XCFramework, macOS only) with the mobile profile and PNG only, into
+                  out/mobile/ with sizes.txt";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -58,6 +64,7 @@ fn main() -> ExitCode {
         "bench-watch" => live::watch(&workspace_root()),
         "golden" => golden::run(rest),
         "wasm" => wasm::run(rest),
+        "mobile" => mobile::run(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             ExitCode::SUCCESS

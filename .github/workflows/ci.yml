@@ -168,6 +168,25 @@ jobs:
           render.exe tests\fixtures\scene-image.json out.ppm 10 128 || exit /b 1
           render.exe tests\fixtures\containers\v1.lottie out.ppm 10 128 || exit /b 1
 
+  mobile:
+    # The release's Android libraries (planning.md M9): mobile profile, PNG only. iOS is built
+    # by the release workflow and locally (`cargo xtask mobile --ios`): macOS minutes cost 10x.
+    name: Android libraries
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+      # The C API as the mobile libraries build it, tested on the host.
+      - run: cargo test -p lottier-capi --no-default-features --features png
+      - name: NDK 28.2 and the libraries
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;28.2.13676358" > /dev/null
+          ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" cargo xtask mobile --android
+      - run: cat out/mobile/sizes.txt >> "$GITHUB_STEP_SUMMARY"
+
   capi-header:
     name: C header up to date
     runs-on: ubuntu-latest

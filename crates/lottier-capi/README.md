@@ -21,4 +21,14 @@ cbindgen --config crates/lottier-capi/cbindgen.toml --crate lottier-capi \
   --output crates/lottier-capi/include/lottier.h
 ```
 
-Not published to crates.io; prebuilt libraries come with GitHub releases. MIT licence.
+Features: `images` (the default) is `png`, `jpeg` and `webp`, the image decoders and about a
+quarter of the library. Without one, an image in that format loads with a warning and draws
+nothing: `--no-default-features --features png` keeps PNG only.
+
+Android and iOS: `cargo xtask mobile` builds `jniLibs/<abi>/liblottier.so` (`arm64-v8a`,
+`x86_64`; needs `ANDROID_NDK_HOME`) and, on macOS, `Lottier.xcframework` (with a module map for
+Swift), PNG only, with the workspace's `mobile` profile: 0.86 MB for `arm64-v8a` against
+1.6 MB for a release build with every decoder, at the same render speed.
+
+Not published to crates.io; prebuilt libraries, Android and iOS included, come with GitHub
+releases. MIT licence.

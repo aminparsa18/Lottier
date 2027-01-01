@@ -44,6 +44,28 @@ undocumented_unsafe_blocks = "deny"
 lto = "fat"
 codegen-units = 1
 
+# The Android and iOS libraries (`cargo xtask mobile`, planning.md M9): smaller at the same
+# render speed. `opt-level = "s"` or `"z"` for everything halves render speed (fat LTO then
+# optimizes the whole library for size), so only the parser and the image decoders, which run
+# once per load, are built for size. A panic already aborts at the C boundary, so unwinding
+# buys nothing there. Measured with `cargo xtask bench-compare --render --ab-profile mobile`.
+[profile.mobile]
+inherits = "release"
+panic = "abort"
+strip = "symbols"
+[profile.mobile.package.lottier-format]
+opt-level = "z"
+[profile.mobile.package.png]
+opt-level = "z"
+[profile.mobile.package.fdeflate]
+opt-level = "z"
+[profile.mobile.package.miniz_oxide]
+opt-level = "z"
+[profile.mobile.package.zune-jpeg]
+opt-level = "z"
+[profile.mobile.package.image-webp]
+opt-level = "z"
+
 # `cargo xtask golden --corpus` scores 1 600 frames at up to 512 px (planning.md M5.2): FLIP
 # (xtask/src/flip.rs) and PNG coding are too slow unoptimized. Only xtask and the PNG crates,
 # which no library crate depends on, so the workspace's own debug builds are unchanged.
