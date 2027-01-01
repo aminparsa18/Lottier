@@ -2700,8 +2700,12 @@ Found while planning (2026-12-31):
   - The release workflow ships both (jobs `android`, `ios`; sizes in `sizes.txt` and the job
     summary); CI builds Android on every change (job `mobile`), iOS is checked on a Mac
     before a release (docs/release.md).
-  - Left: a size profile for the wasm module; leaving text-layer parsing out of builds that
-    do not draw text; measuring on an ARM device.
+  - Left: measuring on an ARM device.
+  - Not pursued (the owner, 2027-01-01): a size profile for the wasm module (phones matter
+    more than web size); leaving text-layer parsing out of the mobile builds (a `text`
+    feature skipping `t`, `fonts` and `chars`: 1,029,328 -> 962,624 bytes, 67 KB, for
+    `arm64-v8a`), because text will matter once text layers are drawn, and then the code is
+    needed again.
 
 ---
 
