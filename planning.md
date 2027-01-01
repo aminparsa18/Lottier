@@ -2640,6 +2640,23 @@ Found while planning (2026-12-31):
   promises; an opt-in would not show in timings that use each engine's defaults), and what
   happens when the size or surface changes; then an ADR. Measure first how
   much of each frame the last frame's drawings cover over the corpus.
+- Smaller native library for mobile apps (the owner, 2026-12-31). `liblottier.so` for Android
+  arm64 (release, fat LTO, one codegen unit, NDK 28.2) is 1.9 MB, 1.6 MB stripped; the
+  WebAssembly module, the same code, is 1.41 MB with the image decoders and 779 KB without
+  (M8.4), so the decoders are about 0.6 MB of it. Measure first, then cut, keeping render speed
+  (`cargo xtask bench-compare --render`; §6: a smaller build that is slower needs the owner's
+  say):
+  - where the bytes are, by crate and function (a size tool such as `cargo-bloat` run as a
+    tool, not a dependency), for the `.so` and the wasm module;
+  - a size-tuned profile for the C and wasm builds: `opt-level = "s"` or `"z"`,
+    `panic = "abort"` (a panic already aborts at the C boundary, so unwind tables buy nothing
+    there), `strip`; each measured for size and for frame time;
+  - features in `lottier-capi`, as `lottier-wasm` has: build without `images`, or with one
+    format (PNG is the common one), for apps whose animations have no images;
+  - generic code instantiated many times (properties per value type, SIMD paths per CPU
+    feature: AVX2 is useless on ARM, so check only the target's paths are built);
+  - the release workflow then ships Android (`arm64-v8a`, `x86_64`) and iOS (an XCFramework of
+    the static library) builds, which it does not yet, and records each one's size.
 
 ---
 
