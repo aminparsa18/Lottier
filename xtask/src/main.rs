@@ -13,6 +13,7 @@ mod golden;
 mod golden_corpus;
 mod live;
 mod mobile;
+mod size_compare;
 mod stats;
 mod svg;
 mod wasm;
@@ -43,7 +44,10 @@ commands:
   mobile [--android] [--ios] [--features list]
                   the C library for Android (jniLibs, needs ANDROID_NDK_HOME) and iOS (an
                   XCFramework, macOS only) with the mobile profile and PNG only, into
-                  out/mobile/ with sizes.txt";
+                  out/mobile/ with sizes.txt
+  size-compare    native library size of Lottier, tlottie and rlottie on Android and iOS (needs
+                  ANDROID_NDK_HOME, CMake, Ninja, reference/); report and card in
+                  out/size-compare/";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -65,6 +69,7 @@ fn main() -> ExitCode {
         "golden" => golden::run(rest),
         "wasm" => wasm::run(rest),
         "mobile" => mobile::run(rest),
+        "size-compare" => size_compare::run(rest),
         "-h" | "--help" | "help" => {
             println!("{USAGE}");
             ExitCode::SUCCESS

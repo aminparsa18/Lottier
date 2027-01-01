@@ -109,7 +109,9 @@ crates/lottier          public facade: Composition, Player (render returns a dir
                         src/math.rs (float functions: std or libm, D28)
 xtask/                  `cargo xtask corpus [--check] [--offline]`; wasm (src/wasm.rs: npm package,
                         Node check, demo server); mobile (src/mobile.rs: Android jniLibs and the
-                        iOS XCFramework with the `mobile` profile, PNG only, sizes.txt); bench-compare (parse speed
+                        iOS XCFramework with the `mobile` profile, PNG only, sizes.txt); size-compare
+                        (src/size_compare.rs: library size vs tlottie and rlottie on Android and iOS,
+                        report and card in out/size-compare/; programs in tools/size-compare/); bench-compare (parse speed
                         and memory, or render speed with --render; --ab-profile <p>: release
                         vs a workspace profile; src/bench.rs) with a live dashboard (src/live.rs), statistics
                         (src/stats.rs) and an SVG summary card (src/svg.rs); golden (src/golden.rs:
@@ -123,6 +125,8 @@ tools/golden/           Node + Playwright + lottie-web 5.13.0 (render.mjs) for `
 tools/parse-compare/    timing programs for bench-compare (Lottier, rlottie, tlottie) and the heap
                         allocation counter (alloc-count.c, macOS), built by the xtask outside the
                         workspace into target/bench-compare/
+tools/size-compare/     one small C program per engine (load, render a frame, free) and empty.c,
+                        linked for iOS by `cargo xtask size-compare`
 tools/render-compare/   render timing programs for bench-compare --render (Lottier, rlottie built
                         with LOTTIE_THREAD=OFF, tlottie): first and steady frame per file, and
                         an alpha sum for the report's drawing check
@@ -196,6 +200,8 @@ MIRIFLAGS=-Zmiri-disable-isolation cargo +nightly miri test -p lottier-capi   # 
 cargo build -p lottier-capi --release      # then examples/c/README.md builds the C example
 cargo xtask mobile [--android] [--ios]     # Android .so (ANDROID_NDK_HOME) + iOS XCFramework,
                                            # mobile profile, PNG only, into out/mobile/
+cargo xtask size-compare                   # library size vs tlottie, rlottie (Android, iOS);
+                                           # report and card in out/size-compare/
 cargo xtask bench-compare [--render] --ab-profile mobile   # a profile change must keep parse
                                            # AND render speed: run both
 cargo xtask wasm [--test] [--no-images]    # npm package into out/wasm/npm/; --test: Node vs native

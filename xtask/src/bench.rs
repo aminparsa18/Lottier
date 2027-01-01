@@ -1130,7 +1130,7 @@ fn short_sha(sha: &str) -> &str {
     sha.get(..9).unwrap_or(sha)
 }
 
-fn git_describe(root: &Path) -> String {
+pub(crate) fn git_describe(root: &Path) -> String {
     let r = root.to_string_lossy();
     let sha = command_text("git", &["-C", &r, "rev-parse", "--short=9", "HEAD"])
         .unwrap_or_else(|| "unknown".into());

@@ -141,6 +141,7 @@ fn format_value(v: f64, scale: f64, unit: Unit) -> String {
             }
         }
         Unit::Bytes if scale >= 10e6 => format!("{:.1} MB", v / 1e6),
+        Unit::Bytes if scale >= 1e6 => format!("{:.2} MB", v / 1e6),
         Unit::Bytes => format!("{:.1} KB", v / 1e3),
         Unit::Count => thousands(v.round() as u64),
     }
@@ -451,11 +452,39 @@ pub fn summary(state: &State, s: &Summary, mode: Mode, text: &Text) -> Option<St
         });
     }
 
-    Some(render(state, &order, class_of, &sections, text))
+    Some(render(&state.columns, &order, class_of, &sections, text))
+}
+
+/// A size card (`cargo xtask size-compare`): one bar group per platform, in bytes, lower is
+/// better. `columns` top to bottom, the last the reference the ratios are to; `groups` are
+/// (label, detail, one value per column).
+pub fn sizes(
+    columns: &[String],
+    groups: &[(String, String, Vec<Option<f64>>)],
+    text: &Text,
+) -> String {
+    let order: Vec<usize> = (0..columns.len()).collect();
+    let n = order.len();
+    let class_of = move |i: usize| match i {
+        0 => "s1",
+        _ if i + 1 == n => "s2",
+        _ => "s3",
+    };
+    let sections = [Section {
+        title: "Library size".into(),
+        lines: Vec::new(),
+        groups: groups
+            .iter()
+            .map(|(label, detail, values)| {
+                Group::new(label.clone(), detail.clone(), Unit::Bytes, values.clone())
+            })
+            .collect(),
+    }];
+    render(columns, &order, class_of, &sections, text)
 }
 
 fn render(
-    state: &State,
+    columns: &[String],
     order: &[usize],
     class_of: impl Fn(usize) -> &'static str,
     sections: &[Section],
@@ -467,7 +496,7 @@ fn render(
         note,
         footer,
     } = text;
-    let name = |c: usize| state.columns.get(c).map_or("", String::as_str);
+    let name = |c: usize| columns.get(c).map_or("", String::as_str);
     let group_h = order.len() as f64 * (BAR + BAR_GAP) + 22.0;
     let mut body = String::new();
     let mut desc = Vec::new();
@@ -724,10 +753,40 @@ mod tests {
     }
 
     #[test]
+    fn size_card_text() {
+        let columns = ["lottier", "tlottie", "rlottie"].map(String::from);
+        let groups = [(
+            "Android arm64-v8a".to_string(),
+            "stripped .so".to_string(),
+            vec![Some(1_000_000.0), Some(800_000.0), Some(500_000.0)],
+        )];
+        let text = Text {
+            title: "t",
+            subtitle: "s",
+            note: "n",
+            footer: "f",
+        };
+        let svg = sizes(&columns, &groups, &text);
+        // Ratios to the last column, rlottie; none on its own bar.
+        assert!(svg.contains("1.00 MB<tspan class=\"ratio\" dx=\"8\">2.0× more</tspan>"));
+        assert!(svg.contains("0.80 MB<tspan class=\"ratio2\" dx=\"8\">1.6× more</tspan>"));
+        assert!(svg.contains("0.50 MB</text>"));
+        assert!(
+            svg.contains("Android arm64-v8a: lottier 1.00 MB, tlottie 0.80 MB, rlottie 0.50 MB")
+        );
+    }
+
+    #[test]
     fn values() {
         assert_eq!(format_value(139_103.0, 139_103.0, Unit::Count), "139,103");
         assert_eq!(format_value(51_200.0, 90_000.0, Unit::Bytes), "51.2 KB");
         assert_eq!(format_value(9e6, 12e6, Unit::Bytes), "9.0 MB");
+        // Between 1 and 10 MB: two decimals, not "1029.3 KB".
+        assert_eq!(
+            format_value(1_029_328.0, 1_029_328.0, Unit::Bytes),
+            "1.03 MB"
+        );
+        assert_eq!(format_value(730_576.0, 1_029_328.0, Unit::Bytes), "0.73 MB");
         assert_eq!(format_value(3_040.0, 3_040.0, Unit::Time), "3.0 µs");
         assert_eq!(
             format_value(1_437_000.0, 1_437_000.0, Unit::Time),
