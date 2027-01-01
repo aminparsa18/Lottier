@@ -23,7 +23,7 @@ use crate::workspace_root;
 const USAGE: &str = "usage: cargo xtask mobile [--android] [--ios] [--features <list>]";
 
 /// Android ABIs: (Rust target, ABI directory, NDK clang prefix).
-const ANDROID: [(&str, &str, &str); 2] = [
+pub(crate) const ANDROID: [(&str, &str, &str); 2] = [
     (
         "aarch64-linux-android",
         "arm64-v8a",
@@ -32,8 +32,8 @@ const ANDROID: [(&str, &str, &str); 2] = [
     ("x86_64-linux-android", "x86_64", "x86_64-linux-android"),
 ];
 /// The oldest Android API level Rust supports.
-const ANDROID_API: u32 = 21;
-const IOS_DEVICE: &str = "aarch64-apple-ios";
+pub(crate) const ANDROID_API: u32 = 21;
+pub(crate) const IOS_DEVICE: &str = "aarch64-apple-ios";
 const IOS_SIMULATOR: [&str; 2] = ["aarch64-apple-ios-sim", "x86_64-apple-ios"];
 /// Rust's oldest iOS target, given to clang when linking the example.
 const IOS_MIN: &str = "10.0";
@@ -88,7 +88,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-fn run_cmd(cmd: &mut Command) -> Result<(), String> {
+pub(crate) fn run_cmd(cmd: &mut Command) -> Result<(), String> {
     let shown = format!("{cmd:?}");
     let status = cmd.status().map_err(|e| format!("{shown}: {e}"))?;
     if status.success() {
@@ -100,7 +100,7 @@ fn run_cmd(cmd: &mut Command) -> Result<(), String> {
 
 /// `cargo build` of the C library for `target` with the mobile profile; returns the output
 /// directory.
-fn cargo_build(
+pub(crate) fn cargo_build(
     root: &Path,
     target: &str,
     features: &str,
@@ -126,13 +126,13 @@ fn cargo_build(
     Ok(root.join("target").join(target).join("mobile"))
 }
 
-fn size(path: &Path) -> Result<u64, String> {
+pub(crate) fn size(path: &Path) -> Result<u64, String> {
     std::fs::metadata(path)
         .map(|m| m.len())
         .map_err(|e| format!("{}: {e}", path.display()))
 }
 
-fn copy(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn copy(from: &Path, to: &Path) -> Result<(), String> {
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
@@ -141,8 +141,9 @@ fn copy(from: &Path, to: &Path) -> Result<(), String> {
         .map_err(|e| format!("{} -> {}: {e}", from.display(), to.display()))
 }
 
-fn ndk_bin() -> Result<PathBuf, String> {
-    let ndk = [
+/// The Android NDK's directory, from the environment.
+pub(crate) fn ndk_root() -> Result<PathBuf, String> {
+    [
         "ANDROID_NDK_HOME",
         "ANDROID_NDK_ROOT",
         "ANDROID_NDK_LATEST_HOME",
@@ -150,7 +151,12 @@ fn ndk_bin() -> Result<PathBuf, String> {
     .iter()
     .find_map(|v| std::env::var_os(v).filter(|p| !p.is_empty()))
     .map(PathBuf::from)
-    .ok_or("set ANDROID_NDK_HOME to the Android NDK (28 or later)")?;
+    .ok_or_else(|| "set ANDROID_NDK_HOME to the Android NDK (28 or later)".to_string())
+}
+
+/// The NDK's clang and LLVM tools for this host.
+pub(crate) fn ndk_bin() -> Result<PathBuf, String> {
+    let ndk = ndk_root()?;
     let host = match std::env::consts::OS {
         "macos" => "darwin-x86_64",
         "linux" => "linux-x86_64",
