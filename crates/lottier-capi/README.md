@@ -27,8 +27,8 @@ nothing: `--no-default-features --features png` keeps PNG only.
 
 Android and iOS: `cargo xtask mobile` builds `jniLibs/<abi>/liblottier.so` (`arm64-v8a`,
 `x86_64`; needs `ANDROID_NDK_HOME`) and, on macOS, `Lottier.xcframework` (with a module map for
-Swift), PNG only, with the workspace's `mobile` profile: 0.86 MB for `arm64-v8a` against
-1.6 MB for a release build with every decoder, at the same render speed.
+Swift), PNG only, with the workspace's `mobile` profile: 1.03 MB for `arm64-v8a` against
+1.6 MB for a release build with every decoder, at the same parse and render speed.
 
 Not published to crates.io; prebuilt libraries, Android and iOS included, come with GitHub
 releases. MIT licence.

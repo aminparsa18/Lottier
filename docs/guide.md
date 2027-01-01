@@ -377,8 +377,8 @@ lottier_player_free(player);
 
 Android and iOS: each GitHub release has `liblottier.so` for `arm64-v8a` and `x86_64`
 (in the `jniLibs/` layout Gradle reads) and `Lottier.xcframework` for iOS devices and the
-simulator (`import Lottier` from Swift). They are built for size (`cargo xtask mobile`) and
-decode PNG images only; build `lottier-capi` yourself with the `jpeg` or `webp` feature if your
+simulator (`import Lottier` from Swift). They are made smaller (`cargo xtask mobile`) by
+decoding PNG images only; build `lottier-capi` yourself with the `jpeg` or `webp` feature if your
 animations have those.
 
 [`examples/c/render.c`](../examples/c/render.c) is a complete program (one frame to a PPM image,
